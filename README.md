@@ -122,3 +122,4 @@ on one host, linked over TLS on localhost, with Claude Code 2.1.337 and `gpt-6-l
 | The same exchange seen from the `[REMOTE]` session on B | ![](evidences/10-sendmessage-both-ways-B.png) |
 | An independent `pytest` of the built app on B | ![](evidences/11-independent-pytest-on-B.png) |
 | B's Agents Hub after the session completed | ![](evidences/12-agents-hub-on-B-completed.png) |
+| A finds the FastAPI session's UDS with `/list` and asks it, by `SendMessage`, to add `GET /stats/{code}`. (The remote session did the work, 5 passed and 98.7% coverage, but B's auto mode blocked its reply to an address it had not been told was its owner. Sessions started by 0.4.0 are told.) | ![](evidences/13-sendmessage-to-fastapi-session-A.png) |

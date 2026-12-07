@@ -6,6 +6,17 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Fixed
+- Two threads delivering the same queued follow-up could crash a request ("closed
+  the connection without answering"). `pump()` now checks the queue again under the
+  lock.
+- `[model:x] [agent:y]`, with the brackets the help text uses for optional parts, is
+  now understood. It used to be ignored.
+- A new session's name no longer starts with RSAP's reply note when no title is
+  given.
+- `tests/e2e.sh` no longer lets its sessions reply into the Claude session that runs
+  it.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

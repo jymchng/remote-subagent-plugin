@@ -15,6 +15,8 @@ E=${1:-$HOME/.cache/rsap-e2e}
 GATEWAY=${GATEWAY:-http://localhost:4000}
 MODEL=${MODEL:-gpt-6-luna}
 export ANTHROPIC_AUTH_TOKEN=${ANTHROPIC_AUTH_TOKEN:-dummy}
+# Sessions this script starts must not reply into whichever Claude session runs it.
+unset CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN
 fail() { echo "E2E FAIL: $*" >&2; exit 1; }
 
 for d in b1 b2 a; do

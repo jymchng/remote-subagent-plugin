@@ -148,6 +148,13 @@ class Grammar(unittest.TestCase):
         self.assertEqual(task, "build it")
 
 
+class Options(unittest.TestCase):
+    def test_bracketed_options(self):
+        opts, rest = local.options("on:box1 [model:m-1] [agent:general-purpose] do it")
+        self.assertEqual(opts, {"on": "box1", "model": "m-1", "agent": "general-purpose"})
+        self.assertEqual(rest, "do it")
+
+
 class Messages(unittest.TestCase):
     """SendMessage lines: rewriting `from` per hop, and delivery into a socket."""
 

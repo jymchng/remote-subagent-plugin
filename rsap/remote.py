@@ -218,9 +218,10 @@ class Session:
     def pump(self) -> None:
         """Deliver the next queued message once the current turn has ended."""
         if self.queue and not self.killed and not self.status()["busy"]:
-            with self.server.lock:
-                self.deliver(self.queue.pop(0))
-                self.server.save()
+            with self.server.lock:          # check again: another thread may have pumped
+                if self.queue and not self.status()["busy"]:
+                    self.deliver(self.queue.pop(0))
+                    self.server.save()
 
     def read(self, wait: float) -> Dict[str, Any]:
         deadline = time.time() + max(0.0, wait)
@@ -475,10 +476,10 @@ class Server:
             for label, value in (("model", model), ("agent", agent)):
                 if value and not re.fullmatch(r"[A-Za-z0-9_.:/\[\]@-]{1,100}", value):
                     raise RuntimeError(f"invalid {label} {value!r}")
-            prompt = req["prompt"]
+            prompt, title = req["prompt"], req.get("title") or req["prompt"]
             if req.get("reply_to"):
                 prompt = REPLY_NOTE.format(addr=self.return_socket(req["reply_to"])) + prompt
-            return self.new(prompt, req.get("title") or "", model, agent).read(wait)
+            return self.new(prompt, title, model, agent).read(wait)
         if op == "inbox":
             return {"ok": True, "items": self.take_inbox(min(wait, 50.0))}
         one = self.get(req.get("id", ""))

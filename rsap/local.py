@@ -240,7 +240,8 @@ def pick(cfg: Dict[str, Any], name: str) -> Dict[str, Any]:
     return cfg["remotes"][best["name"]]
 
 
-_OPT = re.compile(r"^(on|model|agent):(\S+)\s*", re.S)
+# "[model:x]" too: models copy the brackets that mark an option as optional.
+_OPT = re.compile(r"^\[?(on|model|agent):([^\s\]]+)\]?\s*", re.S)
 _SID = re.compile(r"^@(?:\[REMOTE\]\s*)?(?:([A-Za-z0-9_.-]+)/)?([0-9a-f]{6,})\b\s*(.*)$", re.S)
 
 
