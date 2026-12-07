@@ -153,10 +153,20 @@ class Session:
         records = self.transcript() if records is None else records
         agents = self.server.claude.agents() if agents is None else agents
         row = agents.get(self.sid) or {}
-        done = sum(1 for r in records
-                   if r.get("type") == "system" and r.get("subtype") == "turn_duration")
+        # A turn ends with a turn_duration record, or (when the API refused it, e.g. an
+        # unknown model) with an API-error reply and no turn_duration.
+        done, open_turn = 0, False
+        for r in records:
+            if r.get("type") == "user" and not r.get("isMeta"):
+                open_turn = True
+            elif r.get("type") == "system" and r.get("subtype") == "turn_duration":
+                done, open_turn = done + 1, False
+            elif r.get("type") == "assistant" and r.get("isApiErrorMessage") and open_turn:
+                done, open_turn = done + 1, False
         alive = bool(row.get("pid")) and not self.killed
         busy = not self.killed and (done < self.sent or row.get("status") == "busy")
+        if row.get("state") == "failed" and row.get("status") != "busy":
+            busy = False                   # claude gave up on the turn (e.g. API error)
         if busy and not alive and time.time() - self.delivered_at > 30:
             busy = False                   # the process is gone without finishing its turn
         return {"alive": alive, "busy": busy, "turns": self.sent, "done": done,

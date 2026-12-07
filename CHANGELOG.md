@@ -6,7 +6,15 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Fixed
+- A turn that the API refuses (for example an unknown model) writes no
+  `turn_duration` record, so B waited out the whole timeout. An API-error reply, or a
+  session that `claude agents` shows as `failed`, now ends the turn. The error
+  text reaches the foreground model.
+
 ### Added
+- `tools/termshot.py`: turns a `tmux capture-pane -e` screen into a PNG, for
+  `evidences/`.
 - `CHANGELOG.md`, plus requirements 27 (public repo) and 28 (keep the docs current).
 - `AGENTS.md`: what the `claude agents` cache and `rsap down` must tolerate, and what
   each test covers. `CLAUDE.md`: publishing notes.
