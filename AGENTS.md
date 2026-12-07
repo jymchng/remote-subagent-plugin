@@ -31,7 +31,7 @@ hook (A) ─UDS local-<machine>.sock─▶ bridge A ══TLS/TCP══▶ bridg
 | `rsap/remote.py` | Machine B: `Server`, `Session` (one `claude --bg` session), resources (CPU/RAM/disk), TLS front door. |
 | `rsap/local.py` | Machine A: bridge, `call()`, prompt grammar (`dispatch`), hooks. |
 | `rsap/__main__.py` | CLI: `up/down/restart/serve/status/ping/ask/hook/trust/configure`. |
-| `bin/rsap` | Launcher: `python3 -m rsap` with this checkout on `PYTHONPATH`. |
+| `bin/rsap` | Launcher: `python3 -m rsap` with this checkout on `PYTHONPATH` and `PYTHONSAFEPATH=1`, so the current directory is never imported from. |
 | `scripts/setup-{local,remote}.sh` | Installers. They must keep working when piped: `curl -fsSL … \| bash -s -- …`. |
 
 ## Facts about `claude --bg` that the code relies on
@@ -54,6 +54,11 @@ Each of these was verified against Claude Code 2.1.337:
 - A turn has finished when the transcript
   (`~/.claude/projects/*/<uuid>.jsonl`) contains one more
   `{"type":"system","subtype":"turn_duration"}` record.
+- `claude agents --json` takes seconds on a busy machine. `remote.Claude.agents()`
+  caches it briefly and shares one call between threads. `ping` must never call it,
+  or A reports the machine as unreachable.
+- `claude stop` returns before the process has exited. `rsap down` likewise has to
+  tolerate a daemon that is already gone.
 - The gateway environment travels in `--settings ~/.rsap/claude-settings.json`,
   because the background service may have started without it.
 
@@ -64,13 +69,28 @@ Each of these was verified against Claude Code 2.1.337:
   `~/.rsap/local.json`. Remote sessions run with `RSAP_DISABLE=1`, so they never
   proxy onward.
 - Keep the README short: setup on each machine, then usage.
+- With every change, update `CHANGELOG.md` (under `[Unreleased]`) and any of
+  `REQUIREMENTS.md`, `AGENTS.md`, `CLAUDE.md` and `README.md` that it affects.
+  Bump `version` in `.claude-plugin/plugin.json` when releasing.
 - Never write to the real `~/.claude.json` or `~/.rsap` in tests. Set `HOME` and
   `RSAP_HOME` to a throwaway directory.
 
 ## Testing
 
 Use Claude Code against `http://localhost:4000` with model `gpt-6-luna`
-(`ANTHROPIC_AUTH_TOKEN=dummy`). `tests/e2e.sh` stands up two remote machines and one
-local machine on this host under a throwaway HOME, using the real setup scripts.
-Then it drives remote sessions through the CLI and through a real foreground
-`claude -p`.
+(`ANTHROPIC_AUTH_TOKEN=dummy`).
+
+- `python3 -m unittest tests/test_transport.py` takes seconds and needs neither
+  Claude nor a network. It covers the link, the token, certificate pinning, the hook
+  decisions and the prompt grammar.
+- `tests/e2e.sh [WORKDIR]` (default `~/.cache/rsap-e2e`, ports 18441 and 18442) stands
+  up two remote machines and one local machine on this host, each with a throwaway
+  HOME, using the real setup scripts with `--yes`. It then checks:
+  - CLI round trips, with the session remembering what it was told;
+  - exactly one `[REMOTE]` session in the remote machine's `claude agents`;
+  - `agent:Explore` and `model:` applied, and confirmed from the transcript;
+  - a real foreground `claude -p` that starts a `RemoteClaudeSession`, sends it a
+    follow-up and gets both answers back.
+
+  It wipes `WORKDIR`, so never edit `tests/e2e.sh` while it runs; bash reads the
+  script as it goes.

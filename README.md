@@ -77,3 +77,4 @@ claude (A) ─hook─▶ UDS ─▶ bridge A ══TLS/TCP══▶ bridge B ─
 ```
 
 On each machine, check with `~/.rsap/plugin/bin/rsap status`; logs are in `~/.rsap/*.log`.
+Changes are listed in [CHANGELOG.md](CHANGELOG.md).

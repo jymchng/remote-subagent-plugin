@@ -69,3 +69,8 @@ Every requirement given for this plugin, in the order it was given.
     `claude --bg` as `--model` and `--agent`, and are **verified**: each reply reports
     the model and agent read back from the session's own transcript. (`claude --bg`
     refuses `-p`/`--print`, so it runs without `-p`.)
+27. Publish as a new **public GitHub repository under `jymchng`**, created with `gh`:
+    <https://github.com/jymchng/remote-subagent-plugin>. When a test fails, fix it,
+    commit and push.
+28. Keep **`CHANGELOG.md`, `REQUIREMENTS.md`, `AGENTS.md`, `CLAUDE.md` and `README.md`**
+    up to date with the code.

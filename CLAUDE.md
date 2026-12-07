@@ -9,3 +9,7 @@
   `ANTHROPIC_BASE_URL=http://localhost:4000 ANTHROPIC_AUTH_TOKEN=dummy claude -p --model gpt-6-luna …`.
 - To see how a tool call is rendered, run interactive `claude` inside `tmux` and use
   `tmux capture-pane`. `-p` output does not show tool labels.
+- Publishing: the public repo is <https://github.com/jymchng/remote-subagent-plugin>
+  (push with `gh`/`git`). The README's `curl -fsSL` commands download from its
+  `main` branch, so a change to `scripts/` reaches users only after a push.
+- Never run `claude --bg` with `-p`: Claude Code refuses the combination.
