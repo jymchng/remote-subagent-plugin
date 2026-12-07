@@ -146,7 +146,10 @@ case "$install" in
     claude plugin marketplace add "$RSAP_HOME/plugin" >/dev/null 2>&1 || true
     claude plugin install rsap@rsap 2>&1 | tail -2 \
       || die "plugin install failed; start Claude Code with: claude --plugin-dir $RSAP_HOME/plugin";;
-  *) say "6/6 plugin not installed: start Claude Code with  claude --plugin-dir $RSAP_HOME/plugin";;
+  *) say "6/6 plugin install skipped (--no-install)"
+     echo "If the plugin is not installed yet: in Claude Code run"
+     echo "  /plugin marketplace add jymchng/remote-subagent-plugin   then   /plugin install rsap@rsap"
+     echo "or start one session with: claude --plugin-dir $RSAP_HOME/plugin";;
 esac
 cat <<MSG
 

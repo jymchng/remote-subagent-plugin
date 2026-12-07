@@ -148,5 +148,39 @@ class Grammar(unittest.TestCase):
         self.assertEqual(task, "build it")
 
 
+class Messages(unittest.TestCase):
+    """SendMessage lines: rewriting `from` per hop, and delivery into a socket."""
+
+    FRAME = {"msgV": 1, "type": "user", "from": "uds:/tmp/cc-socks-1/7.sock",
+             "message": {"role": "user", "content":
+                         '<cross-session-message from="uds:/tmp/cc-socks-1/7.sock" '
+                         'from-name="proj" from-mode="auto">\nhello\n</cross-session-message>'}}
+
+    def test_rewrite_from(self):
+        out = wire.rewrite_from(self.FRAME, "uds:/x/peer.sock", "[REMOTE] job")
+        self.assertEqual(out["from"], "uds:/x/peer.sock")
+        self.assertIn('from="uds:/x/peer.sock" from-name="[REMOTE] job"',
+                      out["message"]["content"])
+        self.assertIn("hello", wire.frame_text(out))
+        self.assertEqual(self.FRAME["from"], "uds:/tmp/cc-socks-1/7.sock")  # not mutated
+
+    def test_deliver_line_reaches_socket(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        srv = wire.listen_uds(os.path.join(tmp, "s.sock"))
+        got = []
+
+        def take():
+            conn, _ = srv.accept()
+            got.extend(wire.read_lines(conn, 5))
+            conn.close()
+        t = threading.Thread(target=take)
+        t.start()
+        wire.deliver_line(os.path.join(tmp, "s.sock"), self.FRAME)
+        t.join(5)
+        srv.close()
+        self.assertEqual(got, [self.FRAME])
+
+
 if __name__ == "__main__":
     unittest.main()

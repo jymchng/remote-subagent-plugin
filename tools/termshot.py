@@ -18,7 +18,7 @@ PALETTE = ["#1e1e1e", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#5
            "#6fd4e0", "#ffffff"]
 FG, BG = "#dcdfe4", "#1e1e1e"
 SGR = re.compile(r"\x1b\[([0-9;:]*)m")
-OTHER = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Z0-9]")
+OTHER = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]")
 
 
 def xterm256(n: int) -> str:
@@ -125,6 +125,22 @@ pre {{ margin:0; padding:14px 18px; color:{fg};
 <pre>{body}</pre></div></body></html>"""
 
 
+def find_chromium() -> str:
+    """$TERMSHOT_CHROME, or any Chromium that Playwright has downloaded."""
+    import glob
+    import os
+    if os.environ.get("TERMSHOT_CHROME"):
+        return os.environ["TERMSHOT_CHROME"]
+    base = os.path.expanduser("~/.cache/ms-playwright")
+    for pattern in ("chromium_headless_shell-*/*/chrome-headless-shell",
+                    "chromium-*/*/chrome"):
+        found = sorted(glob.glob(os.path.join(base, pattern)), reverse=True)
+        if found:
+            return found[0]
+    raise SystemExit("no Chromium found: run `playwright install chromium` "
+                     "or set TERMSHOT_CHROME")
+
+
 def render(ansi: str, png: str, title: str) -> None:
     from playwright.sync_api import sync_playwright
     lines = ansi.rstrip("\n").split("\n")
@@ -133,7 +149,10 @@ def render(ansi: str, png: str, title: str) -> None:
     page_html = PAGE.format(bg=BG, fg=FG, title=html.escape(title),
                             body=to_html("\n".join(lines)))
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        try:
+            browser = p.chromium.launch()
+        except Exception:                     # browser build differs from the package's
+            browser = p.chromium.launch(executable_path=find_chromium())
         page = browser.new_page(viewport={"width": 1800, "height": 1000},
                                 device_scale_factor=1.5)
         page.set_content(page_html)

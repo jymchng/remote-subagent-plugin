@@ -91,4 +91,40 @@ assert any(c.get("prompt", "").startswith("@[REMOTE]") for c in calls), "no @[RE
 assert "42" in final and "43" in final, final
 print("   ok:", final.strip().splitlines()[-1][:200])
 PY
+echo "== 3. SendMessage both ways through a peer UDS (the foreground's socket is simulated)"
+python3 - "$E/a" "$R" <<'PY' || fail "SendMessage relay"
+import json, os, socket, subprocess, sys, threading, time, uuid
+home, rsap = sys.argv[1], sys.argv[2]
+me = os.path.join(home, "fg.sock")                 # stands for the foreground's messaging socket
+srv = socket.socket(socket.AF_UNIX); srv.bind(me); srv.listen(4); srv.settimeout(400)
+env = dict(os.environ, HOME=home, CLAUDE_CODE_MESSAGING_SOCKET=me)
+out = subprocess.run([rsap, "ask", "on:box1 You keep notes. Reply: ready"], env=env,
+                     capture_output=True, text=True, timeout=900).stdout
+peer = out.split("It listens on uds:", 1)[1].split()[0]
+for _ in range(30):
+    if os.path.exists(peer): break
+    time.sleep(1)
+line = {"msgV": 1, "msg_id": str(uuid.uuid4()), "type": "user", "priority": "next", "from": "uds:" + me,
+        "message": {"role": "user", "content": '<cross-session-message from="uds:%s" from-name="e2e">\n'
+                    'Reply to me now with SendMessage, to the from address above, with exactly: HERON-7\n'
+                    '</cross-session-message>' % me}}
+c = socket.socket(socket.AF_UNIX); c.connect(peer); c.sendall(json.dumps(line).encode() + b"\n"); c.close()
+deadline = time.time() + 400
+while time.time() < deadline:
+    conn, _ = srv.accept(); data = b""
+    conn.settimeout(10)
+    while True:
+        chunk = conn.recv(65536)
+        if not chunk: break
+        data += chunk
+    for raw in data.splitlines():
+        msg = json.loads(raw)
+        text = json.dumps(msg)
+        if "HERON-7" in text:
+            assert msg["from"] == "uds:" + peer, msg["from"]
+            print("   ok: reply came back from", msg["from"])
+            sys.exit(0)
+sys.exit("no HERON-7 reply")
+PY
+
 echo "E2E PASS"

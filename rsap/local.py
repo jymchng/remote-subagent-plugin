@@ -26,6 +26,7 @@ import os
 import re
 import socket
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 from . import config, wire
@@ -56,11 +57,98 @@ def run_bridge(cfg: Dict[str, Any]) -> None:
         srv = wire.listen_uds(rem["uds"])
         LOG.info("A up: %s uds %s -> tls %s:%s", rem["name"], rem["uds"], rem["host"],
                  rem["port"])
-        t = threading.Thread(target=_serve_bridge, args=(srv, rem), daemon=True)
-        t.start()
-        threads.append(t)
+        for target, args in ((_serve_bridge, (srv, rem)), (_sync_peers, (rem,)),
+                             (_poll_inbox, (rem,))):
+            t = threading.Thread(target=target, args=args, daemon=True)
+            t.start()
+            threads.append(t)
     for t in threads:
         t.join()
+
+
+# --- SendMessage across machines ---------------------------------------------------
+#   foreground --SendMessage(to="uds:~/.rsap/peers/<machine>-<id>.sock")--> peer socket
+#     --deliver--> machine B --> the remote session's own messaging socket
+#   remote session --SendMessage(to=<B return socket>)--> B inbox
+#     <--inbox (long poll)-- bridge A --> the foreground session's own messaging socket
+
+def peer_path(machine: str, sid: str) -> str:
+    """The socket on A that stands for remote session `sid` on `machine`."""
+    return os.path.join(config.home(), "peers", f"{machine}-{sid}.sock")
+
+
+def _sync_peers(rem: Dict[str, Any]) -> None:
+    """Keep one peer socket per live remote session of this machine."""
+    open_socks: Dict[str, socket.socket] = {}
+    while True:
+        try:
+            live = {s["id"] for s in call(rem, "list", timeout=60)["sessions"]}
+        except Down as exc:
+            LOG.debug("peer sync %s: %s", rem["name"], exc)
+            time.sleep(5)
+            continue
+        for sid in live:
+            path = peer_path(rem["name"], sid)
+            if path not in open_socks:
+                try:
+                    srv = wire.listen_uds(path)
+                except OSError as exc:
+                    LOG.warning("peer socket %s: %s", path, exc)
+                    continue
+                open_socks[path] = srv
+                threading.Thread(target=_serve_peer, args=(srv, rem, sid), daemon=True).start()
+                LOG.info("peer socket %s -> %s/%s", path, rem["name"], sid)
+        for path in [p for p in open_socks if os.path.basename(p)[len(rem["name"]) + 1:-5]
+                     not in live]:
+            open_socks.pop(path).close()
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        time.sleep(2)
+
+
+def _serve_peer(srv: socket.socket, rem: Dict[str, Any], sid: str) -> None:
+    """A local session sent a message to the remote session: carry it to B."""
+    def one(conn: socket.socket) -> None:
+        try:
+            for frame in wire.read_lines(conn):
+                reply = call(rem, "deliver", timeout=180, id=sid, frame=frame)
+                LOG.info("message to %s/%s %s", rem["name"], sid, reply.get("how"))
+        except (Down, OSError, ValueError) as exc:
+            LOG.warning("message to %s/%s failed: %s", rem["name"], sid, exc)
+        finally:
+            conn.close()
+
+    while True:
+        try:
+            conn, _ = srv.accept()
+        except OSError:
+            return                                  # closed by _sync_peers
+        threading.Thread(target=one, args=(conn,), daemon=True).start()
+
+
+def _poll_inbox(rem: Dict[str, Any]) -> None:
+    """Bring remote sessions' SendMessage replies into local sessions' sockets."""
+    while True:
+        try:
+            items = call(rem, "inbox", timeout=90, wait=40)["items"]
+        except Down as exc:
+            LOG.debug("inbox %s: %s", rem["name"], exc)
+            time.sleep(5)
+            continue
+        for item in items:
+            to = str(item.get("to") or "")
+            sid = item.get("sid") or ""
+            frame = item.get("frame") or {}
+            if sid:
+                frame = wire.rewrite_from(frame, "uds:" + peer_path(rem["name"], sid),
+                                          item.get("name") or "")
+            try:
+                wire.deliver_line(to[4:], frame)
+                LOG.info("message from %s/%s delivered to %s", rem["name"], sid, to)
+            except OSError as exc:
+                LOG.warning("message from %s/%s to %s lost: %s", rem["name"], sid, to, exc)
 
 
 def _serve_bridge(srv: socket.socket, rem: Dict[str, Any]) -> None:
@@ -181,7 +269,8 @@ def dispatch(cfg: Dict[str, Any], prompt: str, background: bool, title: str = ""
                 if not row["up"]:
                     continue
                 for s in call(cfg["remotes"][row["name"]], "list")["sessions"]:
-                    text += (f"\n  @{TAG}{row['name']}/{s['id']}  {s['name']}  alive={s['alive']} "
+                    text += (f"\n  @{TAG}{row['name']}/{s['id']}  {s['name']}  "
+                             f"uds:{peer_path(row['name'], s['id'])}  alive={s['alive']} "
                              f"busy={s['busy']} turns={s['turns']} queued={s['queued']} "
                              f"unread={s['unread']} age={s['age_s']}s")
         return text
@@ -193,7 +282,8 @@ def dispatch(cfg: Dict[str, Any], prompt: str, background: bool, title: str = ""
             reply = call(rem, "kill", id=sid)
             return f"Remote session @{TAG}{rem['name']}/{sid} stopped."
         if rest:
-            reply = call(rem, "send", timeout=wait + 120, id=sid, text=rest, wait=wait)
+            reply = call(rem, "send", timeout=wait + 120, id=sid, text=rest, wait=wait,
+                         reply_to=own_address())
         else:
             reply = call(rem, "read", timeout=wait + 120, id=sid, wait=wait)
         return describe(rem["name"], reply)
@@ -202,8 +292,15 @@ def dispatch(cfg: Dict[str, Any], prompt: str, background: bool, title: str = ""
     if not task.strip():
         raise Down("empty task: say what the remote session should do")
     reply = call(rem, "new", timeout=wait + 240, prompt=task, title=title, wait=wait,
+                 reply_to=own_address(),
                  model=opts.get("model") or model, agent=opts.get("agent", ""))
     return describe(rem["name"], reply)
+
+
+def own_address() -> str:
+    """This (foreground) session's own messaging socket, as a SendMessage address."""
+    path = os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET", "")
+    return "uds:" + path if path else ""
 
 
 def describe(machine: str, reply: Dict[str, Any]) -> str:
@@ -221,11 +318,19 @@ def describe(machine: str, reply: Dict[str, Any]) -> str:
             f"agent={reply.get('agent_seen') or '(pending)'}")
     asked = f"model={reply.get('model') or '?'} agent={reply.get('agent') or '(default)'}"
     check = "" if seen == asked or "(pending)" in seen else f"  [asked for {asked}]"
+    uds = peer_path(machine, reply["id"])
+    for _ in range(20):                    # the bridge opens it within ~2 s of creation
+        if os.path.exists(uds):
+            break
+        time.sleep(0.5)
     return (f"{AGENT_TYPE} @{handle} \"{reply.get('name', '')}\" {state}.\n"
             f"Running with {seen} (read back from its transcript){check}\n"
+            f"It listens on uds:{uds}\n"
             f"----- remote output -----\n{body}\n----- end -----\n"
-            f'Reply: {AGENT_TYPE}(prompt="@{handle} <message>"). '
-            f'Collect more output: prompt="@{handle}". Stop it: prompt="@{handle} /kill".')
+            f'Message it: SendMessage(to="uds:{uds}", message="..."). Its replies arrive as '
+            f'<cross-session-message from="uds:{uds}">; answer with the same address.\n'
+            f'Collect its output: {AGENT_TYPE}(prompt="@{handle}"). '
+            f'Stop it: prompt="@{handle} /kill".')
 
 
 # --- hooks ------------------------------------------------------------------
@@ -264,7 +369,14 @@ Remote machines (RAM and disk as free/total, measured at session start):
       the session actually runs with. The reply names a handle like
       @[REMOTE]<machine>/ccd1ce17; the session keeps its history, its model and agent,
       and keeps running after the call.
-  prompt="@[REMOTE]<machine>/<id> <message>"   send a follow-up (queued if still working)
+
+  Talk to a running remote session with SendMessage, like any other session: every
+  reply above says which UDS it listens on, e.g.
+      SendMessage(to="uds:<path from the reply>", message="...")
+  The remote session answers with SendMessage too: its messages arrive here as
+  <cross-session-message from="uds:<that path>">; reply to that same address.
+
+  prompt="@[REMOTE]<machine>/<id> <message>"   or send a follow-up through the Agent tool
   prompt="@[REMOTE]<machine>/<id>"             collect its output since the last read
   prompt="@[REMOTE]<machine>/<id> /kill"       stop it
   prompt="/machines"             fresh CPU/RAM/disk/load figures

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import select
 import socket
 import ssl
@@ -143,3 +144,81 @@ def splice(a: socket.socket, b: socket.socket) -> None:
                 s.close()
             except OSError:
                 pass
+
+
+# --- Claude Code cross-session messages -----------------------------------------
+# A session's messaging socket takes NDJSON lines like
+#   {"msgV":1,"msg_id":"…","type":"user","priority":"next","from":"uds:/tmp/cc-socks-1000/42.sock",
+#    "message":{"role":"user","content":"<cross-session-message from=\"uds:…\" from-name=\"…\">…"}}
+# The receiver replies to `from`. Crossing machines, `from` must name a socket that
+# exists on the receiver's machine, so each hop rewrites it to its own proxy socket.
+
+_FROM_ATTR = re.compile(r'(<cross-session-message\b[^>]*?\bfrom=")([^"]*)(")')
+_NAME_ATTR = re.compile(r'(<cross-session-message\b[^>]*?\bfrom-name=")([^"]*)(")')
+
+
+def rewrite_from(frame: Dict[str, Any], new_from: str, new_name: str = "") -> Dict[str, Any]:
+    out = dict(frame)
+    out["from"] = new_from
+
+    def fix(text: str) -> str:
+        text = _FROM_ATTR.sub(lambda m: m.group(1) + new_from + m.group(3), text, count=1)
+        if new_name:
+            text = _NAME_ATTR.sub(lambda m: m.group(1) + new_name + m.group(3), text, count=1)
+        return text
+
+    msg = dict(out.get("message") or {})
+    content = msg.get("content")
+    if isinstance(content, str):
+        msg["content"] = fix(content)
+    elif isinstance(content, list):
+        msg["content"] = [dict(b, text=fix(b["text"])) if isinstance(b, dict)
+                          and isinstance(b.get("text"), str) else b for b in content]
+    out["message"] = msg
+    return out
+
+
+def frame_text(frame: Dict[str, Any]) -> str:
+    content = (frame.get("message") or {}).get("content")
+    if isinstance(content, list):
+        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict))
+    return content if isinstance(content, str) else ""
+
+
+def deliver_line(path: str, frame: Dict[str, Any], timeout: float = 10.0) -> None:
+    """Write one message line into a Claude session's messaging socket."""
+    sock = dial_uds(path, timeout)
+    try:
+        sock.sendall(json.dumps(frame).encode() + b"\n")
+    finally:
+        sock.close()
+
+
+def read_lines(conn: socket.socket, timeout: float = 30.0):
+    """Yield the JSON lines a connecting Claude session writes, until it closes."""
+    conn.settimeout(timeout)
+    buf = b""
+    while True:
+        chunk = conn.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            value = _json_obj(line)
+            if value is not None:
+                yield value
+    value = _json_obj(buf)
+    if value is not None:
+        yield value
+
+
+def _json_obj(raw: bytes):
+    if not raw.strip():
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+

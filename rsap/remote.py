@@ -46,10 +46,14 @@ from .wire import LOG
 
 MAX_TEXT = 60000
 PREFIX = "[REMOTE] "
-ROLE = ("You are a backgrounded worker session on this machine. Your messages come from "
-        "another Claude Code session on a different machine, through the RSAP remote-"
-        "subagent link; it cannot see your screen, only your text replies. Do the work "
-        "here yourself and reply with concise results.")
+ROLE = ("You are a backgrounded worker session on this machine, started by another Claude "
+        "Code session on a different machine through the RSAP remote-subagent link. It "
+        "cannot see your screen. It reaches you with SendMessage: its messages arrive as "
+        "<cross-session-message from=\"uds:...\">. Do the work here yourself. To report "
+        "back, or to ask it something, call SendMessage with that from address as `to`.")
+REPLY_NOTE = ("[RSAP] The session that started you is reachable with SendMessage("
+              "to=\"{addr}\"). Send it your results there when you finish, and use it for "
+              "any question you have for it.\n\n")
 
 
 # --- talking to the local `claude` -------------------------------------------
@@ -251,9 +255,23 @@ class Session:
         self.server.save()
         return True
 
+    def socket(self, agents: Optional[Dict[str, Dict[str, Any]]] = None) -> str:
+        """The live session's own messaging socket (Claude Code's messagingSocketPath)."""
+        agents = self.server.claude.agents() if agents is None else agents
+        pid = (agents.get(self.sid) or {}).get("pid")
+        if not pid or self.killed:
+            return ""
+        try:
+            with open(os.path.expanduser(f"~/.claude/sessions/{pid}.json")) as fh:
+                path = json.load(fh).get("messagingSocketPath") or ""
+        except (OSError, ValueError):
+            return ""
+        return path if path and os.path.exists(path) else ""
+
     def state(self, agents: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         records = self.transcript()
         return {"id": self.sid, "name": self.name, **self.status(records, agents),
+                "socket": self.socket(agents),
                 "unread": max(0, len(records) - self.cursor),
                 "age_s": int(time.time() - self.started)}
 
@@ -321,6 +339,9 @@ class Server:
         self.lock = threading.RLock()
         self.state_file = os.path.join(config.home(), "sessions.json")
         self.sessions: Dict[str, Session] = {}
+        self.returns: Dict[str, str] = {}          # A address -> return socket here
+        self.inbox: List[Dict[str, Any]] = []      # messages for A, collected by `inbox`
+        self.inbox_cv = threading.Condition()
         try:
             with open(self.state_file) as fh:
                 for rec in json.load(fh):
@@ -368,6 +389,73 @@ class Server:
         LOG.info("session %s (%s) started: %s", sid, uuid, name)
         return one
 
+    # --- cross-session messages ---------------------------------------------------
+    def return_socket(self, a_addr: str) -> str:
+        """A socket here that stands for session `a_addr` on machine A.
+
+        A remote session that replies to it reaches the inbox, which A collects and
+        delivers into that session's own messaging socket.
+        """
+        if not a_addr.startswith("uds:"):
+            raise RuntimeError(f"not a uds: address: {a_addr!r}")
+        with self.lock:
+            path = self.returns.get(a_addr)
+            if path and os.path.exists(path):
+                return "uds:" + path
+            digest = __import__("hashlib").sha1(a_addr.encode()).hexdigest()[:12]
+            path = os.path.join(config.home(), "peers", f"a-{digest}.sock")
+            srv = wire.listen_uds(path)
+            self.returns[a_addr] = path
+        threading.Thread(target=_accept_loop, args=(srv, lambda c: self._returned(c, a_addr)),
+                         daemon=True).start()
+        LOG.info("return socket %s -> %s", path, a_addr)
+        return "uds:" + path
+
+    def _returned(self, conn: socket.socket, a_addr: str) -> None:
+        """A remote session sent a message to A: queue it for A's bridge."""
+        try:
+            for frame in wire.read_lines(conn):
+                sender = self.by_socket(str(frame.get("from", ""))[4:])
+                with self.inbox_cv:
+                    self.inbox.append({"to": a_addr, "sid": sender.sid if sender else "",
+                                       "name": sender.name if sender else "",
+                                       "frame": frame})
+                    self.inbox_cv.notify_all()
+                LOG.info("message from %s queued for %s",
+                         sender.sid if sender else "?", a_addr)
+        except (OSError, ValueError) as exc:
+            LOG.info("return socket read ended: %s", exc)
+        finally:
+            conn.close()
+
+    def by_socket(self, path: str) -> Optional[Session]:
+        agents = self.claude.agents()
+        for one in self.sessions.values():
+            if path and one.socket(agents) == path:
+                return one
+        return None
+
+    def deliver(self, one: Session, frame: Dict[str, Any]) -> str:
+        """Put a SendMessage line from A into the remote session's own messaging socket."""
+        a_addr = str(frame.get("from") or "")
+        if a_addr:
+            frame = wire.rewrite_from(frame, self.return_socket(a_addr))
+        path = one.socket()
+        if path:
+            wire.deliver_line(path, frame)
+            return "delivered"
+        # Stopped: wake it with the same text, by resuming it.
+        one.send(wire.frame_text(frame) or json.dumps(frame))
+        return "woken"
+
+    def take_inbox(self, wait: float) -> List[Dict[str, Any]]:
+        deadline = time.time() + max(0.0, wait)
+        with self.inbox_cv:
+            while not self.inbox and time.time() < deadline:
+                self.inbox_cv.wait(max(0.0, deadline - time.time()))
+            items, self.inbox = self.inbox, []
+        return items
+
     def handle(self, req: Dict[str, Any]) -> Dict[str, Any]:
         op = req.get("op")
         wait = float(req.get("wait") or 0)
@@ -387,10 +475,20 @@ class Server:
             for label, value in (("model", model), ("agent", agent)):
                 if value and not re.fullmatch(r"[A-Za-z0-9_.:/\[\]@-]{1,100}", value):
                     raise RuntimeError(f"invalid {label} {value!r}")
-            return self.new(req["prompt"], req.get("title") or "", model, agent).read(wait)
+            prompt = req["prompt"]
+            if req.get("reply_to"):
+                prompt = REPLY_NOTE.format(addr=self.return_socket(req["reply_to"])) + prompt
+            return self.new(prompt, req.get("title") or "", model, agent).read(wait)
+        if op == "inbox":
+            return {"ok": True, "items": self.take_inbox(min(wait, 50.0))}
         one = self.get(req.get("id", ""))
+        if op == "deliver":
+            return {"ok": True, "id": one.sid, "how": self.deliver(one, req.get("frame") or {})}
         if op == "send":
-            one.send(req.get("text") or "")
+            text = req.get("text") or ""
+            if req.get("reply_to"):
+                text = REPLY_NOTE.format(addr=self.return_socket(req["reply_to"])) + text
+            one.send(text)
             return one.read(wait)
         if op == "read":
             return one.read(wait)

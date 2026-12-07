@@ -48,6 +48,19 @@ Run it with no flags and it asks for each value. `--yes` asks nothing. The scrip
 installs the plugin into Claude Code and marks your project folders as trusted
 (`--project DIR`).
 
+### Install the plugin in Claude Code yourself
+
+The local script already does this. To do it by hand (or with `--no-install`):
+
+```text
+/plugin marketplace add jymchng/remote-subagent-plugin
+/plugin install rsap@rsap
+```
+
+From a shell: `claude plugin marketplace add jymchng/remote-subagent-plugin && claude
+plugin install rsap@rsap`. To try a checkout without installing:
+`claude --plugin-dir /path/to/remote-subagent-plugin`.
+
 ## 3. Use it
 
 Start `claude` on A. A SessionStart hook lists the remote machines (CPU, free RAM,
@@ -60,6 +73,14 @@ free disk), and the model calls the Agent tool with `subagent_type: "RemoteClaud
 | `@[REMOTE]gpu1/<id>` | collect its output since the last read |
 | `@[REMOTE]gpu1/<id> /kill` | stop it |
 | `/machines` · `/list` | resources · sessions |
+
+**SendMessage works both ways.** Every reply names the UDS the remote session listens
+on, for example `uds:~/.rsap/peers/gpu1-9a3be5a7.sock`. The foreground model calls
+`SendMessage(to="uds:…/gpu1-9a3be5a7.sock", message="…")` as with any other session. The
+remote session answers with `SendMessage` too, and its message arrives on A as
+`<cross-session-message from="uds:…/gpu1-9a3be5a7.sock">`. RSAP carries each message
+across, UDS ⇄ TLS ⇄ UDS, into the receiving session's own messaging socket. No setting
+needs changing.
 
 `model:` and `agent:` (for example `model:claude-sonnet-5-5 agent:Explore`) become
 `--model` and `--agent` on the remote `claude --bg`. Every reply states the model and
@@ -76,5 +97,28 @@ tool call. No local subagent runs. On B, the sessions show up in `claude agents`
 claude (A) ─hook─▶ UDS ─▶ bridge A ══TLS/TCP══▶ bridge B ─▶ UDS ─▶ server B ─▶ claude --bg (auto mode)
 ```
 
+A SendMessage takes the same link: A's peer socket `~/.rsap/peers/<machine>-<id>.sock`
+⇒ B ⇒ the remote session's messaging socket. The remote session replies to a return
+socket on B, which A's bridge drains into the foreground session's messaging socket.
+
 On each machine, check with `~/.rsap/plugin/bin/rsap status`; logs are in `~/.rsap/*.log`.
 Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Evidence
+
+These screenshots come from a real run. The "machines" are separate HOME directories
+on one host, linked over TLS on localhost, with Claude Code 2.1.337 and `gpt-6-luna`.
+
+| | |
+|---|---|
+| Installing the plugin in Claude Code | ![](evidences/01-install-plugin-in-claude-code.png) |
+| Setting up B | ![](evidences/02-setup-remote-machine-B.png) |
+| Setting up A with what B printed | ![](evidences/03-setup-local-machine-A.png) |
+| The foreground calls `RemoteClaudeSession(...)` to build a FastAPI URL shortener | ![](evidences/04-foreground-calls-RemoteClaudeSession.png) |
+| B's Agents Hub shows the `[REMOTE]` background session | ![](evidences/05-agents-hub-on-B-shows-REMOTE-session.png) |
+| The reply on A (4 tests passed, 98% coverage), then a follow-up to the same `@[REMOTE]` session | ![](evidences/07-follow-up-to-the-same-REMOTE-session.png) |
+| A simple subagent (40+2) still runs locally | ![](evidences/08-ordinary-subagent-still-runs-locally.png) |
+| `SendMessage` to the remote session's UDS, and its `SendMessage` replies, on A | ![](evidences/09-sendmessage-both-ways-A.png) |
+| The same exchange seen from the `[REMOTE]` session on B | ![](evidences/10-sendmessage-both-ways-B.png) |
+| An independent `pytest` of the built app on B | ![](evidences/11-independent-pytest-on-B.png) |
+| B's Agents Hub after the session completed | ![](evidences/12-agents-hub-on-B-completed.png) |

@@ -6,18 +6,30 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
-### Fixed
-- A turn that the API refuses (for example an unknown model) writes no
-  `turn_duration` record, so B waited out the whole timeout. An API-error reply, or a
-  session that `claude agents` shows as `failed`, now ends the turn. The error
-  text reaches the foreground model.
+## [0.4.0] - 2026-12-07
 
 ### Added
+- **SendMessage across machines, both ways.** Each remote session gets a peer socket
+  on A (`~/.rsap/peers/<machine>-<id>.sock`), and every reply and `/list` names it.
+  `SendMessage(to="uds:<that path>")` reaches the remote session's own messaging
+  socket on B. The remote session replies with `SendMessage` to a return socket on
+  B; A's bridge collects those replies (B op `inbox`) and delivers them into the
+  foreground session's messaging socket. They arrive there as
+  `<cross-session-message from="uds:<peer socket>">`. New B ops: `deliver`,
+  `inbox`. No Claude Code setting is changed.
+- README: installing the plugin in Claude Code, and an Evidence section with
+  screenshots in `evidences/`. Requirements 29–31.
 - `tools/termshot.py`: turns a `tmux capture-pane -e` screen into a PNG, for
   `evidences/`.
 - `CHANGELOG.md`, plus requirements 27 (public repo) and 28 (keep the docs current).
 - `AGENTS.md`: what the `claude agents` cache and `rsap down` must tolerate, and what
   each test covers. `CLAUDE.md`: publishing notes.
+
+### Fixed
+- A turn that the API refuses (for example an unknown model) writes no
+  `turn_duration` record, so B waited out the whole timeout. An API-error reply, or a
+  session that `claude agents` shows as `failed`, now ends the turn. The error
+  text reaches the foreground model.
 
 ## [0.3.0] - 2026-12-07
 

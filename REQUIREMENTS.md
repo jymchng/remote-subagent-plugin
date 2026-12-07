@@ -74,3 +74,22 @@ Every requirement given for this plugin, in the order it was given.
     commit and push.
 28. Keep **`CHANGELOG.md`, `REQUIREMENTS.md`, `AGENTS.md`, `CLAUDE.md` and `README.md`**
     up to date with the code.
+29. The README teaches how to **install the plugin in Claude Code**
+    (`/plugin marketplace add jymchng/remote-subagent-plugin`, then `/plugin install rsap@rsap`).
+30. **Screenshots** of the flow are kept in `evidences/` and shown in the README. They
+    show the `RemoteClaudeSession(...)` call, B's Agents Hub with the `[REMOTE]`
+    session, the FastAPI URL shortener built with over 50% coverage, and that a
+    simple subagent (e.g. "return 40+2") still runs **locally**.
+31. The foreground agent and a remote background session talk with Claude Code's own
+    **`SendMessage`, in both directions**:
+    - every reply (and `/list`) tells the model which **UDS address** the remote
+      session listens on (`uds:~/.rsap/peers/<machine>-<id>.sock`), and the foreground
+      sends to it with `SendMessage(to="uds:…")`;
+    - RSAP proxies the message over UDS ⇄ TLS ⇄ UDS into the remote session's own
+      messaging socket on B;
+    - the remote session replies with `SendMessage` to the `from` address it was given
+      (a return socket on B), and the reply arrives on A as a
+      `<cross-session-message from="uds:…">` in the foreground session;
+    - it works without changing any Claude Code setting (`crossSessionInbound` is left
+      alone);
+    - tested both ways, with screenshots in `evidences/`.
