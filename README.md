@@ -1,3 +1,5 @@
+<div align="center">
+
 # RSAP: Remote Subagent Proxy for Claude Code
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://code.claude.com/docs/en/plugins)
@@ -5,6 +7,8 @@
 [![Dependencies: none](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen)](rsap/)
 [![Transport: UDS ⇄ TLS ⇄ UDS](https://img.shields.io/badge/transport-UDS%20%E2%87%84%20TLS%20%E2%87%84%20UDS-blue)](#how-it-works)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
+
+</div>
 
 With RSAP, a Claude Code session on your machine (**A**) can start backgrounded
 Claude Code sessions on other machines (**B**) and keep a conversation going with

@@ -74,8 +74,11 @@ Every requirement given for this plugin, in the order it was given.
     commit and push.
 28. Keep **`CHANGELOG.md`, `REQUIREMENTS.md`, `AGENTS.md`, `CLAUDE.md` and `README.md`**
     up to date with the code.
-29. The README teaches how to **install the plugin in Claude Code**
-    (`/plugin marketplace add jymchng/remote-subagent-plugin`, then `/plugin install rsap@rsap`).
+29. The README has its own section on **installing the plugin in Claude Code**:
+    `/plugin marketplace add jymchng/remote-subagent-plugin` and
+    `/plugin install rsap@rsap` inside Claude Code, the same with `claude plugin …` from a
+    shell, plus how to update, disable or enable, uninstall, and try a checkout with
+    `--plugin-dir`. Every command in it is tested.
 30. **Screenshots** of the flow are kept in `evidences/` and shown in the README. They
     show the `RemoteClaudeSession(...)` call, B's Agents Hub with the `[REMOTE]`
     session, the FastAPI URL shortener built with over 50% coverage, and that a
@@ -92,4 +95,15 @@ Every requirement given for this plugin, in the order it was given.
       `<cross-session-message from="uds:…">` in the foreground session;
     - it works without changing any Claude Code setting (`crossSessionInbound` is left
       alone);
+    - the proxy delivers each message into the receiving session's own UDS: on B the
+      remote session's messaging socket, and on A the foreground session's;
     - tested both ways, with screenshots in `evidences/`.
+32. The README's **title and badges sit in a centered `<div align="center">`**.
+33. The SendMessage screenshots come from the **FastAPI URL shortener example, in the
+    interactive TUI** on A. They show the remote session sending its results, the
+    foreground answering with a follow-up task, and the remote session's second
+    reply. A matching screenshot shows the same exchange from B.
+34. **Stale screenshots are removed** from `evidences/` and the README. Every image in
+    `evidences/` is shown in the README, and every image the README shows exists.
+35. **Commit and push** to the public repo after every change.
+
