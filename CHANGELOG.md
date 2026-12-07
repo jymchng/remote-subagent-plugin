@@ -14,6 +14,7 @@ All notable changes to RSAP are recorded here. Format:
   now understood. It used to be ignored.
 - A new session's name no longer starts with RSAP's reply note when no title is
   given.
+- README section 3: installing, updating, disabling and removing the plugin in Claude Code.
 - Evidence 13–14: a full SendMessage round trip with a FastAPI URL shortener session, in A's TUI and on B.
 - `tests/e2e.sh` no longer lets its sessions reply into the Claude session that runs
   it.

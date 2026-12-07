@@ -48,20 +48,42 @@ Run it with no flags and it asks for each value. `--yes` asks nothing. The scrip
 installs the plugin into Claude Code and marks your project folders as trusted
 (`--project DIR`).
 
-### Install the plugin in Claude Code yourself
+## 3. Install the plugin in Claude Code (A)
 
-The local script already does this. To do it by hand (or with `--no-install`):
+`setup-local.sh` already does this step. Do it yourself if you ran the script with
+`--no-install`, or to install for another user.
+
+Only machine A needs the plugin. B runs plain `claude --bg` sessions.
+
+**Inside Claude Code**, type:
 
 ```text
 /plugin marketplace add jymchng/remote-subagent-plugin
 /plugin install rsap@rsap
 ```
 
-From a shell: `claude plugin marketplace add jymchng/remote-subagent-plugin && claude
-plugin install rsap@rsap`. To try a checkout without installing:
-`claude --plugin-dir /path/to/remote-subagent-plugin`.
+Then restart Claude Code so the plugin's hooks load.
 
-## 3. Use it
+**From a shell**:
+
+```bash
+claude plugin marketplace add jymchng/remote-subagent-plugin
+claude plugin install rsap@rsap
+claude plugin list                # shows rsap@rsap, enabled
+```
+
+| task | command |
+|---|---|
+| update | `claude plugin marketplace update rsap && claude plugin update rsap@rsap` |
+| turn off / on | `claude plugin disable rsap@rsap` · `claude plugin enable rsap@rsap` |
+| remove | `claude plugin uninstall rsap@rsap` |
+| try a checkout without installing | `claude --plugin-dir /path/to/remote-subagent-plugin` |
+
+The plugin's hooks call the bridge that `setup-local.sh` starts. Run that script
+(section 2) before using the plugin. Check the bridge with
+`~/.rsap/plugin/bin/rsap status`.
+
+## 4. Use it
 
 Start `claude` on A. A SessionStart hook lists the remote machines (CPU, free RAM,
 free disk), and the model calls the Agent tool with `subagent_type: "RemoteClaudeSession"`:
