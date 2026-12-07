@@ -1,0 +1,10 @@
+{
+  "name": "rsap",
+  "version": "0.3.0",
+  "description": "Remote subagent proxy: Agent(subagent_type=\"remote\") starts and talks to a backgrounded Claude Code session on another machine, over UDS -> TLS/TCP -> UDS.",
+  "license": "MIT",
+  "author": {
+    "name": "Jim Chng",
+    "email": "jimchng@outlook.com"
+  }
+}

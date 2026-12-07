@@ -1,0 +1,14 @@
+{
+  "name": "rsap",
+  "owner": {
+    "name": "Jim Chng",
+    "email": "jimchng@outlook.com"
+  },
+  "plugins": [
+    {
+      "name": "rsap",
+      "source": "./",
+      "description": "Remote subagent proxy for Claude Code"
+    }
+  ]
+}

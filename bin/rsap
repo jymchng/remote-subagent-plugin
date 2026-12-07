@@ -1,0 +1,5 @@
+#!/bin/sh
+# rsap launcher: runs the stdlib-only package next to this script. PYTHONSAFEPATH
+# keeps python from importing an `rsap` from the current directory instead.
+here=$(cd "$(dirname "$0")/.." && pwd)
+PYTHONSAFEPATH=1 PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m rsap "$@"

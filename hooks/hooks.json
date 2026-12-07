@@ -1,0 +1,20 @@
+{
+  "description": "RSAP: Agent(subagent_type=\"remote\") is answered by a backgrounded Claude session on another machine. Every other tool call, and every session on a machine without ~/.rsap/local.json, is left alone.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/rsap\" hook sessionstart", "timeout": 45}
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/rsap\" hook pretooluse", "timeout": 1800}
+        ]
+      }
+    ]
+  }
+}

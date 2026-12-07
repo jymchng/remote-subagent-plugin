@@ -1,0 +1,71 @@
+# Requirements
+
+Every requirement given for this plugin, in the order it was given.
+
+## Purpose and transport
+
+1. The plugin is a **proxy**. It uses Claude Code tool hooks and a
+   **UDS <-> HTTPS/TLS (TCP) <-> UDS** transport.
+2. An interactive Claude session on the local machine **A** (which may itself be
+   backgrounded) can **spawn a new backgrounded Claude session on a remote machine B**.
+3. The foreground session on A can **communicate back and forth** with the backgrounded
+   remote session on B.
+
+## How the model uses it
+
+4. The foreground agent **decides for itself** when to use a remote session. The hook
+   activates when the agent calls the Agent tool with **`subagent_type: "remote"`**.
+5. A **SessionStart hook** tells the model that this `remote` subagent type exists.
+6. **No intermediate agent:** no local subagent runs. The hook answers the call itself.
+7. The reply arriving as a hook/tool **error is acceptable**. It must start with
+   **`[DO NOT BE ALARMED]`** and explain why the error is unavoidable.
+8. The foreground agent can **choose which remote machine** to start a session on,
+   based on each machine's **RAM and storage**.
+9. The tool call is shown as **`RemoteClaudeSession(...)`** (renamed from
+   `RemoteSession`). Claude Code labels an Agent call by its `subagent_type`, so the
+   model is taught `subagent_type: "RemoteClaudeSession"`; the hook also accepts `"remote"`.
+
+## Remote sessions
+
+10. Remote sessions run in **auto mode** (`--permission-mode auto`) and are
+    **backgrounded** (`claude --bg`).
+11. Their names have a **`[REMOTE]` prefix**.
+12. The remote machine's **Agents Hub** (`claude agents`) can see the `[REMOTE]`
+    background sessions.
+
+## Setup
+
+13. There are **two bash setup scripts**: one for the local machine, one for the remote.
+14. The scripts **make sure `claude` is installed** (with install instructions if it
+    is not) and that the folders it runs in are **trusted**.
+15. The scripts can be run via **`curl -fsSL ... | bash`**, and they **install the
+    Python files** themselves.
+16. The scripts are **interactive** by default, with an option to run **silently with
+    default values**.
+17. The remote script **prints the values** to copy into the local script.
+
+## Packaging and docs
+
+18. The plugin author is **Jim Chng <jimchng@outlook.com>**.
+19. The README is **concise and to the point**: how to set up the local and remote
+    machines.
+20. The README has **badges**.
+21. The README shows the **`curl -fsSL` commands** for both scripts.
+
+## Testing
+
+22. Test with Claude Code against **`localhost:4000`** with model **`gpt-6-luna`**.
+23. End-to-end test: the foreground agent asks the remote agent to **build a FastAPI
+    URL shortener with at least 50% test coverage**.
+24. Test that the **foreground agent itself can send messages to and receive replies
+    from** the remote session: start it, read its reply, send a follow-up to the same
+    session, and get that answer back.
+
+## Additions
+
+25. A remote background session is addressed as **`@[REMOTE]<machine>/<id>`**.
+26. The foreground agent can choose the remote session's **model** and **agent type**
+    (e.g. `model:claude-sonnet-5-5 agent:Explore`). They are passed to the remote
+    `claude --bg` as `--model` and `--agent`, and are **verified**: each reply reports
+    the model and agent read back from the session's own transcript. (`claude --bg`
+    refuses `-p`/`--print`, so it runs without `-p`.)
