@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/assets/claude-remote-subagent-plugin-logo-transparent-bg.png" alt="RSAP logo" width="200">
+
 # RSAP: Remote Subagent Proxy for Claude Code
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://code.claude.com/docs/en/plugins)

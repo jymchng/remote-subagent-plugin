@@ -14,6 +14,7 @@ All notable changes to RSAP are recorded here. Format:
   now understood. It used to be ignored.
 - A new session's name no longer starts with RSAP's reply note when no title is
   given.
+- README: the logo (`assets/`, linked by its raw GitHub URL) above the title.
 - README: title and badges centered in a `<div align="center">`. Requirements 32–35.
 - README section 3: installing, updating, disabling and removing the plugin in Claude Code.
 - Evidence replaced by screenshots 15–20 from one end-to-end run on Claude Code
