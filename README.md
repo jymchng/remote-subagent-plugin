@@ -24,6 +24,14 @@ them. The model chooses a machine by its free RAM and disk, then calls
   Without it, the setup scripts stop and print install steps.
 - B's TLS port (default `8443`) reachable from A.
 
+### Supported operating systems
+
+RSAP currently supports **Linux** on both the local machine (A) and the remote machine (B).
+
+macOS and Windows are not officially supported at this time. The setup scripts and runtime depend on Unix-specific functionality, including Unix domain sockets, Bash, process management, and Linux/GNU command-line utilities.
+
+Both machines must run a supported Linux distribution.
+
 ## 1. Remote machine (B)
 
 ```bash
