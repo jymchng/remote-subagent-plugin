@@ -16,7 +16,10 @@ All notable changes to RSAP are recorded here. Format:
   given.
 - README: title and badges centered in a `<div align="center">`. Requirements 32–35.
 - README section 3: installing, updating, disabling and removing the plugin in Claude Code.
-- Evidence 13–14: a full SendMessage round trip with a FastAPI URL shortener session, in A's TUI and on B.
+- Evidence replaced by screenshots 15–20 from one end-to-end run on Claude Code
+  2.1.339: spawn, Agents Hub, SendMessage both ways seen from A and from B, and the
+  finished FastAPI app (97% coverage). Screenshots 01–14 were removed (requirement 34);
+  requirement 30 no longer asks for the local-subagent screenshot.
 - `tests/e2e.sh` no longer lets its sessions reply into the Claude session that runs
   it.
 

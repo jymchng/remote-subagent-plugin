@@ -81,8 +81,8 @@ Every requirement given for this plugin, in the order it was given.
     `--plugin-dir`. Every command in it is tested.
 30. **Screenshots** of the flow are kept in `evidences/` and shown in the README. They
     show the `RemoteClaudeSession(...)` call, B's Agents Hub with the `[REMOTE]`
-    session, the FastAPI URL shortener built with over 50% coverage, and that a
-    simple subagent (e.g. "return 40+2") still runs **locally**.
+    session, `SendMessage` both ways seen from A and from B, and the FastAPI URL
+    shortener built with over 50% coverage.
 31. The foreground agent and a remote background session talk with Claude Code's own
     **`SendMessage`, in both directions**:
     - every reply (and `/list`) tells the model which **UDS address** the remote

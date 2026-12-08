@@ -132,21 +132,16 @@ Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Evidence
 
-These screenshots come from a real run. The "machines" are separate HOME directories
-on one host, linked over TLS on localhost, with Claude Code 2.1.337 and `gpt-6-luna`.
+These screenshots come from one real run in the interactive TUI. The "machines" are
+separate HOME directories on one host, linked over TLS on localhost, with Claude Code
+2.1.339 and `gpt-6-luna`. A asked B for a FastAPI URL shortener with at least 50% test
+coverage.
 
 | | |
 |---|---|
-| Installing the plugin in Claude Code | ![](evidences/01-install-plugin-in-claude-code.png) |
-| Setting up B | ![](evidences/02-setup-remote-machine-B.png) |
-| Setting up A with what B printed | ![](evidences/03-setup-local-machine-A.png) |
-| The foreground calls `RemoteClaudeSession(...)` to build a FastAPI URL shortener | ![](evidences/04-foreground-calls-RemoteClaudeSession.png) |
-| B's Agents Hub shows the `[REMOTE]` background session | ![](evidences/05-agents-hub-on-B-shows-REMOTE-session.png) |
-| The reply on A (4 tests passed, 98% coverage), then a follow-up to the same `@[REMOTE]` session | ![](evidences/07-follow-up-to-the-same-REMOTE-session.png) |
-| A simple subagent (40+2) still runs locally | ![](evidences/08-ordinary-subagent-still-runs-locally.png) |
-| `SendMessage` to the remote session's UDS, and its `SendMessage` replies, on A | ![](evidences/09-sendmessage-both-ways-A.png) |
-| The same exchange seen from the `[REMOTE]` session on B | ![](evidences/10-sendmessage-both-ways-B.png) |
-| An independent `pytest` of the built app on B | ![](evidences/11-independent-pytest-on-B.png) |
-| B's Agents Hub after the session completed | ![](evidences/12-agents-hub-on-B-completed.png) |
-| FastAPI round trip by `SendMessage`, in A's TUI: the remote session sends its results (3 passed, 95%), A answers asking for `GET /stats/{code}`, and the remote session sends back 4 passed, 97% | ![](evidences/13-sendmessage-fastapi-round-trip-A.png) |
-| The same round trip seen from the FastAPI `[REMOTE]` session on B | ![](evidences/14-sendmessage-fastapi-round-trip-B.png) |
+| 1. The foreground on A spawns `RemoteClaudeSession(build-box: implement URL shortener)` | ![](evidences/15-e2e-A-spawns-RemoteClaudeSession.png) |
+| 2. `[REMOTE] build-box: implement URL shortener` in B's Agents Hub, writing `app.py` | ![](evidences/16-e2e-B-agents-hub-REMOTE-session.png) |
+| 3. On A: the reply (3 passed, 95%), then a `SendMessage` asking for `GET /stats/{code}`, and the remote session's `SendMessage` reply (4 passed, 97%) | ![](evidences/17-e2e-A-SendMessage-and-reply.png) |
+| 4. The same exchange on B: the `[REMOTE]` session receives A's message… | ![](evidences/18-e2e-B-receives-SendMessage.png) |
+| …adds the endpoint and its test, and answers with `SendMessage` | ![](evidences/19-e2e-B-replies-with-SendMessage.png) |
+| 5. The finished work on B: three routes, `pytest --cov-fail-under=50` passes at 97% | ![](evidences/20-e2e-B-work-completed.png) |
