@@ -1,4 +1,7 @@
-__pycache__/
-*.py[cod]
 *.log
+*.out
+*.py[cod]
+*.test
 .rsap/
+/spool.test
+__pycache__/
