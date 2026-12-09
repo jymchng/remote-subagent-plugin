@@ -23,11 +23,11 @@ V2="$(awk '/^## Install/{f=1;next} /^## Evidence/{f=0} f' "$ROOT/README.md")"   
 # the first and second ```bash blocks of the Install section, each joined into one line
 block() { awk -v n="$1" '/^```bash/{c++; b=(c==n); next} /^```/{b=0} b' <<<"$V2" | tr '\n' ' ' | sed 's/\\ / /g'; }
 INSTALL_CMD="$(block 1)"; JOIN_CMD="$(block 2)"
-case "$INSTALL_CMD" in *install.sh*"--version"*"--host"*) ok "README has a first-machine install command with a pinned --version" ;; *) bad "no install command in README" "$INSTALL_CMD"; exit 1 ;; esac
+case "$INSTALL_CMD" in *install.sh*"--host"*) ok "README has a first-machine install command" ;; *) bad "no install command in README" "$INSTALL_CMD"; exit 1 ;; esac
+case "$INSTALL_CMD $JOIN_CMD" in *"--version"*) bad "the README's install commands pin a --version: a stable release takes the latest" ;; *) ok "the README's install commands take the latest release (no --version pin)" ;; esac
 case "$JOIN_CMD" in *install.sh*"--token"*) ok "README has a join command with --token" ;; *) bad "no join command in README" "$JOIN_CMD"; exit 1 ;; esac
-VER="$(grep -o -- '--version v[0-9][^ ]*' <<<"$INSTALL_CMD" | head -1 | sed 's/--version v//')"
-PLUGIN_VER="$(grep -o '"version": *"[^"]*"' "$ROOT/.claude-plugin/plugin.json" | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
-[ "$VER" = "$PLUGIN_VER" ] && ok "README pins $VER, the version in plugin.json" || bad "README pins $VER but plugin.json is $PLUGIN_VER"
+VER="$(grep -o '"version": *"[^"]*"' "$ROOT/.claude-plugin/plugin.json" | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"   # the release under test
+case "$VER" in *-*) bad "plugin.json says $VER, a pre-release: this README is written for a stable release" ;; *) ok "plugin.json says $VER, a stable release" ;; esac
 
 # --- a local release of this checkout -----------------------------------------------------------------
 case "$(uname -s)" in Linux) OS=linux ;; Darwin) OS=darwin ;; *) echo "unsupported OS"; exit 2 ;; esac

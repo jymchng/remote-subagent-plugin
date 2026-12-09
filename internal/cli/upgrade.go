@@ -192,7 +192,7 @@ func cmdUpgrade(args []string, stdout, stderr io.Writer) int {
 	if err := fetchTo(base+"/SHA256SUMS", &sb, 1<<20); err != nil {
 		hint := ""
 		if *ver == "latest" {
-			hint = "\n(GitHub's \"latest\" skips pre-releases: name one with --version, e.g. --version 2.0.0-rc1)"
+			hint = "\n(GitHub's \"latest\" skips pre-releases: if only pre-releases exist, name one with --version, e.g. --version 2.0.0-rc3)"
 		}
 		fmt.Fprintf(stderr, "rsap upgrade: could not download SHA256SUMS: %v%s\n", err, hint)
 		return ExitGeneric

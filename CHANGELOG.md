@@ -5,6 +5,12 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-09
+
+The first stable release. Same code as `2.0.0-rc3`; what changed is how it is published and described: it is not a
+pre-release, so `releases/latest` resolves and the README's install commands no longer pin a `--version`.
+Recorded runs of the session-to-session messaging (tested but not recorded) are planned for 2.1.0.
+
 ## [2.0.0-rc3] - 2026-12-09 (pre-release)
 
 ### Removed

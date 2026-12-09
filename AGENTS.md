@@ -46,7 +46,8 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 - Releases: push tag `vX.Y.Z` equal to `.claude-plugin/plugin.json`'s version. `release.yml` builds four targets on
   runners (never cross-compile locally), builds twice and compares (`-buildvcs=false` keeps that stable), signs
   `SHA256SUMS` with cosign keyless, attaches an SBOM. A tag with a suffix (`-rc3`) is a pre-release, which
-  GitHub's `releases/latest` skips, so `install.sh` and `rsap upgrade` need `--version` until a stable release exists.
+  GitHub's `releases/latest` skips, so `install.sh` and `rsap upgrade` need `--version` to reach one; a plain
+  `vX.Y.Z` tag is a stable release and becomes the latest.
 - CI actions are pinned to commit SHAs. `go.mod` pins a `toolchain` that govulncheck accepts: raise it when
   govulncheck names a newer fixed version.
 - A fix for a bug gets a test that fails when the fix is reverted (mutation check).
