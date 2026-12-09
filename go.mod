@@ -2,6 +2,8 @@ module github.com/jymchng/remote-subagent-plugin
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require github.com/cockroachdb/pebble v1.1.5
 
 require (
