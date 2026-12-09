@@ -26,9 +26,10 @@ and any session can `SendMessage` any other. It ships as one static binary
 so it needs no Python. **Operating systems:** CI builds the macOS binaries, but they have never been run on a Mac, and
 the installer, the daemon and the tests have only been exercised on Linux. Treat macOS as untested.
 
-> **Not released yet.** The commands below work once a release is published. Until then use the v1
-> instructions that follow. Known limits: see [prds/WAVE2.md](prds/WAVE2.md) (three performance targets are
-> not met) and [prds/PARITY.md](prds/PARITY.md) (what is still missing before v1 can be retired).
+> **Pre-release.** `v2.0.0-rc1` is published as a GitHub pre-release: signed, with an SBOM, and installed by
+> the commands below. It has not been run on macOS, on two real `claude` machines, or against a real v1
+> install. Known limits: see [prds/WAVE2.md](prds/WAVE2.md) (three performance targets are not met) and
+> [prds/PARITY.md](prds/PARITY.md).
 
 First machine (it becomes the mesh's certificate authority):
 
@@ -38,7 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main
 ```
 
 `--version` is pinned because the installer's default, `latest`, follows GitHub's "latest release" link, which
-I expect to skip pre-releases (not yet confirmed for this repository); pin it until a stable release exists.
+skips pre-releases (checked: it answers 404 for this repository); pin it until a stable release exists.
+With `cosign` installed the installer also checks the signature of `SHA256SUMS`.
 
 It prints the exact command for the next machine, which carries a one-time join token. Mesh members
 must reach each other on the mesh port (`7777`) and the first machine on the port above it (`7778`) to join.
@@ -47,6 +49,9 @@ Every machine in a mesh can run code on every other: add only machines you trust
 
 Existing v1 users: `rsap migrate --dry-run` shows what it would do, `rsap migrate` moves a machine over, and
 `rsap migrate --rollback` undoes it. The old `setup-*.sh` scripts still work and print a notice.
+
+Update with `rsap upgrade --version 2.0.0-rc1` (checksum and signature checked, the daemon restarts, the mesh
+identity is kept). Remove with `rsap uninstall` (`--purge` also deletes `~/.rsap`, including the mesh identity).
 
 Useful commands: `rsap mesh ls`, `rsap ls`, `rsap spawn local|remote`, `rsap send`, `rsap stop`,
 `rsap doctor` (`--wire`, `--fix`, `--hooks FILE`), `rsap status`.

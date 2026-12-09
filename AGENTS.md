@@ -3,6 +3,52 @@
 Guidance for coding agents working on RSAP, the Remote Subagent Proxy plugin for
 Claude Code. `REQUIREMENTS.md` lists every requirement it must meet; read it first.
 
+## Two implementations (v2 is a pre-release)
+
+| | v1 (Python) | v2 (Go mesh) |
+|---|---|---|
+| code | `rsap/` | `cmd/rsap`, `internal/` |
+| shape | machine A talks to machines B through bridges | every machine runs the same daemon; any session can spawn on, and `SendMessage`, any other |
+| install | `scripts/setup-{local,remote}.sh` (now deprecation shims that forward to `install.sh`) | `scripts/install.sh`: downloads a signed GitHub release binary |
+| tests | `tests/test_transport.py`, `tests/e2e.sh` | `go test -race ./...`, `tests/install_test.sh`, `tests/launcher_test.sh`, `tests/w1_*.sh`, `tests/w2_*.sh` |
+
+`bin/rsap` is the switch: it runs the Go binary when `$RSAP_HOME/pki/machine.crt` exists and the
+binary is installed (`~/.local/bin/rsap`, then PATH), and the Python package otherwise. So a v1
+machine stays v1 until `rsap migrate` or `rsap mesh init|join` runs. `prds/` holds the design
+(PRDs, `DECISIONS.md`, `WAVES.md`, `PARITY.md` with the build list for retiring v1).
+
+### v2 layout (`internal/`)
+
+| package | role |
+|---|---|
+| `entity`, `registry` | session identity (`machine/id`, alias) and the in-memory table with Watch |
+| `wire` | Claude Code cross-session message lines (parse, rewrite `from`) |
+| `router`, `peers` | sharded delivery; one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
+| `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
+| `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `@x /kill` |
+| `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA and one-time join tokens, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery |
+| `daemon` | wires everything; the admin socket opens last, so `rsap up` means ready |
+| `migrate` | v1 to v2 and back (`rsap migrate [--dry-run|--rollback]`) |
+| `cli` | every `rsap` command, including `upgrade` and `uninstall`; `MachineName()` is `RSAP_MACHINE`, else the mesh identity's name, else the hostname |
+
+### v2 rules
+
+- Go stdlib plus pebble and `golang.org/x/*` only; static binaries (`CGO_ENABLED=0`).
+- Releases: push tag `vX.Y.Z` equal to `.claude-plugin/plugin.json`'s version. `release.yml` builds
+  four targets on runners (never cross-compile locally), builds twice and compares
+  (`-buildvcs=false` is what keeps that stable), signs `SHA256SUMS` with cosign keyless, attaches an
+  SBOM. A tag with a suffix (`-rc1`) is a pre-release, which GitHub's `releases/latest` skips, so
+  `install.sh` and `rsap upgrade` need `--version` until a stable release exists.
+- CI actions are pinned to commit SHAs. `go.mod` pins a `toolchain` that govulncheck accepts: raise it
+  when govulncheck names a newer fixed version.
+- A fix for a bug gets a test that fails when the fix is reverted (mutation check).
+- Tests run the real binary and need free disk (the spawn guard refuses under 512 MiB); `internal/cli`
+  tests skip on a nearly full temp dir.
+- Peer sockets never write a reply line (Claude's SendMessage would report a timeout).
+- Claude Code drops cross-session messages sent faster than about 1/s (`prds/WAVE2.md`).
+
+## v1 (Python) notes: the rest of this file
+
 ## What it is
 
 A foreground Claude Code session on machine A uses the Agent tool with

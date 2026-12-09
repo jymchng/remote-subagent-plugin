@@ -107,3 +107,17 @@ Every requirement given for this plugin, in the order it was given.
     `evidences/` is shown in the README, and every image the README shows exists.
 35. **Commit and push** to the public repo after every change.
 
+## v2 (Go mesh) additions
+
+These come from the user's brief for v2; v1 requirements 1 to 35 still describe the shipped Python version.
+
+36. **Many to many.** Any foreground session can spawn a `RemoteClaudeSession` or a `LocalClaudeSession`, and any
+    entities (foreground, background, local, remote) can `SendMessage` each other.
+37. The implementation is **Go**, highly concurrent and performant, shipped as static binaries for Linux and
+    macOS (amd64, arm64) from GitHub Releases.
+38. **Install by one command** (`scripts/install.sh`), checksum-verified, cosign-verified when cosign exists;
+    the `setup-*.sh` scripts remain as shims that say so.
+39. A **tag builds the release** on CI runners (no local cross-compiling), reproducibly, signed with cosign
+    keyless, with an SBOM; a suffixed tag is a pre-release.
+40. **v1 users can move**: `rsap migrate` (with `--dry-run` and `--rollback`), `rsap upgrade`, `rsap uninstall`.
+41. Design decisions are recorded in `prds/DECISIONS.md`; the PRDs are in `prds/`.

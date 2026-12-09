@@ -1,8 +1,8 @@
 # v1 parity slice (decision D30)
 
 What must exist before a v1 user can move to the Go version. This is a slice of Wave 5 that may be built
-before Wave 3. Status as of 2026-12-09, after Wave 2. Nothing here is built yet except the release
-workflow files, and those have never run on GitHub.
+before Wave 3. Status as of 2026-12-09: the slice is built and `v2.0.0-rc1` is published (pre-release). What is still open is
+listed in section 8 and in the "not verified" notes below.
 
 `prds/parity.md` (lower case) maps each of the 35 v1 requirements to a PRD. This file is the build list
 for the slice, and its definition of done.
@@ -11,11 +11,11 @@ for the slice, and its definition of done.
 
 | Item | State |
 |---|---|
-| `.github/workflows/release.yml`: tag `vX.Y.Z` runs vet, race tests, govulncheck, builds linux and darwin x amd64 and arm64 on the runners (no local cross-compiling), a reproducible-build check, `SHA256SUMS`, a cosign keyless signature, a CycloneDX SBOM, then `gh release create` | **written, never run.** `actionlint` reports no findings. Locally verified only: two native builds with the same flags are byte-identical and the version stamp is in the binary. |
-| `ci.yml` cross-build job: builds and vets the four targets on every push and pull request | written, never run |
-| Pin action versions to commit SHAs (P17-R10) | **not done**: they are tags |
-| The remote `origin` points at `jymchng/claude-code-plugins`, not `jymchng/remote-subagent-plugin` (D28) | **must be fixed before the first tag** |
-| First real release, to see cosign and `gh release create` work | not done; use a pre-release tag such as `v2.0.0-rc1` |
+| `.github/workflows/release.yml`: tag `vX.Y.Z` runs vet, race tests, govulncheck, builds linux and darwin x amd64 and arm64 on the runners (no local cross-compiling), a reproducible-build check, `SHA256SUMS`, a cosign keyless signature, a CycloneDX SBOM, then `gh release create` | **ran.** The first run failed its build-twice check (`vcs.modified`), fixed with `-buildvcs=false`; the second run published `v2.0.0-rc1` as a pre-release |
+| `ci.yml` cross-build job: builds and vets the four targets on every push and pull request | runs and passes |
+| Pin action versions to commit SHAs (P17-R10) | done |
+| The remote `origin` is `jymchng/remote-subagent-plugin` (D28) | done |
+| First real release, to see cosign and `gh release create` work | done: `v2.0.0-rc1`. `cosign verify-blob` against the workflow identity succeeds, `SHA256SUMS` matches all four binaries, and `releases/latest` answers 404 (pre-releases are skipped, as the README says) |
 
 ## 2. Installer (PRD-17 P17-R3)
 
@@ -30,8 +30,9 @@ no TTY.
 **Also run once for real in this session** against a throwaway local release (the real `rsap` binary built
 with a version stamp, a real `SHA256SUMS`, served over HTTP, a throwaway HOME): it installed the binary,
 trusted the work dir, created a mesh, wrote and registered the plugin, started the daemon, printed the join
-command, and left the real `~/.claude.json` and plugin registry untouched. Not exercised: the cosign path on a
-real signature, interactive prompts, the shims' download fallback, macOS.
+command, and left the real `~/.claude.json` and plugin registry untouched. Since then: the README's command was run against the published release, and the installer's cosign path was run
+with a real cosign against the real signature. Not exercised: interactive prompts, the shims' download
+fallback, macOS.
 
 ## 3. Go CLI gaps against v1
 
@@ -49,7 +50,7 @@ real signature, interactive prompts, the shims' download fallback, macOS.
 | prompt `@[REMOTE]machine/id <message>` and the bare form (collect output) | **dropped**: `SendMessage` to the session's `uds:` address replaces both; a follow-up through the Agent tool is no longer supported |
 | `on:<machine> model: agent:` first-line syntax | still parses (PRD-14, one release) |
 | `rsap install-plugin`, `install-service` | **built**: the plugin has command hooks for both events; the service is a systemd user unit or launchd agent |
-| `rsap upgrade`, `uninstall` | **not built**: re-running `install.sh` upgrades; no uninstall |
+| `rsap upgrade`, `uninstall` | **built** (`internal/cli/upgrade.go`): upgrade checks the checksum (and the cosign signature when cosign is installed), runs the new binary once, replaces atomically, refreshes the plugin and restarts the daemon; uninstall keeps `~/.rsap` unless `--purge`. Tested against a local release (`TestUpgrade*`, `TestUninstall*`, `tests/readme_test.sh`) |
 
 ## 4. Migration from v1 (PRD-21 P21-R5 to R7)
 
@@ -69,17 +70,16 @@ Not tested against a real v1 install or real `[REMOTE]` sessions.
 (`tests/launcher_test.sh`, 8 cases). That is the switch: installing the plugin alone changes nothing for a v1
 machine, and `rsap migrate` or `mesh init|join` is what flips it. `hooks/hooks.json` is unchanged and still
 calls `bin/rsap`, so the same plugin serves both. `rsap install-plugin` also writes a Go-only plugin to
-`~/.rsap/plugin-go` whose hooks call the Go binary directly. `.claude-plugin/plugin.json` is still `0.4.0`: it
-must equal the tag before a release (the workflow enforces it).
+`~/.rsap/plugin-go` whose hooks call the Go binary directly. `.claude-plugin/plugin.json` is `2.0.0-rc1`, equal to the tag (the workflow enforces it).
 
 ## 6. Docs and tests the slice owes
 
-- README: a **v2 pre-release section is written** (install command, join, migrate, commands) and the v1
-  instructions are kept below it. Marked "not released yet".
-- Regenerated `evidences/` screenshots (REQUIREMENTS #30, #33, #34): **not done**; the current ones show Python.
-- `tests/install_test.sh`, `tests/launcher_test.sh` and the migrate tests exist. **No test runs the README
-  commands**, and nothing exercises `rsap upgrade`.
-- `AGENTS.md`, `CLAUDE.md`, `REQUIREMENTS.md`: **not updated** for the Go layout.
+- README: the v2 pre-release section (install, join, migrate, upgrade, uninstall, commands) sits above the v1
+  instructions and is marked as a pre-release.
+- `evidences/` screenshots (REQUIREMENTS #30, #33, #34): still the Python ones; see section 8.
+- `tests/install_test.sh`, `tests/launcher_test.sh`, `tests/readme_test.sh` (runs the README's install, upgrade
+  and uninstall and checks every command it names) and the migrate tests exist, and CI runs the three shell suites.
+- `AGENTS.md`, `CLAUDE.md`, `REQUIREMENTS.md`: updated for the Go layout.
 
 ## 7. Definition of done
 
@@ -92,4 +92,10 @@ empty row; and the release workflow has produced a signed pre-release that the i
 
 Waves 3 and 4 (SWIM, replicated registry, relay, revocation, simulation, load tests, observability, security
 review), the three missed Wave 2 performance targets, and Wave 1's deferred S1 and S2. A release made from
-this slice would carry those limits, and the README should say so.
+this slice carries those limits, and the README says so.
+
+Also still open after `v2.0.0-rc1`: the `evidences/` screenshots show the Python flow and were not regenerated;
+macOS has never run the binary; nothing has run on two real machines with real `claude` (the Codespace test
+used the fake claude); `rsap migrate` has not met a real v1 install; there is no independent security review;
+`rsap upgrade` duplicates the download and checksum logic of `install.sh` (they can drift: decided in
+favour of a command that needs no script on the machine).

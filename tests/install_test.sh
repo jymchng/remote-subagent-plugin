@@ -92,7 +92,7 @@ contains "$OUT" "warning: cosign" && bad "cosign present should not warn" || ok 
 grep -q -- "--certificate-identity-regexp ^https://github.com/jymchng/remote-subagent-plugin/\\\\.github/workflows/release\\\\.yml@refs/tags/v" "$COSIGN_LOG" \
   && grep -q -- "--certificate-oidc-issuer https://token.actions.githubusercontent.com" "$COSIGN_LOG" \
   && ok "success: cosign called with identity and issuer" || bad "cosign args" "$(cat "$COSIGN_LOG")"
-[ -z "$(ls -A "$PFX/bin" | grep '^\.rsap\.')" ] && ok "success: no temp file left in bin dir" || bad "temp file left"
+compgen -G "$PFX/bin/.rsap.*" >/dev/null && bad "temp file left" || ok "success: no temp file left in bin dir"
 
 # 2. latest resolution via the base: no --version ---------------------------------------------
 new_case latest

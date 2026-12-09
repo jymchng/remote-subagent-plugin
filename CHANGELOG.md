@@ -60,8 +60,29 @@ All notable changes to RSAP are recorded here. Format:
   sessions on other machines too), and a `bin/rsap` launcher that runs the Go binary on a machine with a
   mesh identity and the Python package elsewhere. README gains a v2 pre-release section. See `prds/PARITY.md`.
 - `spikes/burstprobe/` (message loss with no mesh) and `spikes/stallprobe/` (host stalls).
+- `v2.0.0-rc1`, the first release from `release.yml`, published as a pre-release (four static binaries,
+  `SHA256SUMS` with a cosign keyless signature, a CycloneDX SBOM). The signature was verified with cosign
+  against the workflow identity, and the README's install command was run against the published assets.
+- `rsap upgrade [--version V] [--check] [--force]` (checksum, cosign when installed, "the new binary runs",
+  atomic replace, plugin refresh, daemon restart; identity and spool untouched) and `rsap uninstall [--yes]
+  [--purge]` (daemon, service, plugin, binary; keeps `~/.rsap` unless `--purge`, which refuses `$HOME`).
+- `tests/readme_test.sh` runs the README's v2 install command against a local release of the checkout, then
+  `upgrade` and `uninstall`, and checks that every `rsap <command>` the README names exists. The installer,
+  launcher and README shell tests now run in CI with shellcheck.
+- `AGENTS.md`, `CLAUDE.md` and `REQUIREMENTS.md` describe the Go layout (requirements 36 to 41).
+
+### Changed
+- `scripts/setup-local.sh` and `scripts/setup-remote.sh` are now the deprecation shims that forward to
+  `scripts/install.sh` (they used to be the v1 installers).
 
 ### Fixed
+- (Go daemon, found by installing the published release) `rsap mesh init --name gpu1` followed by `rsap up`
+  failed with "this machine is <hostname> but the mesh identity is for gpu1" unless `RSAP_MACHINE` was set.
+  The machine name is now `RSAP_MACHINE`, else the mesh identity's name, else the hostname.
+- (Go daemon, found by `TestW1EndToEnd`) a spawn reply could name a peer socket before it existed;
+  `Peers.Ensure` now creates it first.
+- The release workflow's build-twice check failed because the first build's `dist/` made the second build
+  stamp `vcs.modified=true`; builds now use `-buildvcs=false`.
 - (Go daemon) a refusal from a remote machine (alias already taken, no claude installed) was reported as
   "the session may or may not exist" because `mesh.Call` passed the link's error frame on as a transport
   error. It now comes back as that refusal, with its own code.
