@@ -87,6 +87,20 @@ class H(http.server.BaseHTTPRequestHandler):
         try:
             c.request(self.command, self.path, body=body, headers=hdr)
             r = c.getresponse()
+            if r.status >= 400 and os.environ.get("STRIP_ERRLOG"):
+                errbody = r.read()
+                with open(os.environ["STRIP_ERRLOG"], "a") as f:
+                    f.write("%s %s -> %s %s\n   request keys: %s\n" % (self.command, self.path, r.status, errbody[:300],
+                                                                   sorted(json.loads(body)) if body[:1] == b"{" else "-"))
+                self.send_response(r.status)
+                for k, v in r.getheaders():
+                    if k.lower() not in HOP:
+                        self.send_header(k, v)
+                self.send_header("Content-Length", str(len(errbody)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(errbody)
+                return
             self.send_response(r.status)
             for k, v in r.getheaders():
                 if k.lower() not in HOP:
