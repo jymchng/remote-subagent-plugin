@@ -73,7 +73,9 @@ jobs:
           out="rsap_${ver}_${GOOS}_${GOARCH}"
           mkdir -p dist
           build() {
-            go build -trimpath \
+            # -buildvcs=false: the first build writes dist/ into the tree, and Go would stamp the
+            # second build vcs.modified=true. The commit is stamped through -ldflags instead.
+            go build -trimpath -buildvcs=false \
               -ldflags "-s -w -X ${pkg}.Version=${ver} -X ${pkg}.Commit=${GITHUB_SHA}" \
               -o "$1" ./cmd/rsap
           }

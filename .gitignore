@@ -5,3 +5,4 @@
 .rsap/
 /spool.test
 __pycache__/
+/dist/
