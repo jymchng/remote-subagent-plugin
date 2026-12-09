@@ -4,7 +4,7 @@
     STRIP_UPSTREAM=https://openai-agt.wasmer.app python3 tools/stripproxy.py 4000
     ANTHROPIC_BASE_URL=http://127.0.0.1:4000 ANTHROPIC_API_KEY=... claude --model gpt-6-luna
 
-The test gateway answers 400 "Unsupported parameters: context_management, output_config, thinking" to
+The test gateway answers 400 "Unsupported parameters: context_management, output_config, thinking, stop_sequences" to
 what Claude Code sends, and "Message role must be user or assistant" to the system-role messages it puts
 inside `messages`. This proxy deletes those top-level fields, folds system-role messages into the top-level
 `system` field, and streams everything else (including server-sent events) through unchanged. Standard library only.
@@ -19,7 +19,7 @@ import sys
 import urllib.parse
 
 UPSTREAM = urllib.parse.urlparse(os.environ.get("STRIP_UPSTREAM", "https://openai-agt.wasmer.app"))
-STRIP = set(os.environ.get("STRIP_FIELDS", "context_management,output_config,thinking").split(","))
+STRIP = set(os.environ.get("STRIP_FIELDS", "context_management,output_config,thinking,stop_sequences").split(","))
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
        "transfer-encoding", "upgrade", "host", "content-length", "accept-encoding"}
 
