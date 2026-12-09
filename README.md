@@ -183,16 +183,23 @@ Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Evidence
 
-These screenshots come from one real run in the interactive TUI. The "machines" are
-separate HOME directories on one host, linked over TLS on localhost, with Claude Code
-2.1.339 and `gpt-6-luna`. A asked B for a FastAPI URL shortener with at least 50% test
-coverage.
+These screenshots come from a real run of the v2 pre-release on **two GitHub Codespaces** (two separate
+machines, each with its own hostname), with Claude Code 2.1.339 and `gpt-6-luna`. Each machine runs the same
+`rsap` daemon; they are joined with `rsap mesh init` and a one-time join token. (A Codespace cannot dial another
+Codespace, so the test linked them through the author's machine with two tunnels; RSAP itself is unchanged.)
+Each machine has an interactive foreground `claude`, and each started several `RemoteClaudeSession` sessions on
+the other.
 
 | | |
 |---|---|
-| 1. The foreground on A spawns `RemoteClaudeSession(build-box: implement URL shortener)` | ![](evidences/15-e2e-A-spawns-RemoteClaudeSession.png) |
-| 2. `[REMOTE] build-box: implement URL shortener` in B's Agents Hub, writing `app.py` | ![](evidences/16-e2e-B-agents-hub-REMOTE-session.png) |
-| 3. On A: the reply (3 passed, 95%), then a `SendMessage` asking for `GET /stats/{code}`, and the remote session's `SendMessage` reply (4 passed, 97%) | ![](evidences/17-e2e-A-SendMessage-and-reply.png) |
-| 4. The same exchange on B: the `[REMOTE]` session receives A's message… | ![](evidences/18-e2e-B-receives-SendMessage.png) |
-| …adds the endpoint and its test, and answers with `SendMessage` | ![](evidences/19-e2e-B-replies-with-SendMessage.png) |
-| 5. The finished work on B: three routes, `pytest --cov-fail-under=50` passes at 97% | ![](evidences/20-e2e-B-work-completed.png) |
+| 1. On **alpha**, one foreground `claude` starts three `RemoteClaudeSession` sessions on machine **beta** and gets `ONE TWO THREE` back | ![](evidences/01-alpha-spawns-three-remote-sessions-on-beta.png) |
+| 2. On **beta**, its foreground `claude` starts three sessions on **alpha** | ![](evidences/02-beta-spawns-three-remote-sessions-on-alpha.png) |
+| 3. alpha's own `claude agents`: only the `[REMOTE]` sessions beta started here; `rsap ls` shows every session on both machines | ![](evidences/03-alpha-claude-agents-and-rsap-ls.png) |
+| 4. beta's `claude agents`, the other half | ![](evidences/04-beta-claude-agents-and-rsap-ls.png) |
+| 5. `rsap mesh ls` from both machines, and a file written on beta by a remote session that alpha's foreground had asked, with `SendMessage`, to write it | ![](evidences/05-mesh-and-remote-file.png) |
+
+Not in the screenshots, but observed in the same run: alpha's foreground sent `SendMessage` to its three sessions on
+beta and got replies back across the mesh from all three (one at a time: the first round produced only one reply,
+because the auto-mode safety check, which calls the same model, was refused by the test gateway with
+`Unsupported parameters: stop_sequences` until the test shim stripped that field). beta's foreground did the same
+with two sessions on alpha, and both replied.
