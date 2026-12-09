@@ -1,0 +1,7 @@
+{
+ "session_id": "<id>",
+ "transcript_path": "<path>",
+ "cwd": "<path>",
+ "hook_event_name": "SessionStart",
+ "source": "startup"
+}

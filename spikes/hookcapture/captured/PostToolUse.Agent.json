@@ -1,0 +1,30 @@
+{
+ "session_id": "<id>",
+ "transcript_path": "<path>",
+ "cwd": "<path>",
+ "prompt_id": "<id>",
+ "permission_mode": "acceptEdits",
+ "effort": {
+  "level": "high"
+ },
+ "hook_event_name": "PostToolUse",
+ "tool_name": "Agent",
+ "tool_input": {
+  "description": "x",
+  "prompt": "reply PONG",
+  "subagent_type": "general-purpose"
+ },
+ "tool_response": {
+  "isAsync": true,
+  "status": "async_launched",
+  "agentId": "<redacted>",
+  "description": "x",
+  "resolvedModel": "gpt-6-luna",
+  "prompt": "reply PONG",
+  "outputFile": "<redacted>",
+  "canReadOutputFile": true,
+  "canContinueAgent": true
+ },
+ "tool_use_id": "<id>",
+ "duration_ms": 10
+}

@@ -1,0 +1,207 @@
+{
+ "hooks": {
+  "SessionStart": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "SessionEnd": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "UserPromptSubmit": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "PreToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ],
+    "matcher": "*"
+   }
+  ],
+  "PostToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ],
+    "matcher": "*"
+   }
+  ],
+  "PostToolUseFailure": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ],
+    "matcher": "*"
+   }
+  ],
+  "PermissionRequest": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ],
+    "matcher": "*"
+   }
+  ],
+  "PermissionDenied": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ],
+    "matcher": "*"
+   }
+  ],
+  "SubagentStart": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "SubagentStop": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "Stop": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "StopFailure": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "Notification": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "PreCompact": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "CwdChanged": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "TaskCreated": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "TaskCompleted": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "MessageDisplay": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "cat >> \"$HOOKCAP_DIR/events.jsonl\"; printf '\\n' >> \"$HOOKCAP_DIR/events.jsonl\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ]
+ }
+}

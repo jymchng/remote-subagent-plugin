@@ -1,0 +1,21 @@
+{
+ "session_id": "<id>",
+ "transcript_path": "<path>",
+ "cwd": "<path>",
+ "prompt_id": "<id>",
+ "permission_mode": "acceptEdits",
+ "effort": {
+  "level": "high"
+ },
+ "hook_event_name": "PostToolUseFailure",
+ "tool_name": "Agent",
+ "tool_input": {
+  "description": "y",
+  "prompt": "hello",
+  "subagent_type": "RemoteClaudeSession"
+ },
+ "tool_use_id": "<id>",
+ "error": "Agent type 'RemoteClaudeSession' not found. Available agents: claude, Explore, general-purpose, Plan, statusline-setup",
+ "is_interrupt": false,
+ "duration_ms": 78
+}

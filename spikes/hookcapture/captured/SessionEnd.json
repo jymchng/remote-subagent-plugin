@@ -1,0 +1,8 @@
+{
+ "session_id": "<id>",
+ "transcript_path": "<path>",
+ "cwd": "<path>",
+ "prompt_id": "<id>",
+ "hook_event_name": "SessionEnd",
+ "reason": "other"
+}

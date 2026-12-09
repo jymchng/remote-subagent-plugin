@@ -1,0 +1,26 @@
+{
+ "session_id": "<id>",
+ "transcript_path": "<path>",
+ "cwd": "<path>",
+ "prompt_id": "<id>",
+ "permission_mode": "acceptEdits",
+ "agent_id": "<id>",
+ "agent_type": "general-purpose",
+ "effort": {
+  "level": "high"
+ },
+ "hook_event_name": "SubagentStop",
+ "stop_hook_active": false,
+ "agent_transcript_path": "<path>",
+ "last_assistant_message": "PONG",
+ "background_tasks": [
+  {
+   "id": "<id>",
+   "type": "subagent",
+   "status": "running",
+   "description": "x",
+   "agent_type": "general-purpose"
+  }
+ ],
+ "session_crons": []
+}
