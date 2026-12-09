@@ -9,7 +9,7 @@ address. This generalises the one-remote-machine design of today to N machines (
 
 ## Motivation
 
-The Python plugin has a fixed A→B pairing configured by hand. With a mesh, the model
+The earlier plugin had a fixed A→B pairing configured by hand. With a mesh, the model
 should be able to pick the best machine from a live list, or let the system decide.
 
 ## Requirements

@@ -8,7 +8,7 @@ is one code path (D6). It encodes everything `AGENTS.md` records about `claude -
 
 ## Motivation
 
-The Python `Session` class mixes spawn, resume, transcript polling and transport. The
+The earlier `Session` class mixed spawn, resume, transcript polling and transport. The
 mesh needs it as a reusable, concurrent service with bounded resource use.
 
 ## Requirements

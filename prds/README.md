@@ -1,6 +1,6 @@
 # PRDs: RSAP v2, the many-to-many Claude session mesh (Go)
 
-Product requirements for turning RSAP from a point-to-point Python proxy (A → B) into a
+Product requirements for turning RSAP from a point-to-point proxy (A → B) into a
 **many-to-many mesh** written in **Go**. Read `DECISIONS.md` first. It records every
 choice the user made, and the PRDs follow it.
 
@@ -36,12 +36,11 @@ choice the user made, and the PRDs follow it.
 | 18 | [Observability](18-observability.md) | Logs, metrics, tracing, `rsap top` |
 | 19 | [Performance and benchmarks](19-performance-and-benchmarks.md) | SLOs, load tests, CI gates |
 | 20 | [Testing and e2e](20-testing-and-e2e.md) | Unit, fault injection, multi-machine e2e |
-| 21 | [Python migration](21-python-migration.md) | Parity gate, cutover, deletion |
 | 22 | [Security model](22-security-model.md) | Threats, trust boundaries, hardening |
 
 Also: [`WAVES.md`](WAVES.md) (delivery order, W0 to W5, with exit criteria),
-[`DECISIONS.md`](DECISIONS.md) (D1–D27, every user decision) and
-[`parity.md`](parity.md) (v1 requirement → v2 PRD matrix).
+[`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in
+`v2.0.0-rc2` and what is still open).
 
 ## PRD template
 

@@ -104,14 +104,14 @@ func WritePlugin(dir, rsapBin, version string) error {
 		"name": "rsap", "version": version,
 		"description": "RSAP v2: LocalClaudeSession and RemoteClaudeSession, and messaging between sessions on a mesh of machines.",
 		"license":     "MIT",
-		"author":      map[string]string{"name": "Jim Chng", "email": "jimchng@outlook.com"},
+		"author":      map[string]string{"name": "jymchng", "url": "https://github.com/jymchng"},
 	}
 	if err := writeJSON(filepath.Join(dir, ".claude-plugin", "plugin.json"), manifest); err != nil {
 		return err
 	}
 	market := map[string]any{
 		"name":    "rsap",
-		"owner":   map[string]string{"name": "Jim Chng", "email": "jimchng@outlook.com"},
+		"owner":   map[string]string{"name": "jymchng", "url": "https://github.com/jymchng"},
 		"plugins": []map[string]string{{"name": "rsap", "source": "./", "description": "RSAP v2 mesh of Claude Code sessions"}},
 	}
 	if err := writeJSON(filepath.Join(dir, ".claude-plugin", "marketplace.json"), market); err != nil {

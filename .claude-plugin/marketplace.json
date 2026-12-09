@@ -1,14 +1,14 @@
 {
   "name": "rsap",
   "owner": {
-    "name": "Jim Chng",
-    "email": "jimchng@outlook.com"
+    "name": "jymchng",
+    "url": "https://github.com/jymchng"
   },
   "plugins": [
     {
       "name": "rsap",
       "source": "./",
-      "description": "Remote subagent proxy for Claude Code"
+      "description": "LocalClaudeSession, RemoteClaudeSession and SendMessage across a mesh of machines"
     }
   ]
 }

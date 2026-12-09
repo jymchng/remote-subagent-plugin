@@ -64,9 +64,6 @@ func TestFounderAcceptsJoinImmediatelyAfterStart(t *testing.T) {
 }
 
 func osMkdirTemp() (string, error) {
-	if d, err := os.MkdirTemp("/root/.cache", "dmn"); err == nil {
-		return d, nil
-	}
 	return os.MkdirTemp("", "dmn")
 }
 

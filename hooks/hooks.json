@@ -1,5 +1,5 @@
 {
-  "description": "RSAP: Agent(subagent_type=\"remote\") is answered by a backgrounded Claude session on another machine. Every other tool call, and every session on a machine without ~/.rsap/local.json, is left alone.",
+  "description": "RSAP: Agent(subagent_type=\"LocalClaudeSession\" | \"RemoteClaudeSession\") is answered by the local rsap daemon. Every other tool call is left alone.",
   "hooks": {
     "SessionStart": [
       {

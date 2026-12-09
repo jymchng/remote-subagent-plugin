@@ -14,7 +14,7 @@ product).
 | 4 | Spool engine | **done** | pebble. Throughput target restated. See below |
 | 5 | Go module, skeleton, CI | **done** | `go.mod`, `cmd/rsap`, `.github/workflows/ci.yml` |
 | 6 | Golden files for Claude formats | **done** (1 synthetic) | See below |
-| 7 | Parity matrix as test target | **done** | `prds/parity.md` |
+| 7 | Parity matrix as test target | done, then removed with the Python version (D31) | |
 
 ## 1. HTTP hooks (PRD-14)
 

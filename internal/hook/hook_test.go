@@ -126,13 +126,12 @@ func TestPreToolUseGoldenNoReplyAndNote(t *testing.T) {
 	res.Model, res.Agent = "", ""
 	res.Status = entity.StatusBusy
 	h := newHandler(&fakeSpawner{res: res})
-	out := h.PreToolUse(context.Background(), agentPayload("local", "on:x go"))
-	// "on:" on a Local call is an error, so use a plain legacy model prefix for the note.
+	out := h.PreToolUse(context.Background(), agentPayload("local", "--machine x\ngo"))
 	if !strings.Contains(parseDeny(t, out).HookSpecificOutput.PermissionDecisionReason, "machine_on_local") {
 		t.Fatalf("want machine_on_local error: %s", out)
 	}
-	out = h.PreToolUse(context.Background(), agentPayload("local", "model:opus go"))
-	golden(t, "pretooluse-local-noreply-legacy.json", out)
+	out = h.PreToolUse(context.Background(), agentPayload("local", "--model opus\ngo"))
+	golden(t, "pretooluse-local-noreply.json", out)
 }
 
 func TestPreToolUseGoldenErrors(t *testing.T) {

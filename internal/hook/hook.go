@@ -184,9 +184,6 @@ func (h *Handler) PreToolUse(ctx context.Context, p Payload) string {
 	if err != nil {
 		return deny(errorText(err))
 	}
-	if c.Legacy {
-		res.Note = strings.TrimSpace(res.Note + "\nThe `model:`/`agent:`/`on:` prefix syntax is deprecated; use flag lines such as `--model X --agent Y --machine M`.")
-	}
 	return deny(resultText(kind, res))
 }
 

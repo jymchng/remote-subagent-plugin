@@ -8,7 +8,7 @@ gates that stop a regression from shipping.
 
 ## Motivation
 
-Targets without a harness drift. The Python version's behaviour under load was never
+Targets without a harness drift. The earlier version's behaviour under load was never
 measured, and a mesh multiplies every cost by N.
 
 ## Service-level objectives

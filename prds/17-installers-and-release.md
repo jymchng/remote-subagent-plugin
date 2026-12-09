@@ -8,7 +8,7 @@ rest. Nothing needs Python or a Go toolchain on a target machine.
 
 ## Motivation
 
-The Python installers copy files and need Python ≥ 3.8. A static binary removes that
+The earlier installers copied Python files and needed Python ≥ 3.8. A static binary removes that
 dependency and makes `curl -fsSL … | bash` reliable (REQUIREMENTS.md #15).
 
 ## Requirements
@@ -19,8 +19,7 @@ dependency and makes `curl -fsSL … | bash` reliable (REQUIREMENTS.md #15).
   benchmarks gate (PRD-19), build the four binaries, produce `SHA256SUMS`, sign it
   (cosign keyless or minisign), attach to the Release with generated notes from
   `CHANGELOG.md`. Version in `.claude-plugin/plugin.json` must equal the tag.
-- P17-R3. **Scripts** (`scripts/setup-local.sh`, `scripts/setup-remote.sh`, merged into
-  one `scripts/install.sh` that keeps the old names as shims for one release):
+- P17-R3. **Script** (`scripts/install.sh`, one script for the first machine and for joining):
   1. detect OS/arch;
   2. download the matching binary and `SHA256SUMS` from the Release (pinned version, or
      `--version latest`);
@@ -101,6 +100,4 @@ README commands remain `curl -fsSL …/scripts/install.sh | bash -s -- …`.
 - Re-runs only replace the binary. `mesh init` runs only when `$RSAP_HOME/pki/machine.crt` is missing.
 - The next-machine command is printed only when this machine holds the CA (it ran `mesh init`, or
   `$RSAP_HOME/pki/ca.key` exists: an assumption about the Go layout) and `--host` was given.
-- `setup-local.sh` and `setup-remote.sh` are shims that map `--name --yes --project --listen
-  --no-install` and reject the v1 `--host --port --token --cert ...` flags.
 - Tests: `bash tests/install_test.sh` (fake rsap, claude, cosign and a local HTTP server).

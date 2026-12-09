@@ -9,7 +9,7 @@ failure detection.
 
 ## Motivation
 
-The Python bridge opens one TLS connection per exchange and splices bytes. That costs a
+The earlier bridge opened one TLS connection per exchange and splices bytes. That costs a
 handshake per message and has no flow control, priorities or backpressure.
 
 ## Requirements

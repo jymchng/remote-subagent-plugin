@@ -2,7 +2,7 @@
 
 Status: W0 done (`WAVE0.md`). W1 built (`WAVE1.md`): every functional exit criterion is met against
 real Claude Code, including an unrelated interactive session and background-to-foreground messages.
-W2 built (`WAVE2.md`): the v1 scenario runs on Go with real Claude Code and two real daemons, and a
+W2 built (`WAVE2.md`): the scenario runs on Go with real Claude Code and two real daemons, and a
 daemon killed mid-burst loses nothing. Missed on this host: spool append rate, link CTRL latency and
 throughput. The FastAPI shortener scenario passed (97% coverage, verified by our own pytest run).
 
@@ -26,7 +26,6 @@ Settle the choices that could change the design, before building on them.
 | `bbolt` vs `pebble` vs segment log | 09 P09-R9 | 100k appends/s with group commit, or not |
 | Go module, package skeleton, CI (`vet`, `staticcheck`, `-race`, `govulncheck`) | 02 | Green empty pipeline |
 | Golden files for Claude formats (session JSON, message line, `claude agents --json`, transcript) | 20 P20-R5 | `internal/*/golden/` |
-| Copy of the v1 test cases as the parity target | 21 P21-R1, `parity.md` | Matrix with empty Proof column |
 
 **Exit:** every open question marked "spike" has a recorded answer.
 
@@ -51,7 +50,7 @@ back unprompted. An unrelated interactive session is discovered and reachable.
 
 ## Wave 2: Two machines
 
-The secure link and remote spawn, which matches v1's capability.
+The secure link and remote spawn, which matches the earlier version's capability.
 
 | Work | PRD |
 |---|---|
@@ -63,7 +62,7 @@ The secure link and remote spawn, which matches v1's capability.
 | Spool with persist-before-ack and dedup | 09 |
 | `rsap mesh init/token/join` | 16 |
 
-**Exit:** the v1 scenario runs on Go: foreground on A spawns `[REMOTE]` on B, two-way
+**Exit:** the scenario runs on Go: foreground on A spawns `[REMOTE]` on B, two-way
 `SendMessage`, FastAPI shortener task. A daemon killed mid-burst loses nothing.
 
 ## Wave 3: The mesh
@@ -103,21 +102,16 @@ flat. No finding of high severity open.
 | Work | PRD |
 |---|---|
 | Release pipeline (`.github/workflows/release.yml`), cosign-signed checksums, SBOM, reproducible builds | 17 P17-R2, R9, R10; D28, D29 |
-| Single installer with v1 shims, plugin install, service files, upgrade, uninstall | 17, 16 P16-R7, R8 |
-| `rsap migrate` and rollback from v1 | 21 P21-R5 to R7 |
-| Regenerate screenshots, update `README.md`, `AGENTS.md`, `CLAUDE.md`, `REQUIREMENTS.md`, `CHANGELOG.md` | 20 P20-R7, 21 P21-R8 |
-| Parity matrix complete, then delete the Python code, tag `v1-final` and `2.0.0` | 21 P21-R3 |
+| Single installer, plugin install, service files, upgrade, uninstall | 17, 16 P16-R7, R8 |
+| Regenerate screenshots, update `README.md`, `AGENTS.md`, `CLAUDE.md`, `REQUIREMENTS.md`, `CHANGELOG.md` | 20 P20-R7 |
 
-**Exit:** the one-line install works on clean Linux, the parity matrix has no
-empty rows, and Python is gone from the runtime path.
+**Exit:** the one-line install works on clean Linux and Python is gone (done: it was deleted, not migrated).
 
 ## Cross-wave rules
 
 - A wave starts only when the previous exit criteria hold. Spikes in W0 may overlap
   with the first week of W1.
 - Every wave leaves `go test -race ./...` green and updates `CHANGELOG.md`.
-- The Python implementation stays the default for new installs until the end of W3, as
-  PRD-21 P21-R3 phases 1 to 3 require.
 - Tests for a wave's exit criteria are written at the start of that wave.
 
 ## PRD to wave
@@ -144,5 +138,4 @@ empty rows, and Python is gone from the runtime path.
 | 18 Observability | W4 |
 | 19 Performance | W0, W4 |
 | 20 Testing | W0, W4, W5 |
-| 21 Migration | W0, W5 |
 | 22 Security | W4 |

@@ -1,43 +1,18 @@
 #!/bin/sh
-# rsap launcher, used by the plugin's hooks (hooks/hooks.json) and by the v1 setup scripts.
-#
-# Two implementations ship in this repository during the move from v1 (Python) to v2 (Go):
-#   - v2: the static `rsap` binary that scripts/install.sh puts in ~/.local/bin;
-#   - v1: the stdlib-only Python package next to this script.
-# A machine is a v2 machine once `rsap mesh init` or `rsap mesh join` has created its mesh identity
-# ($RSAP_HOME/pki/machine.crt) and the Go binary is installed. Then this wrapper runs the Go binary.
-# Any other machine keeps running v1, so nobody is switched by installing the plugin alone.
-# `rsap migrate` is what moves a v1 machine over (and `rsap migrate --rollback` moves it back).
-#
-#   RSAP_IMPL=go|python   force one implementation (for testing)
-#   RSAP_BIN=/path/rsap   the Go binary (default: ~/.local/bin/rsap, then `rsap` on PATH)
-home=${RSAP_HOME:-$HOME/.rsap}
-here=$(cd "$(dirname "$0")/.." && pwd)
-
-go_bin() {
-  if [ -n "${RSAP_BIN:-}" ]; then [ -x "$RSAP_BIN" ] && echo "$RSAP_BIN"; return; fi
-  if [ -x "$HOME/.local/bin/rsap" ]; then echo "$HOME/.local/bin/rsap"; return; fi
+# Plugin launcher: runs the installed rsap binary. hooks/hooks.json calls this so the plugin works when
+# loaded straight from a checkout (`claude --plugin-dir .`). Install the binary with scripts/install.sh.
+#   RSAP_BIN=/path/rsap   use this binary
+if [ -n "${RSAP_BIN:-}" ]; then bin=$RSAP_BIN
+elif [ -x "$HOME/.local/bin/rsap" ]; then bin=$HOME/.local/bin/rsap
+else
   # `rsap` on PATH, but never this very script
   me=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
-  oldifs=$IFS; IFS=:
+  bin=""; oldifs=$IFS; IFS=:
   for d in $PATH; do
     c="$d/rsap"
-    [ -x "$c" ] && [ "$(cd "$d" && pwd)/rsap" != "$me" ] && { IFS=$oldifs; echo "$c"; return; }
+    if [ -x "$c" ] && [ "$(cd "$d" && pwd)/rsap" != "$me" ]; then bin=$c; break; fi
   done
   IFS=$oldifs
-}
-
-case "${RSAP_IMPL:-}" in
-  python) impl=python ;;
-  go)     impl=go ;;
-  *)      if [ -f "$home/pki/machine.crt" ] && [ -n "$(go_bin)" ]; then impl=go; else impl=python; fi ;;
-esac
-
-if [ "$impl" = go ]; then
-  bin=$(go_bin)
-  [ -n "$bin" ] || { echo "rsap: the Go binary is not installed (run scripts/install.sh)" >&2; exit 127; }
-  exec "$bin" "$@"
 fi
-
-# PYTHONSAFEPATH keeps python from importing an `rsap` from the current directory instead.
-PYTHONSAFEPATH=1 PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m rsap "$@"
+[ -n "$bin" ] && [ -x "$bin" ] || { echo "rsap: not installed (run scripts/install.sh)" >&2; exit 127; }
+exec "$bin" "$@"

@@ -28,12 +28,15 @@ const (
 	big = 1 << 40 // FreeDisk stub value
 )
 
-// tmpDir returns a directory on the real disk under /root (not tmpfs /tmp).
+// tmpDir returns a fresh directory. RSAP_TEST_DISK_DIR names a real-disk directory to use instead of
+// the default temp dir, for runs where the temp dir is a RAM disk and fsync cost should be realistic.
 func tmpDir(t testing.TB) string {
 	t.Helper()
-	base := "/root/.cache/spooltests"
-	if err := os.MkdirAll(base, 0o755); err != nil {
-		t.Skipf("no real-disk dir: %v", err)
+	base := os.Getenv("RSAP_TEST_DISK_DIR")
+	if base != "" {
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			t.Skipf("RSAP_TEST_DISK_DIR unusable: %v", err)
+		}
 	}
 	d, err := os.MkdirTemp(base, "t-*")
 	if err != nil {
