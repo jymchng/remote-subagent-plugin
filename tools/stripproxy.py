@@ -72,6 +72,14 @@ class H(http.server.BaseHTTPRequestHandler):
                 pass
         hdr = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
         hdr["Host"] = UPSTREAM.netloc
+        # Claude Code sends ANTHROPIC_AUTH_TOKEN as "Authorization: Bearer"; this gateway wants x-api-key.
+        # (A background session will not use an ANTHROPIC_API_KEY it has not been told to approve, but it
+        # always uses an auth token.)
+        lower = {k.lower(): k for k in hdr}
+        if "x-api-key" not in lower and "authorization" in lower:
+            tok = hdr[lower["authorization"]]
+            if tok.lower().startswith("bearer "):
+                hdr["x-api-key"] = tok[7:].strip()
         hdr["Content-Length"] = str(len(body))
         cls = http.client.HTTPSConnection if UPSTREAM.scheme == "https" else http.client.HTTPConnection
         kw = {"context": ssl.create_default_context()} if UPSTREAM.scheme == "https" else {}
