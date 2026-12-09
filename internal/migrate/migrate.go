@@ -374,7 +374,7 @@ func migrate(ctx context.Context, o *Options) error {
 			names = append(names, n)
 		}
 		sort.Strings(names)
-		next = append(next, fmt.Sprintf("rsap up   # start the Go daemon on this machine (the founder) first; joins are answered by it"))
+		next = append(next, "rsap up   # start the Go daemon on this machine (the founder) first; joins are answered by it")
 		for _, n := range names {
 			r := f.local.Remotes[n]
 			v1rem = append(v1rem, RemoteInfo{Name: n, Host: r.Host, Port: r.Port})
@@ -387,7 +387,7 @@ func migrate(ctx context.Context, o *Options) error {
 			next = append(next, "local.json lists no remotes, so there is nobody to invite yet: `rsap mesh token --host <ADDRESS-OF-THIS-MACHINE>` makes a token when you have one")
 		}
 	} else {
-		next = append(next, fmt.Sprintf("get a token from the founder machine (the one that had local.json): on it run `rsap mesh token --host <ITS-ADDRESS>`, then on THIS machine:"),
+		next = append(next, "get a token from the founder machine (the one that had local.json): on it run `rsap mesh token --host <ITS-ADDRESS>`, then on THIS machine:",
 			fmt.Sprintf("rsap mesh join <token> --name %s", o.Machine),
 			"rsap up")
 	}

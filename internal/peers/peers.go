@@ -222,6 +222,27 @@ func (p *Peers) Start(ctx context.Context) error {
 	return nil
 }
 
+// Ensure brings the sockets in step with the registry now, on the caller's goroutine, so that
+// an entity registered a moment ago has its peer socket when Ensure returns. The watch loop does
+// the same work asynchronously; without Ensure a reply that names the socket can reach a model
+// before the socket exists. It reports whether e's socket is present.
+func (p *Peers) Ensure(e entity.Entity) bool {
+	p.mu.Lock()
+	ok := p.started && !p.closed
+	p.mu.Unlock()
+	if !ok {
+		return false
+	}
+	if err := p.sync(false); err != nil && !errors.Is(err, context.Canceled) {
+		p.cfg.Logf("peers: ensure: %v", err)
+	}
+	n := entityName(e.ID)
+	p.mu.Lock()
+	_, has := p.socks[n]
+	p.mu.Unlock()
+	return has
+}
+
 // Close stops the loop, closes every listener and connection and removes the sockets and
 // symlinks this Peers created. It waits for all goroutines. It is idempotent.
 func (p *Peers) Close() {

@@ -232,8 +232,6 @@ func eachField(b []byte, i, depth int, fn func(key []byte, vs, ve int) error) (i
 	}
 }
 
-func isString(b []byte, s span) bool { return s.e-s.s >= 2 && b[s.s] == '"' }
-
 func locate(b []byte) (*layout, error) {
 	l := &layout{}
 	i := skipWS(b, 0)

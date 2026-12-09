@@ -119,8 +119,6 @@ func (e *env) write(s sess) {
 	}
 }
 
-func (e *env) remove(pid int) { os.Remove(filepath.Join(e.dir, strconv.Itoa(pid)+".json")) }
-
 // ticksOf reads the real field 22 of /proc/<pid>/stat.
 func ticksOf(t testing.TB, pid int) string {
 	t.Helper()

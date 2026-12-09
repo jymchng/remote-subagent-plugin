@@ -370,6 +370,7 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 		Model: res.Model, Agent: res.Agent, FirstReply: res.FirstReply, Status: entity.StatusIdle,
 	}
 	if e, ok := a.d.Registry.Get(res.ID); ok {
+		a.d.Peers.Ensure(*e) // the reply names the socket: it must exist before the model reads it
 		out.Peer = a.d.Peers.SocketFor(*e)
 		out.Status = e.Status
 	}
@@ -435,12 +436,4 @@ func (f *forwardHandler) Handle(ctx context.Context, dest string, line []byte) [
 	// through the admin socket.
 	f.log.Debug("peer line routed", "dest", dest, "result", string(res))
 	return nil
-}
-
-// hookAddrString is the address the hook server listens on ("" before Start binds it).
-func (d *Daemon) hookAddrString() string {
-	if d.hookLn == nil {
-		return ""
-	}
-	return d.hookLn.Addr().String()
 }

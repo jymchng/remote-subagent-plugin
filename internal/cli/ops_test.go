@@ -83,7 +83,7 @@ func TestInstallPluginWritesAValidPluginThatCallsThisBinary(t *testing.T) {
 		t.Fatalf("PreToolUse command %v", pc["command"])
 	}
 	// doctor's linter must be happy with what we generate
-	so, _, code = e.run(nil, "doctor", "--hooks", filepath.Join(dir, "hooks", "hooks.json"))
+	so, _, _ = e.run(nil, "doctor", "--hooks", filepath.Join(dir, "hooks", "hooks.json"))
 	if !strings.Contains(so, "hooks file looks correct") {
 		t.Fatalf("doctor --hooks rejects our own plugin:\n%s", so)
 	}

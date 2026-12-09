@@ -380,10 +380,6 @@ func (r *Router) reject(done func(Result), base Result, c Code, detail string) {
 	done(base)
 }
 
-func isBroadcast(dest string) bool {
-	return dest == "@all" || strings.HasPrefix(dest, "@machine:")
-}
-
 func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envelope, inline bool, done func(Result)) {
 	r.st.accepted.Add(1)
 	var base Result

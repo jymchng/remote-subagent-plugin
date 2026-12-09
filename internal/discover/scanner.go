@@ -93,13 +93,12 @@ type fileState struct {
 	parseErr error
 	warned   bool // the parse error was logged
 
-	ticks      uint64 // /proc stat start time seen when last verified
-	haveTicks  bool
-	claudeOK   bool
-	probedAt   time.Time
-	staggered  bool
-	probeOK    bool
-	verifiedAt time.Time
+	ticks     uint64 // /proc stat start time seen when last verified
+	haveTicks bool
+	claudeOK  bool
+	probedAt  time.Time
+	staggered bool
+	probeOK   bool
 
 	live       bool
 	lastReason string

@@ -42,7 +42,22 @@ type env struct {
 	vars []string
 }
 
+// These tests run the real binary, whose spawn guard and doctor refuse below 512 MiB free disk
+// (correctly). A nearly full /tmp would fail them for a reason that has nothing to do with the
+// code under test, so say so and skip instead of reporting a bogus failure.
+func needFreeDisk(t *testing.T) {
+	t.Helper()
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(os.TempDir(), &st); err != nil {
+		return
+	}
+	if free := uint64(st.Bavail) * uint64(st.Bsize); free < guardMinDisk+256<<20 {
+		t.Skipf("only %d MiB free under %s: the spawn guard and doctor would refuse (they need %d MiB)", free>>20, os.TempDir(), guardMinDisk>>20)
+	}
+}
+
 func newEnv(t *testing.T) *env {
+	needFreeDisk(t)
 	root, err := os.MkdirTemp("/tmp", "cli")
 	if err != nil {
 		t.Fatal(err)

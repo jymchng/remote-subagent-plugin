@@ -47,7 +47,14 @@ func copyTree(t *testing.T, src, dst string) {
 			return err
 		}
 		st, _ := d.Info()
-		return os.WriteFile(to, b, st.Mode().Perm())
+		mode := st.Mode().Perm()
+		// Git records only the executable bit, so a fixture checked out in CI comes back 0644 whatever it
+		// was here. A v1 private key is 0600 (rsap/config.py writes it so), and the backup test asserts the
+		// backup keeps that: give every key the mode a real one has instead of depending on the checkout.
+		if strings.HasSuffix(p, ".key") {
+			mode = 0o600
+		}
+		return os.WriteFile(to, b, mode)
 	})
 	if err != nil {
 		t.Fatal(err)

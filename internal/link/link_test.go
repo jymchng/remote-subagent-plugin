@@ -161,11 +161,15 @@ func TestRoundTripsInOrder(t *testing.T) {
 	p := newPair(t)
 	a, b := p.connect(t, optsFor("alpha"), optsFor("bravo"))
 	echoHandlers(b)
-	ctx := ctxBG(t)
 	start := time.Now()
 	for i := 0; i < 10000; i++ {
 		want := strconv.Itoa(i)
-		kind, rep, err := a.Call(ctx, meshproto.ClassRPC, "echo", []byte(want))
+		// One deadline per call, not one for all 10,000: this test checks order and correctness, not
+		// speed, and a single 30 s budget made it fail on a loaded host (it takes 12 to 15 s alone under
+		// -race, and the whole run, not one call, ran out of time when the suite ran in parallel).
+		cctx, cancel := ctxTimeout(10 * time.Second)
+		kind, rep, err := a.Call(cctx, meshproto.ClassRPC, "echo", []byte(want))
+		cancel()
 		if err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
@@ -335,7 +339,14 @@ func TestSlowHandlerDoesNotBlockReader(t *testing.T) {
 func TestCallContextCancelAndLinkDeath(t *testing.T) {
 	p := newPair(t)
 	a, b := p.connect(t, optsFor("alpha"), optsFor("bravo"))
-	b.Handle("hang", func(ctx context.Context, _ []byte) ([]byte, error) { <-ctx.Done(); return nil, nil })
+	// The handler waits on a channel only this test closes, NOT on its own context. It used to wait on
+	// ctx.Done(), which b.Close() cancels: the handler then returned normally, runHandler sent an ordinary
+	// reply, and that reply could reach `a` before the socket closed, so Call returned (reply, nil) instead
+	// of ErrClosed in about 13% of runs. A reply the handler really produced is a correct outcome; the test
+	// is about a call that never gets one, so give it a handler that never produces one.
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	b.Handle("hang", func(context.Context, []byte) ([]byte, error) { <-release; return nil, nil })
 	ctx, cancel := ctxTimeout(100 * time.Millisecond)
 	defer cancel()
 	if _, _, err := a.Call(ctx, meshproto.ClassRPC, "hang", nil); !errors.Is(err, context.DeadlineExceeded) {
@@ -739,12 +750,16 @@ func TestCtrlRTTUnderMsgSaturation(t *testing.T) {
 	}
 	// Let the queue fill so the link is truly saturated.
 	waitFor(t, 5*time.Second, func() bool { return a.Queued(meshproto.ClassMsg) > 1000 })
-	ctx := ctxBG(t)
 	rtts := make([]time.Duration, 0, 200)
 	for i := 0; i < 200; i++ {
+		// One deadline per ping: the 200 pings share no budget, so a loaded host that makes
+		// them slow cannot fail the test; only a ping that never returns can.
+		cctx, cancel := ctxTimeout(10 * time.Second)
 		start := time.Now()
-		if _, _, err := a.Call(ctx, meshproto.ClassCtrl, meshproto.KindPing, nil); err != nil {
-			t.Fatal(err)
+		_, _, err := a.Call(cctx, meshproto.ClassCtrl, meshproto.KindPing, nil)
+		cancel()
+		if err != nil {
+			t.Fatalf("ping %d: %v", i, err)
 		}
 		rtts = append(rtts, time.Since(start))
 		time.Sleep(5 * time.Millisecond)

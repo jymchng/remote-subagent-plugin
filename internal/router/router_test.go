@@ -786,10 +786,11 @@ func TestLocalLatency(t *testing.T) {
 }
 
 func BenchmarkLocalDelivery(b *testing.B) {
-	if b.N < 10 {
-		b.N = 10
+	n := b.N
+	if n < 10 {
+		n = 10 // percentiles need a few samples even when the harness probes with N=1
 	}
-	ds := measureLocal(b, b.N)
+	ds := measureLocal(b, n)
 	b.ReportMetric(float64(percentile(ds, .5).Nanoseconds()), "p50-ns")
 	b.ReportMetric(float64(percentile(ds, .99).Nanoseconds()), "p99-ns")
 }

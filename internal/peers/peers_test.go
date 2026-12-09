@@ -773,3 +773,25 @@ func TestLinesIntactAcrossBufferReuse(t *testing.T) {
 		}
 	}
 }
+
+// A spawn reply names the entity's peer socket. Ensure must have created it by the time it
+// returns, not leave it to the watch loop (which is how TestW1EndToEnd once saw "no such file").
+func TestEnsureCreatesTheSocketBeforeReturning(t *testing.T) {
+	reg := registry.New("a")
+	p := start(t, Config{}, reg, &fakeHandler{})
+	for i := 0; i < 50; i++ {
+		e := ent("m1", 0xbb000000+i)
+		if err := reg.Put(e); err != nil {
+			t.Fatal(err)
+		}
+		if !p.Ensure(e) {
+			t.Fatalf("Ensure(%d) = false", i)
+		}
+		if !exists(p.SocketFor(e)) {
+			t.Fatalf("socket %d missing right after Ensure", i)
+		}
+	}
+	if p.Ensure(ent("m1", 0xdeadbeef)) { // never registered
+		t.Fatal("Ensure reported a socket for an unregistered entity")
+	}
+}
