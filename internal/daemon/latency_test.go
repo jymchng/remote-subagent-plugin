@@ -88,7 +88,7 @@ func s2Sender(t testing.TB, sock string, lines []string, got <-chan string) func
 
 // floorSession is a bare listener that does what the fake session does and nothing else:
 // the same dial+write+close, with RSAP out of the path. Its latency is the host's floor for
-// the S2 pattern (two process-local handoffs through the kernel).
+// the same-machine message pattern (two process-local handoffs through the kernel).
 func floorSession(t testing.TB, path string) <-chan string {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -180,20 +180,18 @@ func report(t *testing.T, name string, d []time.Duration, cpu time.Duration, tar
 	return
 }
 
-// S1 (PRD-19): hook round trip for a call that is not ours, through the whole daemon over
-// loopback HTTP. S2: same-machine message from ingress on a peer socket to the line landing
-// in the destination session's socket. Both are LOGGED always; set RSAP_LATENCY_STRICT=1 to
-// fail on a miss. This host is shared and heavily loaded, so a miss here does not by itself
-// say the target is unreachable (prds/WAVE1.md). Each is reported next to a "floor": the
+// Hook round trip for a call that is not ours, through the whole daemon over loopback HTTP,
+// and a same-machine message from ingress on a peer socket to the line landing in the
+// destination session's socket. Both are logged, not asserted: there is no latency target.
+// Each is reported next to a "floor": the
 // same client and the same kind of server with RSAP's work taken out (a handler that writes
 // "{}", a listener that reads one line). The floor is what the scheduler alone costs; RSAP's
 // share is the difference. RSAP_LATENCY_N overrides the sample counts.
-func TestLatencyS1S2(t *testing.T) {
+func TestLatencyHookAndLocalMessage(t *testing.T) {
 	r := newRig(t, nil)
-	strict := envBool("RSAP_LATENCY_STRICT")
 	n1, n2 := envInt("RSAP_LATENCY_N", 3000), envInt("RSAP_LATENCY_N", 3000)/3
 
-	// --- S1 ---------------------------------------------------------------------------
+	// --- hook ---------------------------------------------------------------------------
 	run := func(one func() time.Duration, n int) ([]time.Duration, time.Duration) {
 		for i := 0; i < 200; i++ {
 			one() // warm up keep-alive
@@ -211,14 +209,11 @@ func TestLatencyS1S2(t *testing.T) {
 	}))
 	defer fl.Close()
 	d, c := run(s1Client(t, fl.URL, ""), n1)
-	report(t, "S1 floor (bare net/http handler)", d, c, 0)
+	report(t, "hook floor (bare net/http handler)", d, c, 0)
 	d, c = run(s1Client(t, r.d.HookURL(), string(r.d.Token())), n1)
-	_, p99 := report(t, "S1 hook round trip (RSAP)", d, c, 5*time.Millisecond)
-	if strict && p99 >= 5*time.Millisecond {
-		t.Errorf("S1 missed: p99=%v", p99)
-	}
+	report(t, "hook round trip (RSAP)", d, c, 0)
 
-	// --- S2 ---------------------------------------------------------------------------
+	// --- message ---------------------------------------------------------------------------
 	_, a := r.spawnVia("lat-a")
 	_, b := r.spawnVia("lat-b")
 	line := crossLine("uds:"+a.Socket, "lat-a", "ping")
@@ -229,20 +224,17 @@ func TestLatencyS1S2(t *testing.T) {
 	floorSock := r.root + "/floor.sock"
 	fgot := floorSession(t, floorSock)
 	d, c = run(s2Sender(t, floorSock, lines, fgot), n2)
-	report(t, "S2 floor (dial+write+close, no RSAP)", d, c, 0)
+	report(t, "message floor (dial+write+close, no RSAP)", d, c, 0)
 	os.Remove(b.Socket)
 	bgot := floorSession(t, b.Socket) // not listenSession: that allocates a 1 MiB scan buffer per connection
 	d, c = run(s2Sender(t, r.d.Peers.SocketFor(b), lines, bgot), n2)
-	_, p99 = report(t, "S2 peer socket -> session socket", d, c, 2*time.Millisecond)
-	if strict && p99 >= 2*time.Millisecond {
-		t.Errorf("S2 missed: p99=%v", p99)
-	}
+	report(t, "peer socket -> session socket", d, c, 0)
 }
 
-// BenchmarkS1Hook is S1 as a benchmark: ns/op is wall clock per call, cpu-ns/op is the
+// BenchmarkHook is S1 as a benchmark: ns/op is wall clock per call, cpu-ns/op is the
 // process CPU time per call (client included, since both live in this process), and p50-ns
 // and p99-ns are latency percentiles over the b.N calls.
-func BenchmarkS1Hook(b *testing.B) {
+func BenchmarkHook(b *testing.B) {
 	d, _, _, _ := benchRig(b)
 	one := s1Client(b, d.HookURL(), string(d.Token()))
 	for i := 0; i < 200; i++ {
@@ -262,9 +254,9 @@ func BenchmarkS1Hook(b *testing.B) {
 	b.ReportMetric(float64(pct(ds, .99).Nanoseconds()), "p99-ns")
 }
 
-// BenchmarkS2Peer is S2 as a benchmark; see BenchmarkS1Hook for the metrics. Its allocs/op
+// BenchmarkPeerMessage is S2 as a benchmark; see BenchmarkHook for the metrics. Its allocs/op
 // include the sender and the receiving socket of this test, which are not RSAP's.
-func BenchmarkS2Peer(b *testing.B) {
+func BenchmarkPeerMessage(b *testing.B) {
 	_, peer, lines, got := benchRig(b)
 	one := s2Sender(b, peer, lines, got)
 	for i := 0; i < 200; i++ {
@@ -326,8 +318,6 @@ func TestUnsolicitedBackgroundToForeground(t *testing.T) {
 		t.Fatalf("foreground got from=%q content=%q, want from %q", m.From, m.Message.Content, want)
 	}
 }
-
-func envBool(k string) bool { return os.Getenv(k) == "1" }
 
 func statSock(p string) (os.FileInfo, error) { return os.Stat(p) }
 

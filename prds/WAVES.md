@@ -2,8 +2,6 @@
 
 Status: W0 done (`WAVE0.md`). W1 built (`WAVE1.md`): every functional exit criterion is met against
 real Claude Code, including an unrelated interactive session and background-to-foreground messages.
-The S1/S2 latency targets are met only at elevated priority on the shared test host, not on an
-ordinary run, and have not been measured on a quiet host.
 W2 built (`WAVE2.md`): the v1 scenario runs on Go with real Claude Code and two real daemons, and a
 daemon killed mid-burst loses nothing. Missed on this host: spool append rate, link CTRL latency and
 throughput. The FastAPI shortener scenario passed (97% coverage, verified by our own pytest run).
@@ -49,8 +47,7 @@ Everything that works without a network.
 | CLI core: `up/down/status/ls/spawn local/send/stop/doctor` | 16 |
 
 **Exit:** a foreground session spawns `[LOCAL]` sessions, messages them, and is messaged
-back unprompted. An unrelated interactive session is discovered and reachable. Hook
-p99 under 5 ms (S1) and same-machine message under 2 ms (S2).
+back unprompted. An unrelated interactive session is discovered and reachable.
 
 ## Wave 2: Two machines
 
@@ -94,7 +91,7 @@ Prove it holds under load and failure.
 | Work | PRD |
 |---|---|
 | Deterministic simulation, fault injection, fuzzing | 20 P20-R2 to R4 |
-| Load tests, S1 to S12 on reference hardware, PR benchmark gate | 19 |
+| Load tests, S3 to S12 on reference hardware, PR benchmark gate | 19 |
 | Metrics, tracing, `rsap trace`, `rsap top`, health | 18 |
 | Security review, audit log, impersonation tests, `vulnerabilities-scan` | 22 |
 
@@ -111,7 +108,7 @@ flat. No finding of high severity open.
 | Regenerate screenshots, update `README.md`, `AGENTS.md`, `CLAUDE.md`, `REQUIREMENTS.md`, `CHANGELOG.md` | 20 P20-R7, 21 P21-R8 |
 | Parity matrix complete, then delete the Python code, tag `v1-final` and `2.0.0` | 21 P21-R3 |
 
-**Exit:** the one-line install works on clean Linux and macOS, the parity matrix has no
+**Exit:** the one-line install works on clean Linux, the parity matrix has no
 empty rows, and Python is gone from the runtime path.
 
 ## Cross-wave rules

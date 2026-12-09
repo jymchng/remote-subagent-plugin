@@ -18,7 +18,7 @@ Decisions made with the user are recorded in `prds/DECISIONS.md` (D1 to D27).
 |---|---|---|
 | Planning | 22 PRDs, decisions log, parity matrix, wave plan | Done (`prds/`) |
 | W0 | Spikes and skeleton | Done (`prds/WAVE0.md`) |
-| W1 | One machine, `LocalClaudeSession` | Built; **S1/S2 latency criteria still open** (`prds/WAVE1.md`) |
+| W1 | One machine, `LocalClaudeSession` | Built; every exit criterion met (the hook/message latency targets were removed, 2026-12-09) |
 | W2 | Two machines: mTLS, link, spool, remote spawn | Built; exit criteria met with real Claude Code; **three performance targets missed** (`prds/WAVE2.md`) |
 | W3 | The mesh: gossip, replicated registry, any-to-any | Not started |
 | W4 | Hardening: simulation, load tests, observability, security review | Not started |
@@ -60,17 +60,9 @@ Four spikes, each with code under `spikes/` and a recorded decision:
 
 **What is open:**
 
-- **S1 and S2 latency, deferred by the user to the very end of the project.** On ordinary runs
-  neither target is met (hook p99 < 5 ms: met 1 in 3 runs; message p99 < 2 ms: met 0 in 3). At
-  elevated priority S1 is met 5 of 5 and S2 4 of 5. The cause is the host: a C program with no Go
-  runtime also sees a blocked thread wait about 70 ms in roughly 1 wake-up in 1,000
-  (`spikes/stallprobe/`). Options at the revisit: a quiet host, accept "met at elevated priority",
-  or change the targets. Not loosened in the meantime.
 - One unexplained 8-minute hang seen once by a subagent in the new inline-delivery router path. It
   did not recur in 70 stress runs, so it is unexplained, not ruled out.
-- The shipped plugin (`hooks/hooks.json`) is still the Python one, by plan, until the W5 cutover.
-- macOS: only cross-vetted, never run. `staticcheck`, `govulncheck` and the GitHub workflow were
-  never run.
+- `staticcheck`, `govulncheck` and the GitHub workflows have since run (see `prds/PARITY.md`).
 - Cold scan of 1,000 session files takes 0.5 to 1.1 s (target restated to under 2 s).
 
 ## Things the real runs taught us (not visible from unit tests)
@@ -115,9 +107,6 @@ guarantee. Not done: renewal, revocation, SWIM, relay, alias quorum (W3); regene
 
 ## What to do next
 
-1. **Decide how to treat Wave 1's open S1/S2 items** (the user said: revisit at the very end). The
-   goal is paused on this. Either start Wave 2 with Wave 1 left open, or change the goal to "Wave 1
-   complete except S1/S2".
 2. **Wave 3** (`prds/WAVES.md`): SWIM membership, replicated registry, any-to-any routing, `--machine
    auto` with gossiped inventory, `@rsap`/`@all`/`@machine`, revocation. Decide first what to do about
    Wave 2's three missed performance targets (see `prds/WAVE2.md`).

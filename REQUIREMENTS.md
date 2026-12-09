@@ -113,8 +113,7 @@ These come from the user's brief for v2; v1 requirements 1 to 35 still describe 
 
 36. **Many to many.** Any foreground session can spawn a `RemoteClaudeSession` or a `LocalClaudeSession`, and any
     entities (foreground, background, local, remote) can `SendMessage` each other.
-37. The implementation is **Go**, highly concurrent and performant, shipped as static binaries for Linux and
-    macOS (amd64, arm64) from GitHub Releases.
+37. The implementation is **Go**, highly concurrent and performant, shipped as static binaries for Linux (amd64, arm64) from GitHub Releases.
 38. **Install by one command** (`scripts/install.sh`), checksum-verified, cosign-verified when cosign exists;
     the `setup-*.sh` scripts remain as shims that say so.
 39. A **tag builds the release** on CI runners (no local cross-compiling), reproducibly, signed with cosign

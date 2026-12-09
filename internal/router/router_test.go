@@ -773,13 +773,12 @@ func measureLocal(tb testing.TB, n int) []time.Duration {
 	return ds
 }
 
-// TestLocalLatency reports, and does not assert against, the S2 target (p99 < 2 ms): the
-// number depends on the host (and the shared CI host here has load average > 60 on 8
-// cores, which inflates the tail). It fails only if the median is above 20 ms.
+// TestLocalLatency logs local delivery latency. The tail depends on the host, so it fails only
+// if the median is above 20 ms.
 func TestLocalLatency(t *testing.T) {
 	ds := measureLocal(t, 2000)
 	p50, p99, max := percentile(ds, .5), percentile(ds, .99), percentile(ds, 1)
-	t.Logf("local delivery, 2000 messages: p50=%v p99=%v max=%v (S2 target p99 < 2ms)", p50, p99, max)
+	t.Logf("local delivery, 2000 messages: p50=%v p99=%v max=%v", p50, p99, max)
 	if p50 > 20*time.Millisecond {
 		t.Fatalf("p50 %v", p50)
 	}

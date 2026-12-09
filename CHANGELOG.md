@@ -26,8 +26,7 @@ All notable changes to RSAP are recorded here. Format:
   command SessionStart hook, starts durable `[LOCAL]` `claude --bg` sessions, and routes
   `SendMessage` between any local sessions through per-session peer sockets. New packages:
   `entity`, `registry`, `wire`, `router`, `peers`, `discover`, `inventory`, `spawn`, `hook`,
-  `daemon`, `cli`. `tests/w1_e2e.sh` runs it against real Claude Code. Results, the S1/S2
-  latency numbers (not met on the shared test host) and open items are in `prds/WAVE1.md`.
+  `daemon`, `cli`. `tests/w1_e2e.sh` runs it against real Claude Code. Results and open items are in `prds/WAVE1.md`.
 - `rsap doctor --wire` (checks the session-file fields discovery relies on, the cross-session line
   parse/rewrite, and a real router delivery) and `rsap doctor --fix` (permissions, stale pid/port
   files, and an `http` SessionStart hook rewritten to a command hook with a `.bak`).

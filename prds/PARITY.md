@@ -32,7 +32,7 @@ with a version stamp, a real `SHA256SUMS`, served over HTTP, a throwaway HOME): 
 trusted the work dir, created a mesh, wrote and registered the plugin, started the daemon, printed the join
 command, and left the real `~/.claude.json` and plugin registry untouched. Since then: the README's command was run against the published release, and the installer's cosign path was run
 with a real cosign against the real signature. Not exercised: interactive prompts, the shims' download
-fallback, macOS.
+fallback.
 
 ## 3. Go CLI gaps against v1
 
@@ -83,7 +83,7 @@ calls `bin/rsap`, so the same plugin serves both. `rsap install-plugin` also wri
 
 ## 7. Definition of done
 
-On a clean Linux and a clean macOS machine, the README's one-line install gives a working daemon in under
+On a clean Linux machine, the README's one-line install gives a working daemon in under
 a minute; a machine running v1 migrates without losing its running `[REMOTE]` sessions and can roll back;
 every row in section 3 is built, replaced and documented, or dropped with a reason; `prds/parity.md` has no
 empty row; and the release workflow has produced a signed pre-release that the installer then installed.
@@ -91,11 +91,11 @@ empty row; and the release workflow has produced a signed pre-release that the i
 ## 8. Not covered by this slice
 
 Waves 3 and 4 (SWIM, replicated registry, relay, revocation, simulation, load tests, observability, security
-review), the three missed Wave 2 performance targets, and Wave 1's deferred S1 and S2. A release made from
+review), the three missed Wave 2 performance targets. A release made from
 this slice carries those limits, and the README says so.
 
 Also still open after `v2.0.0-rc1`: the `evidences/` screenshots show the Python flow and were not regenerated;
-macOS has never run the binary; nothing has run on two real machines with real `claude` (the Codespace test
+nothing has run on two real machines with real `claude` (the Codespace test
 used the fake claude); `rsap migrate` has not met a real v1 install; there is no independent security review;
 `rsap upgrade` duplicates the download and checksum logic of `install.sh` (they can drift: decided in
 favour of a command that needs no script on the machine).

@@ -97,7 +97,6 @@ session absorbs). Not changed in W2.
 - `rsap mesh revoke|unrevoke|signer|seeds`, `rsap machines`, `rsap spool`, `rsap resolve`.
 - Regenerated `evidences/` screenshots for the Go mesh (REQUIREMENTS #30, #33, #34); the old ones show the Python version.
 - `internal/spool.Expire` is O(pending); expired messages are logged, the sender is not notified (P09-R7).
-- macOS: never run. `staticcheck`, `govulncheck` and the GitHub workflow: never run.
 - Setup scripts and the installer for the Go binary (W5). The shipped plugin is still the Python one.
 
 ## How Wave 2 was built

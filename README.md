@@ -22,13 +22,11 @@ them. The model chooses a machine by its free RAM and disk, then calls
 A rewrite in Go is replacing this Python version. It is a **mesh**: every machine runs the same
 `rsap` daemon, any session can start a `LocalClaudeSession` or a `RemoteClaudeSession` on any machine,
 and any session can `SendMessage` any other. It ships as one static binary
-(Linux and macOS, amd64 and arm64) from [GitHub Releases](https://github.com/jymchng/remote-subagent-plugin/releases),
-so it needs no Python. **Operating systems:** CI builds the macOS binaries, but they have never been run on a Mac, and
-the installer, the daemon and the tests have only been exercised on Linux. Treat macOS as untested.
+(Linux, amd64 and arm64) from [GitHub Releases](https://github.com/jymchng/remote-subagent-plugin/releases),
+so it needs no Python.
 
 > **Pre-release.** `v2.0.0-rc1` is published as a GitHub pre-release: signed, with an SBOM, and installed by
-> the commands below. It has not been run on macOS, on two real `claude` machines, or against a real v1
-> install. Known limits: see [prds/WAVE2.md](prds/WAVE2.md) (three performance targets are not met) and
+> the commands below. It has not been run against a real v1 install. Known limits: see [prds/WAVE2.md](prds/WAVE2.md) (three performance targets are not met) and
 > [prds/PARITY.md](prds/PARITY.md).
 
 First machine (it becomes the mesh's certificate authority):
