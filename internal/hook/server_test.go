@@ -255,7 +255,14 @@ func TestServerHookTimeoutCancelsSpawn(t *testing.T) {
 
 func TestServerConcurrent500(t *testing.T) {
 	sp := &fakeSpawner{res: goodResult}
-	ts := startServer(t, newHandler(sp), func(s *Server) { s.MaxInflight = 1000 })
+	// This test is about concurrency, not timeouts: on a host at load 100 with -race, 500 goroutines
+	// can stall longer than the 5 s header deadline, the server then closes a connection the client
+	// reuses ("http: server closed idle connection"; seen once in a full sweep, not reproduced in 90
+	// reruns), so the deadlines are made generous here.
+	ts := startServer(t, newHandler(sp), func(s *Server) {
+		s.MaxInflight = 1000
+		s.ReadHeaderTimeout, s.ReadTimeout, s.IdleTimeout = time.Minute, time.Minute, time.Minute
+	})
 	var wg sync.WaitGroup
 	var bad atomic.Int32
 	var matching atomic.Int32

@@ -6,6 +6,8 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+(`2.0.0-rc2` is the next pre-release: everything below.)
+
 ### Added
 - Go v2 planning (no behaviour change; the Python implementation is untouched): 22 PRDs,
   `DECISIONS.md`, `WAVES.md` and `parity.md` in `prds/`.
@@ -69,6 +71,15 @@ All notable changes to RSAP are recorded here. Format:
   `upgrade` and `uninstall`, and checks that every `rsap <command>` the README names exists. The installer,
   launcher and README shell tests now run in CI with shellcheck.
 - `AGENTS.md`, `CLAUDE.md` and `REQUIREMENTS.md` describe the Go layout (requirements 36 to 41).
+- A real two-machine run on two GitHub Codespaces with real Claude Code and `gpt-6-luna`: each machine's foreground
+  `claude` started three `RemoteClaudeSession` sessions on the other and exchanged `SendMessage` with them both
+  ways. New screenshots in `evidences/` replace the Python-era ones. `tools/stripproxy.py` is the test shim for a
+  gateway that rejects some of the fields Claude Code sends.
+
+### Removed
+- The hook-latency (S1) and same-machine-message-latency (S2) targets, and every macOS claim: PRD-19 rows and
+  measurements, WAVE1/WAVES/PROGRESS status text, the `RSAP_LATENCY_STRICT` assertions (the tests still log the
+  numbers), and the README and REQUIREMENTS text.
 
 ### Changed
 - `scripts/setup-local.sh` and `scripts/setup-remote.sh` are now the deprecation shims that forward to

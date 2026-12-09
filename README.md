@@ -25,7 +25,7 @@ and any session can `SendMessage` any other. It ships as one static binary
 (Linux, amd64 and arm64) from [GitHub Releases](https://github.com/jymchng/remote-subagent-plugin/releases),
 so it needs no Python.
 
-> **Pre-release.** `v2.0.0-rc1` is published as a GitHub pre-release: signed, with an SBOM, and installed by
+> **Pre-release.** `v2.0.0-rc2` is published as a GitHub pre-release: signed, with an SBOM, and installed by
 > the commands below. It has not been run against a real v1 install. Known limits: see [prds/WAVE2.md](prds/WAVE2.md) (three performance targets are not met) and
 > [prds/PARITY.md](prds/PARITY.md).
 
@@ -33,7 +33,7 @@ First machine (it becomes the mesh's certificate authority):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \
-  | bash -s -- --yes --version v2.0.0-rc1 --name gpu1 --listen 0.0.0.0:7777 --host 203.0.113.7
+  | bash -s -- --yes --version v2.0.0-rc2 --name gpu1 --listen 0.0.0.0:7777 --host 203.0.113.7
 ```
 
 `--version` is pinned because the installer's default, `latest`, follows GitHub's "latest release" link, which
@@ -48,7 +48,7 @@ Every machine in a mesh can run code on every other: add only machines you trust
 Existing v1 users: `rsap migrate --dry-run` shows what it would do, `rsap migrate` moves a machine over, and
 `rsap migrate --rollback` undoes it. The old `setup-*.sh` scripts still work and print a notice.
 
-Update with `rsap upgrade --version 2.0.0-rc1` (checksum and signature checked, the daemon restarts, the mesh
+Update with `rsap upgrade --version 2.0.0-rc2` (checksum and signature checked, the daemon restarts, the mesh
 identity is kept). Remove with `rsap uninstall` (`--purge` also deletes `~/.rsap`, including the mesh identity).
 
 Useful commands: `rsap mesh ls`, `rsap ls`, `rsap spawn local|remote`, `rsap send`, `rsap stop`,

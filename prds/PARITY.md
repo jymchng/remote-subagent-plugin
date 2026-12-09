@@ -94,8 +94,16 @@ Waves 3 and 4 (SWIM, replicated registry, relay, revocation, simulation, load te
 review), the three missed Wave 2 performance targets. A release made from
 this slice carries those limits, and the README says so.
 
-Also still open after `v2.0.0-rc1`: the `evidences/` screenshots show the Python flow and were not regenerated;
-nothing has run on two real machines with real `claude` (the Codespace test
-used the fake claude); `rsap migrate` has not met a real v1 install; there is no independent security review;
+Done after `v2.0.0-rc1`: two real Codespaces (separate hostnames), real Claude Code 2.1.339 and `gpt-6-luna`; each
+machine's interactive foreground `claude` started three `RemoteClaudeSession` sessions on the other (so each
+machine hosted several), exchanged `SendMessage` with them in both directions, and a remote session wrote a file on
+its own machine at a foreground's request. Screenshots are in `evidences/` and the README. Caveats: the
+Codespaces cannot reach each other, so the test relayed their mesh ports through the author's machine; the
+gateway needed `tools/stripproxy.py` (it rejects `thinking`, `output_config`, `context_management`,
+`stop_sequences` and system-role messages that Claude Code sends); the first `SendMessage` round got a reply from
+only one of three sessions because the auto-mode safety classifier call failed on `stop_sequences`, and all three
+replied once the shim stripped it.
+
+Still open: `rsap migrate` has not met a real v1 install; there is no independent security review;
 `rsap upgrade` duplicates the download and checksum logic of `install.sh` (they can drift: decided in
 favour of a command that needs no script on the machine).
