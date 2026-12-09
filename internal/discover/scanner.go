@@ -1,0 +1,654 @@
+// Package discover finds every live Claude Code session on this machine by reading
+// <ClaudeHome>/sessions/<pid>.json (PRD-10, D20) and registers each in a registry.Registry
+// as an entity owned by this machine.
+//
+// Change detection is a polling loop with a full directory read every Interval (default
+// 1 s). fsnotify is not in the standard library and this module takes no dependencies, so
+// there is no inotify watcher; the 1 s poll replaces PRD-10's "fsnotify plus 5 s rescan".
+// A poll costs one ReadDir, one lstat per file and one /proc/<pid>/stat read per file;
+// parsed files are cached by (mtime, size) and sockets are re-probed only every ProbeEvery.
+//
+// The scanner never opens "<pid>.<64 hex>.key" files (secrets), never deletes anything in
+// ClaudeHome, never runs `claude agents`, and reads only the fields in sessionFile.
+package discover
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/registry"
+)
+
+// Defaults.
+const (
+	DefaultInterval     = time.Second
+	DefaultGrace        = 30 * time.Second
+	DefaultProbeTimeout = 200 * time.Millisecond
+	DefaultProbeEvery   = 5 * time.Second
+	DefaultWorkers      = 32
+)
+
+// Config configures a Scanner. Only Registry is required.
+type Config struct {
+	Registry *registry.Registry
+	Machine  string // default Registry.Machine()
+
+	ClaudeHome string // default ~/.claude; sessions live in <ClaudeHome>/sessions
+
+	Interval     time.Duration // poll period, default 1s
+	Grace        time.Duration // non-bg sessions are removed this long after vanishing, default 30s
+	ProbeTimeout time.Duration // connect probe timeout, default 200ms
+	ProbeEvery   time.Duration // re-probe a live socket at most this often, default 5s
+	Workers      int           // bound on concurrent per-file checks (and so on probes), default 32
+
+	// ExcludeCwd hides sessions whose cwd matches any filepath.Match glob (P10-R11).
+	ExcludeCwd []string
+
+	// ClaudeVersion returns the installed `claude --version`. It is called once, from Run, in
+	// its own goroutine. nil skips that check. Session files carry their own "version",
+	// which is checked as well.
+	ClaudeVersion func() (string, error)
+
+	Logger *slog.Logger
+
+	// Test seams.
+	Now      func() time.Time // default time.Now
+	ProcRoot string           // default /proc
+	// IsClaude overrides the "is this pid a claude process" check (default: look at
+	// <ProcRoot>/<pid>/exe and cmdline). Tests use it because the test binary is not claude.
+	IsClaude func(pid int) bool
+}
+
+// Scanner is safe for concurrent use; ScanOnce calls are serialised.
+type Scanner struct {
+	cfg Config
+	log *slog.Logger
+	dir string
+
+	mu       sync.Mutex // serialises ScanOnce
+	files    map[int]*fileState
+	tracked  map[entity.ID]*trackedSession
+	mine     map[entity.ID]bool // entities this scanner created itself
+	warnVer  map[string]bool
+	warnKind map[string]bool
+}
+
+// fileState caches what is known about one <pid>.json. Each is touched by one goroutine
+// at a time (the worker handling that file, or the scan goroutine between phases).
+type fileState struct {
+	name  string
+	mtime time.Time
+	size  int64
+
+	sf       sessionFile
+	parseErr error
+	warned   bool // the parse error was logged
+
+	ticks      uint64 // /proc stat start time seen when last verified
+	haveTicks  bool
+	claudeOK   bool
+	probedAt   time.Time
+	staggered  bool
+	probeOK    bool
+	verifiedAt time.Time
+
+	live       bool
+	lastReason string
+	reason     string // why not live
+
+	id   entity.ID // entity id, set once registered
+	regd bool      // registered, and nothing has changed since
+}
+
+type trackedSession struct {
+	role    entity.Role
+	missing time.Time // zero while live
+}
+
+// New validates cfg and returns a Scanner. It does not touch the file system.
+func New(cfg Config) (*Scanner, error) {
+	if cfg.Registry == nil {
+		return nil, errors.New("discover: Config.Registry is required")
+	}
+	if cfg.Machine == "" {
+		cfg.Machine = cfg.Registry.Machine()
+	}
+	if !entity.ValidMachine(cfg.Machine) {
+		return nil, entity.ErrBadMachine
+	}
+	if cfg.ClaudeHome == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		cfg.ClaudeHome = filepath.Join(h, ".claude")
+	}
+	if cfg.Interval <= 0 {
+		cfg.Interval = DefaultInterval
+	}
+	if cfg.Grace <= 0 {
+		cfg.Grace = DefaultGrace
+	}
+	if cfg.ProbeTimeout <= 0 {
+		cfg.ProbeTimeout = DefaultProbeTimeout
+	}
+	if cfg.ProbeEvery == 0 {
+		cfg.ProbeEvery = DefaultProbeEvery
+	}
+	if cfg.Workers <= 0 {
+		cfg.Workers = DefaultWorkers
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.ProcRoot == "" {
+		cfg.ProcRoot = "/proc"
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	return &Scanner{
+		cfg:      cfg,
+		log:      cfg.Logger,
+		dir:      filepath.Join(cfg.ClaudeHome, "sessions"),
+		files:    map[int]*fileState{},
+		tracked:  map[entity.ID]*trackedSession{},
+		mine:     map[entity.ID]bool{},
+		warnVer:  map[string]bool{},
+		warnKind: map[string]bool{},
+	}, nil
+}
+
+// Run scans every Interval until ctx is done. It scans once at once, so a session that is
+// already running is registered without waiting a period.
+func (s *Scanner) Run(ctx context.Context) {
+	if s.cfg.ClaudeVersion != nil {
+		go s.CheckVersion()
+	}
+	t := time.NewTicker(s.cfg.Interval)
+	defer t.Stop()
+	for {
+		if err := s.ScanOnce(ctx); err != nil && ctx.Err() == nil {
+			s.log.Warn("discover: scan failed", "dir", s.dir, "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// CheckVersion runs the injected ClaudeVersion and warns if it is outside the tested range
+// (P10-R8). It never fails the scanner.
+func (s *Scanner) CheckVersion() {
+	if s.cfg.ClaudeVersion == nil {
+		return
+	}
+	v, err := s.cfg.ClaudeVersion()
+	if err != nil {
+		s.log.Warn("discover: cannot determine claude version", "err", err)
+		return
+	}
+	s.noteVersion(v, "claude --version")
+}
+
+func (s *Scanner) noteVersion(v, source string) {
+	in, ok := InTestedRange(v)
+	switch {
+	case !ok:
+		s.log.Warn("discover: unparseable claude version", "version", v, "source", source)
+	case !in:
+		s.log.Warn("discover: claude version outside the tested range; session discovery may misbehave",
+			"version", v, "source", source, "tested", TestedMin+"-"+TestedMax)
+	}
+}
+
+// ScanOnce performs one full scan: it reads the directory, checks liveness of every
+// session file, then reconciles the registry.
+func (s *Scanner) ScanOnce(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.cfg.Now()
+
+	ents, err := os.ReadDir(s.dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Unknown state: do not mark anything stopped or removed on a failed read.
+		return err
+	}
+
+	// Phase 1 (serial): pick candidate files by name and refresh the (mtime, size) cache.
+	// Files not named "<pid>.json" are never touched, in particular "*.key".
+	seen := make(map[int]bool, len(ents))
+	work := make([]*fileState, 0, len(ents))
+	for _, de := range ents {
+		name := de.Name()
+		pid, ok := sessionFilePID(name)
+		if !ok || de.IsDir() {
+			continue
+		}
+		info, err := de.Info()
+		if err != nil {
+			continue // vanished between ReadDir and lstat
+		}
+		seen[pid] = true
+		fsd := s.files[pid]
+		if fsd == nil || fsd.name != name {
+			fsd = &fileState{name: name}
+			s.files[pid] = fsd
+		}
+		if !fsd.mtime.Equal(info.ModTime()) || fsd.size != info.Size() || fsd.sf.SessionID == "" && fsd.parseErr == nil {
+			fsd.mtime, fsd.size = info.ModTime(), info.Size()
+			fsd.sf, fsd.parseErr = readSessionFile(s.dir, name)
+			fsd.haveTicks, fsd.claudeOK, fsd.probedAt = false, false, time.Time{} // new content: re-verify
+			fsd.staggered, fsd.regd = false, false
+		}
+		work = append(work, fsd)
+	}
+	for pid := range s.files {
+		if !seen[pid] {
+			delete(s.files, pid)
+		}
+	}
+
+	// Phase 2 (bounded pool): liveness. Each worker owns one fileState.
+	s.checkAll(ctx, work, now)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	// Phase 3 (serial): reconcile.
+	liveIDs := make(map[entity.ID]bool, len(work))
+	for _, fsd := range work {
+		if fsd.parseErr != nil {
+			if !fsd.warned {
+				fsd.warned = true
+				s.log.Warn("discover: ignoring unreadable session file", "file", fsd.name, "err", fsd.parseErr)
+			}
+			continue
+		}
+		if !fsd.live {
+			fsd.regd = false
+			if fsd.reason != fsd.lastReason {
+				s.log.Debug("discover: session not live", "file", fsd.name, "reason", fsd.reason)
+			}
+			fsd.lastReason = fsd.reason
+			continue
+		}
+		fsd.lastReason = ""
+		if fsd.regd { // unchanged since registered: only confirm the entity is still there
+			if _, ok := s.cfg.Registry.Get(fsd.id); ok {
+				liveIDs[fsd.id] = true
+				if t := s.tracked[fsd.id]; t != nil {
+					t.missing = time.Time{}
+				}
+				continue
+			}
+		}
+		id, err := entity.MakeID(s.cfg.Machine, fsd.sf.short)
+		if err != nil {
+			s.log.Warn("discover: bad entity id", "file", fsd.name, "err", err)
+			continue
+		}
+		if liveIDs[id] {
+			s.log.Debug("discover: duplicate session id, keeping the first", "file", fsd.name, "id", id)
+			continue
+		}
+		liveIDs[id] = true
+		s.register(id, &fsd.sf)
+		fsd.id, fsd.regd = id, true
+	}
+	s.reap(liveIDs, now)
+	return nil
+}
+
+// checkAll runs the liveness checks on a pool of at most cfg.Workers goroutines.
+func (s *Scanner) checkAll(ctx context.Context, work []*fileState, now time.Time) {
+	n := s.cfg.Workers
+	if n > len(work) {
+		n = len(work)
+	}
+	if n == 0 {
+		return
+	}
+	ch := make(chan *fileState)
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := 0; i < n; i++ {
+		go func() {
+			defer wg.Done()
+			for fsd := range ch {
+				s.check(ctx, fsd, now)
+			}
+		}()
+	}
+	for _, fsd := range work {
+		ch <- fsd
+	}
+	close(ch)
+	wg.Wait()
+}
+
+// check decides liveness (P10-R2), cheapest test first:
+//
+// A full check (first sight, file changed, then every ProbeEvery) does:
+//
+//  1. the pid exists and /proc/<pid>/stat field 22 (process start time, clock ticks since
+//     boot) equals the file's procStart. If procStart is absent the comparison is skipped;
+//     if it is present and not a number or not equal, the pid was reused.
+//  2. the process is claude (see looksLikeClaude), checked when the process identity
+//     changes;
+//  3. the messaging socket accepts a connection: connect then close at once, no bytes
+//     written.
+//
+// Between full checks the cached verdict is reused, so a vanished process, a reused pid or
+// a dead socket is noticed within ProbeEvery (5 s), or at once if the file itself changes.
+func (s *Scanner) check(ctx context.Context, fsd *fileState, now time.Time) {
+	fsd.live, fsd.reason = false, ""
+	if fsd.parseErr != nil {
+		fsd.reason = "unparseable"
+		return
+	}
+	sf := &fsd.sf
+	if sf.MessagingSocketPath == "" {
+		fsd.reason = "no messaging socket"
+		return
+	}
+	if s.excluded(sf.Cwd) {
+		fsd.reason = "excluded by cwd"
+		return
+	}
+	// Steady state: between full verifications the cached verdict stands and no /proc or
+	// socket call is made. Each file is fully re-verified every ProbeEvery (staggered by
+	// pid, so a 1000-session machine re-checks ~200 files per 1 s poll, not all of them),
+	// and at once when its file changes. A dead process is therefore noticed within
+	// ProbeEvery (5 s), well inside PRD-10's 35 s removal bound. Measured on the dev host a
+	// /proc/<pid>/stat read costs ~40 us, so a per-poll check of 1000 sessions alone
+	// would use most of the 50 ms budget.
+	full := !fsd.haveTicks || fsd.probedAt.IsZero() || s.cfg.ProbeEvery < 0 || now.Sub(fsd.probedAt) >= s.cfg.ProbeEvery
+	if !full {
+		fsd.live = fsd.claudeOK && fsd.probeOK
+		if !fsd.live {
+			fsd.reason = "failed the last full check"
+		}
+		return
+	}
+	ticks, err := procStartTicks(s.cfg.ProcRoot, sf.PID)
+	switch {
+	case errors.Is(err, errUnsupported):
+		if !pidAlive(s.cfg.ProcRoot, sf.PID) {
+			fsd.reason = "pid gone"
+			return
+		}
+	case err != nil:
+		fsd.reason = "pid gone"
+		return
+	default:
+		if ps := strings.TrimSpace(string(sf.ProcStart)); ps != "" {
+			want, perr := strconv.ParseUint(ps, 10, 64)
+			if perr != nil || want != ticks {
+				fsd.reason = "pid reused (procStart mismatch)"
+				fsd.claudeOK, fsd.probeOK = false, false
+				fsd.ticks, fsd.haveTicks, fsd.probedAt = ticks, true, now
+				return
+			}
+		}
+	}
+	if !fsd.haveTicks || fsd.ticks != ticks {
+		fsd.claudeOK = s.isClaude(sf.PID)
+	}
+	fsd.ticks, fsd.haveTicks = ticks, true
+	if !fsd.claudeOK {
+		fsd.reason = "not a claude process"
+		fsd.probeOK, fsd.probedAt = false, now
+		return
+	}
+	fsd.probeOK = s.probe(ctx, sf.MessagingSocketPath)
+	fsd.probedAt = now
+	if s.cfg.ProbeEvery > 0 && !fsd.staggered {
+		// Spread the periodic full checks: the first re-check of each file comes after a
+		// pid-dependent fraction of ProbeEvery, so 1000 sessions found at once are not all
+		// re-probed in the same scan.
+		fsd.staggered = true
+		fsd.probedAt = now.Add(-time.Duration(int64(sf.PID)%1000) * s.cfg.ProbeEvery / 1000)
+	}
+	if !fsd.probeOK {
+		fsd.reason = "messaging socket refused the connection"
+		return
+	}
+	fsd.live = true
+}
+
+func (s *Scanner) isClaude(pid int) bool {
+	if s.cfg.IsClaude != nil {
+		return s.cfg.IsClaude(pid)
+	}
+	return procIsClaude(s.cfg.ProcRoot, pid)
+}
+
+func (s *Scanner) excluded(cwd string) bool {
+	for _, g := range s.cfg.ExcludeCwd {
+		if ok, _ := filepath.Match(g, cwd); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// probe connects to the UDS and closes it without writing (see dialProbe). The timeout is
+// ProbeTimeout (200 ms), which bounds a session whose accept backlog is full.
+func (s *Scanner) probe(ctx context.Context, path string) bool {
+	return dialProbe(ctx, path, s.cfg.ProbeTimeout)
+}
+
+// register creates or updates the entity for one live session.
+func (s *Scanner) register(id entity.ID, sf *sessionFile) {
+	if in, ok := InTestedRange(sf.Version); sf.Version != "" && !(in && ok) && !s.warnVer[sf.Version] {
+		s.warnVer[sf.Version] = true
+		s.noteVersion(sf.Version, "session file")
+	}
+	role := s.roleOf(sf.Kind)
+	label := labelOf(sf.Name)
+	status := statusOf(sf.Status)
+	reg := s.cfg.Registry
+
+	cur, exists := reg.Get(id)
+	if !exists {
+		e := entity.Entity{
+			ID: id, Machine: s.cfg.Machine, Role: role, Label: label,
+			SessionID: sf.SessionID, PID: sf.PID, Socket: sf.MessagingSocketPath,
+			Cwd: sf.Cwd, Name: sf.Name, Status: status,
+		}
+		s.putWithAlias(&e, sf)
+		s.mine[id] = true
+		s.tracked[id] = &trackedSession{role: role}
+		return
+	}
+
+	// An entity already in the registry. If this scanner did not create it, or it carries
+	// an RSAP label, the spawner owns it (PRD-10 P10-R6): only Status, PID and Socket are
+	// merged, plus fields that are still empty. Alias, Parent, Label and the rest stay.
+	e := *cur
+	e.Status, e.PID, e.Socket = status, sf.PID, sf.MessagingSocketPath
+	if e.SessionID == "" {
+		e.SessionID = sf.SessionID
+	}
+	if e.Cwd == "" {
+		e.Cwd = sf.Cwd
+	}
+	if e.Name == "" {
+		e.Name = sf.Name
+	}
+	if s.mine[id] && label == entity.LabelNone {
+		e.Cwd, e.Name = sf.Cwd, sf.Name
+	}
+	if e != *cur {
+		if err := reg.Put(e); err != nil {
+			s.log.Warn("discover: cannot update entity", "id", id, "err", err)
+		}
+	}
+	if t := s.tracked[id]; t != nil {
+		t.missing = time.Time{}
+	} else {
+		s.tracked[id] = &trackedSession{role: cur.Role}
+	}
+}
+
+// roleOf maps the file's kind to a role. "interactive" is foreground. Everything else is
+// treated as background-like; kinds other than bg/background are logged once.
+func (s *Scanner) roleOf(kind string) entity.Role {
+	switch kind {
+	case "interactive":
+		return entity.RoleFG
+	case "bg", "background":
+		return entity.RoleBG
+	}
+	if !s.warnKind[kind] {
+		s.warnKind[kind] = true
+		s.log.Warn("discover: unknown session kind, treating as background", "kind", kind)
+	}
+	return entity.RoleBG
+}
+
+func labelOf(name string) entity.Label {
+	switch {
+	case strings.HasPrefix(name, "[LOCAL]"):
+		return entity.LabelLocal
+	case strings.HasPrefix(name, "[REMOTE]"):
+		return entity.LabelRemote
+	}
+	return entity.LabelNone
+}
+
+// statusOf maps Claude's status. "busy" and "idle" are the observed values; anything else
+// that is live (for example a session waiting on a prompt) is reported idle.
+func statusOf(s string) entity.Status {
+	switch s {
+	case "busy":
+		return entity.StatusBusy
+	case "starting":
+		return entity.StatusStarting
+	}
+	return entity.StatusIdle
+}
+
+// maxAliasTries is how many suffixes are attempted before giving up on an alias.
+const maxAliasTries = 8
+
+// putWithAlias assigns an auto alias, retrying with another suffix on ErrAliasTaken. If no
+// alias can be had the entity is registered without one (aliases are optional). Once an
+// alias is assigned the scanner never changes it.
+func (s *Scanner) putWithAlias(e *entity.Entity, sf *sessionFile) {
+	hex := strings.ReplaceAll(sf.SessionID, "-", "")
+	for try := 0; try < maxAliasTries; try++ {
+		e.Alias = autoAlias(s.cfg.Machine, sf.Cwd, hex, try)
+		err := s.cfg.Registry.Put(*e)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, registry.ErrAliasTaken) {
+			s.log.Warn("discover: cannot register entity", "id", e.ID, "err", err)
+			return
+		}
+	}
+	s.log.Warn("discover: alias taken, registering without one", "id", e.ID)
+	e.Alias = ""
+	if err := s.cfg.Registry.Put(*e); err != nil {
+		s.log.Warn("discover: cannot register entity", "id", e.ID, "err", err)
+	}
+}
+
+// autoAlias builds "<machine>-<cwd basename>-<4 hex>" (P10-R5). Attempt n takes the n-th
+// 4-hex window of the session UUID. The result always satisfies entity.ValidAlias.
+func autoAlias(machine, cwd, hex string, try int) string {
+	suffix := "0000"
+	if len(hex) >= 4*(try+1) {
+		suffix = hex[4*try : 4*try+4]
+	} else if len(hex) >= 4 {
+		suffix = hex[:4]
+	}
+	base := sanitize(filepath.Base(filepath.Clean(cwd)))
+	if cwd == "" || base == "" {
+		base = "session"
+	}
+	// Total length is capped at 32 by the alias grammar: machine + "-" + base + "-" + 4.
+	room := 32 - len(machine) - 2 - 4
+	if room < 1 {
+		machine = machine[:max(1, len(machine)+room-1)]
+		room = 1
+	}
+	if len(base) > room {
+		base = strings.TrimRight(base[:room], "-_")
+		if base == "" {
+			base = "s"
+		}
+	}
+	a := machine + "-" + base + "-" + suffix
+	if entity.ValidAlias(a) != nil {
+		a = "sess-" + suffix
+	}
+	return a
+}
+
+// sanitize lowercases and replaces every run of characters outside [a-z0-9_] with "-".
+func sanitize(s string) string {
+	var b strings.Builder
+	dash := true
+	for _, r := range strings.ToLower(s) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+// reap handles tracked sessions that are not live this scan (P10-R7): a bg session is
+// marked stopped and kept; any other is removed once it has been missing for Grace.
+func (s *Scanner) reap(live map[entity.ID]bool, now time.Time) {
+	for id, t := range s.tracked {
+		if live[id] {
+			t.missing = time.Time{}
+			continue
+		}
+		cur, ok := s.cfg.Registry.Get(id)
+		if !ok { // removed by someone else
+			delete(s.tracked, id)
+			delete(s.mine, id)
+			continue
+		}
+		if t.role == entity.RoleBG {
+			if cur.Status != entity.StatusStopped {
+				if err := s.cfg.Registry.SetStatus(id, entity.StatusStopped); err != nil {
+					s.log.Warn("discover: cannot mark stopped", "id", id, "err", err)
+				}
+			}
+			t.missing = time.Time{}
+			delete(s.tracked, id) // re-tracked if it comes back
+			continue
+		}
+		if t.missing.IsZero() {
+			t.missing = now
+			continue
+		}
+		if now.Sub(t.missing) >= s.cfg.Grace {
+			if err := s.cfg.Registry.Remove(id); err != nil && !errors.Is(err, registry.ErrNotFound) {
+				s.log.Warn("discover: cannot remove", "id", id, "err", err)
+			}
+			delete(s.tracked, id)
+			delete(s.mine, id)
+		}
+	}
+}

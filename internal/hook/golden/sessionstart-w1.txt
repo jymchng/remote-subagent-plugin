@@ -1,0 +1,22 @@
+RSAP: durable Claude sessions you can start and message.
+
+Agent tool subagent types:
+- LocalClaudeSession: starts a background `claude --bg` session on THIS machine (shown as "[LOCAL] <alias>" in `claude agents`). Use it for long or parallel work that should outlive this conversation and be reachable by other sessions.
+Ordinary subagent types are untouched. The session cannot see this conversation, so put full context in the task. If the daemon is down you get "Agent type not found": run `rsap up`.
+
+Options. Put flag lines FIRST in `prompt`, then the task text; or use the native field where listed:
+  --name <alias>   native field `name`   mesh-wide alias, lowercase letters/digits/-/_ (default <machine>-local-<4hex>)
+  --mode <m>       native field `mode`   permission mode: auto (default), acceptEdits, plan, default
+  --model <id>     native field `model` takes only sonnet|opus|haiku|fable; use --model for a full id like claude-sonnet-5-5
+  --agent <type>   agent type for the session, e.g. Explore
+  --cwd <dir>      working directory (default: this session's)
+  --wait <secs>    wait for the first reply (default 20, 0 = return at once)
+Example: prompt="--name builder --model claude-sonnet-5-5 --mode auto\nBuild X."; --machine is an error on a Local call.
+
+Sessions you can message now:
+  you: main (box/0a1b2c3d) uds:/home/u/.rsap/peers/box-0a1b2c3d.sock
+  worker-0 (box/00000000) [LOCAL] idle uds:/home/u/.rsap/peers/box-00000000.sock
+  box/11111111 [LOCAL] idle uds:/home/u/.rsap/peers/box-11111111.sock
+
+Messaging (any entity, any direction): SendMessage(to="uds:<path>", message="..."). An alias works as uds:~/.rsap/peers/@<alias>.sock. Replies arrive as <cross-session-message from="uds:...">; answer to that `from`. Sessions keep running when you exit.
+A spawn's reply comes back as a tool error that starts with "[DO NOT BE ALARMED]": that is expected, and the text after it is the real reply (alias, id, model, uds: address, first answer).

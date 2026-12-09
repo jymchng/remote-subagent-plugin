@@ -1,0 +1,56 @@
+[
+ {
+  "id": "d90c6e44",
+  "cwd": "/work/redacted",
+  "kind": "background",
+  "startedAt": 1795939184294,
+  "sessionId": "d90c6e44-fe84-4003-b218-25b455ea5c4f",
+  "name": "redacted-0",
+  "state": "done"
+ },
+ {
+  "id": "8ba4cd6b",
+  "cwd": "/work/redacted",
+  "kind": "background",
+  "startedAt": 1795940822019,
+  "sessionId": "8ba4cd6b-a78e-46fe-8749-ed05e7daae9b",
+  "name": "redacted-1",
+  "state": "blocked"
+ },
+ {
+  "id": "a2e168db",
+  "cwd": "/work/redacted",
+  "kind": "background",
+  "startedAt": 1795942991606,
+  "sessionId": "a2e168db-8aff-41df-9eff-21aea01803e9",
+  "name": "redacted-2",
+  "state": "done"
+ },
+ {
+  "id": "b97246f3",
+  "cwd": "/work/redacted",
+  "kind": "background",
+  "startedAt": 1795969531014,
+  "sessionId": "b97246f3-78fb-460a-96de-80dcdd810844",
+  "name": "redacted-3",
+  "state": "done"
+ },
+ {
+  "id": "163ac6ca",
+  "cwd": "/work/redacted",
+  "kind": "background",
+  "startedAt": 1795970605789,
+  "sessionId": "163ac6ca-ba83-4b60-bee3-ac835da0798a",
+  "name": "redacted-4",
+  "state": "blocked"
+ },
+ {
+  "id": "5312cf6f",
+  "cwd": "/work/redacted",
+  "kind": "background",
+  "startedAt": 1796059615803,
+  "sessionId": "5312cf6f-273c-45d4-b9d7-20df0ccec20f",
+  "name": "redacted-5",
+  "state": "blocked"
+ }
+]

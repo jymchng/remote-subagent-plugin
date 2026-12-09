@@ -1,0 +1,288 @@
+// Package hook is RSAP's Claude Code hook layer (PRD-14): the SessionStart context, the
+// PreToolUse interceptor for LocalClaudeSession (and, from W2, RemoteClaudeSession), the
+// loopback HTTP server that carries PreToolUse, and the command-hook client used where
+// Claude Code cannot call HTTP (SessionStart, always).
+//
+// The handlers are plain methods over injected funcs and interfaces, so they need no
+// process, socket or Claude. The daemon wires them to the registry and the spawner.
+package hook
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+)
+
+// Notice opens every successful reply. Claude Code can only hand a hook's text to the model
+// by blocking the tool call, which it renders as an error (REQUIREMENTS.md 6-7).
+const Notice = "[DO NOT BE ALARMED]"
+
+// SpawnRequest is what the daemon needs to start one session. The daemon adapts it to
+// internal/spawn (this package does not import it).
+type SpawnRequest struct {
+	Kind       Kind
+	Machine    string // "", "auto" or a name; always "" for Local
+	Alias      string // valid and, for Local, taken from the call or generated
+	AliasGiven bool   // false: the alias was generated here and may be regenerated on collision
+	Model      string
+	Mode       string
+	Agent      string
+	Cwd        string // "" = CallerCwd
+	Task       string
+	Title      string
+	Wait       time.Duration // first-reply wait, 0 = return at once
+	MinRAM     int64
+	MinDisk    int64
+	Tags       []string
+	Exclude    []string
+	Background bool
+
+	// The caller (P12-R4). Parent is empty when the daemon does not know the session yet.
+	Parent        entity.ID
+	CallerSession string // payload session_id
+	CallerCwd     string
+	CallerAddress string // "uds:<path>" of the caller, "" when unknown
+}
+
+// SpawnResult is what the reply shows. Model and Agent are read back from the session's
+// transcript and may be empty while the session has not made its first request.
+type SpawnResult struct {
+	Label      entity.Label
+	Machine    string
+	Alias      string
+	ID         entity.ID
+	Model      string
+	Agent      string
+	Peer       string // peer socket path on the caller's machine; the reply shows "uds:"+Peer
+	Status     entity.Status
+	FirstReply string
+	Placement  string // Remote auto: why this machine
+	Note       string // anything else the spawner wants to tell the model (for example a late spawn)
+}
+
+// Spawner starts sessions. Errors that implement ErrorCode() string carry a stable code.
+type Spawner interface {
+	Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error)
+}
+
+// SpawnerFunc adapts a function to Spawner.
+type SpawnerFunc func(ctx context.Context, req SpawnRequest) (SpawnResult, error)
+
+func (f SpawnerFunc) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
+	return f(ctx, req)
+}
+
+// MachineInfo is one row of the machine table, used only when RemoteEnabled (W2).
+type MachineInfo struct {
+	Name                string
+	FreeRAM, TotalRAM   int64
+	FreeDisk, TotalDisk int64
+	Load                float64
+	Tags                []string
+	RTT                 time.Duration
+}
+
+// Handler holds everything the two hooks need. All fields are optional except Spawner for
+// PreToolUse; a nil func means "unknown".
+type Handler struct {
+	Spawner Spawner
+	Machine string // this machine's name, for default aliases
+
+	// Configured reports whether the daemon has a usable configuration. When it returns
+	// false PreToolUse answers "" so Claude proceeds (P14-R4). nil means configured.
+	Configured func() bool
+	// Getenv reads RSAP_DISABLE. nil means "not set". The http transport also honours
+	// the X-Rsap-Disable header, which sets Payload.Disabled.
+	Getenv func(string) string
+
+	// Live lists the entities worth showing in SessionStart. PeerPath maps one to its peer
+	// socket on this machine ("" when it has none).
+	Live     func() []entity.Entity
+	PeerPath func(entity.Entity) string
+	// Session finds the caller's entity by Claude session id (for Parent and "you are").
+	Session func(sessionID string) (entity.Entity, bool)
+
+	// RemoteEnabled turns on RemoteClaudeSession: advertised in SessionStart and routed to
+	// the Spawner. Off in W1: a Remote call is then answered with a clear error.
+	RemoteEnabled bool
+	Machines      func() []MachineInfo
+	KnownMachine  func(string) bool
+
+	// Control answers the v1 prompt commands /machines, /list and "@machine/id /kill" (nil = they are
+	// treated as ordinary task text).
+	Control Control
+
+	Rand func() string // 4 hex characters, for default aliases; nil = crypto/rand
+}
+
+func (h *Handler) disabled(p Payload) bool {
+	if p.Disabled {
+		return true
+	}
+	return h.Getenv != nil && h.Getenv("RSAP_DISABLE") == "1"
+}
+
+func (h *Handler) configured() bool { return h.Configured == nil || h.Configured() }
+
+// Matches reports whether a payload is an Agent call for a type that is ours and the hook
+// should answer. It is the cheap test the HTTP server runs before it commits to holding the
+// connection. It does not look at configuration.
+func Matches(p Payload) bool {
+	// Other events carry the same tool_input (PostToolUseFailure of a denied call does): never answer those.
+	if p.HookEventName != "" && p.HookEventName != "PreToolUse" {
+		return false
+	}
+	return isAgentTool(p.ToolName) && MatchType(p.ToolInput.SubagentType) != KindNone
+}
+
+// PreToolUse answers one PreToolUse payload. It returns "" when Claude must proceed
+// untouched (not an Agent call, not our type, RSAP_DISABLE=1, daemon unconfigured), and
+// otherwise the hook JSON that denies the call and carries the real reply (P14-R6).
+func (h *Handler) PreToolUse(ctx context.Context, p Payload) string {
+	if !Matches(p) || h.disabled(p) || !h.configured() {
+		return ""
+	}
+	kind := MatchType(p.ToolInput.SubagentType)
+	if kind == KindRemote && !h.RemoteEnabled {
+		return deny(errorText(&Error{Code: "remote_unavailable",
+			Msg: "RemoteClaudeSession is not available in this RSAP version; use LocalClaudeSession to run a session on this machine"}))
+	}
+	if h.Spawner == nil {
+		return deny(errorText(&Error{Code: CodeNotConfigured, Msg: "the RSAP daemon has no spawner"}))
+	}
+	if reply, ok := h.controlReply(ctx, kind, p.ToolInput.Prompt); ok {
+		return reply
+	}
+	c, err := ParseCall(kind, p.ToolInput, ParseOptions{
+		LocalMachine: h.Machine, PermissionMode: p.PermissionMode, Rand: h.Rand, KnownMachine: h.KnownMachine,
+	})
+	if err != nil {
+		return deny(errorText(err))
+	}
+	req := SpawnRequest{
+		Kind: c.Kind, Machine: c.Machine, Alias: c.Alias, AliasGiven: c.AliasGiven,
+		Model: c.Model, Mode: c.Mode, Agent: c.Agent, Cwd: c.Cwd, Task: c.Task, Title: c.Title,
+		Wait: c.Wait, MinRAM: c.MinRAM, MinDisk: c.MinDisk, Tags: c.Tags, Exclude: c.Exclude,
+		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd,
+	}
+	if h.Session != nil && p.SessionID != "" {
+		if e, ok := h.Session(p.SessionID); ok {
+			req.Parent = e.ID
+			if h.PeerPath != nil {
+				if sock := h.PeerPath(e); sock != "" {
+					req.CallerAddress = "uds:" + sock
+				}
+			}
+		}
+	}
+	res, err := h.Spawner.Spawn(ctx, req)
+	if err != nil {
+		return deny(errorText(err))
+	}
+	if c.Legacy {
+		res.Note = strings.TrimSpace(res.Note + "\nThe `model:`/`agent:`/`on:` prefix syntax is deprecated; use flag lines such as `--model X --agent Y --machine M`.")
+	}
+	return deny(resultText(kind, res))
+}
+
+// errorText renders a failure. It does not start with the notice: this one is a real
+// failure, and the model should be able to tell it from a successful reply.
+func errorText(err error) string {
+	code := CodeSpawnFailed
+	if ce, ok := err.(interface{ ErrorCode() string }); ok && ce.ErrorCode() != "" {
+		code = ce.ErrorCode()
+	}
+	msg := err.Error()
+	if e, ok := err.(*Error); ok {
+		msg = e.Msg
+	} else if strings.HasPrefix(msg, code+": ") {
+		msg = msg[len(code)+2:]
+	}
+	return fmt.Sprintf("[RSAP ERROR %s] %s. No session was started.", code, strings.TrimRight(msg, ". "))
+}
+
+func notice(kind Kind) string {
+	return Notice + " This is not a failure: a " + kind.String() + " is a separate background session, so the RSAP plugin " +
+		"answers this Agent call from a hook instead of starting a local subagent. Claude Code can only return a hook's text " +
+		"by blocking the tool call, so it is labelled an error; everything below is the real reply."
+}
+
+func orPending(s string) string {
+	if s == "" {
+		return "(pending)"
+	}
+	return s
+}
+
+// resultText is the body of a successful spawn reply (P12-R5, P13-R10).
+func resultText(kind Kind, r SpawnResult) string {
+	var b strings.Builder
+	b.WriteString(notice(kind))
+	b.WriteString("\n\n")
+	label := entity.DisplayName(r.Label, r.Alias)
+	fmt.Fprintf(&b, "Started %s", label)
+	if r.Machine != "" {
+		fmt.Fprintf(&b, " on machine %s", r.Machine)
+	}
+	b.WriteString(".\n")
+	if r.Placement != "" {
+		fmt.Fprintf(&b, "  placed: %s\n", r.Placement)
+	}
+	fmt.Fprintf(&b, "  alias: %s\n  id: %s\n  model: %s\n  agent: %s\n", r.Alias, r.ID, orPending(r.Model), orPending(r.Agent))
+	if r.Status != "" {
+		fmt.Fprintf(&b, "  state: %s\n", r.Status)
+	}
+	if r.Peer != "" {
+		fmt.Fprintf(&b, "  address: uds:%s\n", r.Peer)
+		fmt.Fprintf(&b, "  also: uds:~/.rsap/peers/@%s.sock\n", r.Alias)
+		fmt.Fprintf(&b, "Message it: SendMessage(to=\"uds:%s\", message=\"...\"). Its replies arrive as "+
+			"<cross-session-message from=\"uds:...\">; answer to that same address. It keeps running after this call.\n", r.Peer)
+	} else {
+		fmt.Fprintf(&b, "Message it: SendMessage(to=\"uds:~/.rsap/peers/@%s.sock\", message=\"...\"). It keeps running after this call.\n", r.Alias)
+	}
+	if r.Note != "" {
+		b.WriteString(strings.TrimSpace(r.Note))
+		b.WriteString("\n")
+	}
+	if r.FirstReply != "" {
+		b.WriteString("----- first reply -----\n")
+		b.WriteString(strings.TrimRight(r.FirstReply, "\n"))
+		b.WriteString("\n----- end -----\n")
+	} else {
+		b.WriteString("(no reply yet: it is still working. Its answer will arrive as a cross-session message.)\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+type preToolUseOut struct {
+	HookSpecificOutput struct {
+		HookEventName            string `json:"hookEventName"`
+		PermissionDecision       string `json:"permissionDecision"`
+		PermissionDecisionReason string `json:"permissionDecisionReason"`
+	} `json:"hookSpecificOutput"`
+}
+
+// deny is the PreToolUse answer: block the call, put the text in the reason.
+func deny(reason string) string {
+	var o preToolUseOut
+	o.HookSpecificOutput.HookEventName = "PreToolUse"
+	o.HookSpecificOutput.PermissionDecision = "deny"
+	o.HookSpecificOutput.PermissionDecisionReason = reason
+	return mustJSON(o)
+}
+
+// mustJSON marshals without HTML escaping, so "<cross-session-message>" stays readable.
+func mustJSON(v any) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return ""
+	}
+	return strings.TrimRight(buf.String(), "\n")
+}

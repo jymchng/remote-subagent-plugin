@@ -1,0 +1,66 @@
+//go:build linux
+
+package discover
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// procStartTicks returns field 22 of /proc/<pid>/stat: the process start time in clock
+// ticks since boot. Claude records the same number, as a decimal string, in the session
+// file's "procStart". Cross-checked on this host against the golden file: procStart
+// 429124733 ticks at 100 Hz is btime + 4291247 s, within 4 s of the file's startedAt. It is the pair (pid, start time) that
+// identifies a process, so a reused pid has a different value.
+//
+// The comm field (2) is in parentheses and may contain spaces and ')', so parsing starts
+// after the LAST ')'. The first field after it is field 3 (state); field 22 is therefore
+// index 19 of the remainder.
+func procStartTicks(procRoot string, pid int) (uint64, error) {
+	var path [96]byte
+	n := copy(path[:], procRoot)
+	path[n] = '/'
+	n++
+	n += copy(path[n:], strconv.Itoa(pid))
+	n += copy(path[n:], "/stat")
+	// Raw open/read/close into a stack buffer: this is the hot loop of every scan, and
+	// os.ReadFile adds an fstat, a second read and allocations per file. /proc stat
+	// lines are well under 1 KiB.
+	fd, err := syscall.Open(string(path[:n]), syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return 0, err
+	}
+	var buf [1024]byte
+	m, err := syscall.Read(fd, buf[:])
+	syscall.Close(fd)
+	if err != nil {
+		return 0, err
+	}
+	return parseStatStart(buf[:m])
+}
+
+// procIsClaude reports whether pid is a Claude Code process, from /proc/<pid>/exe and
+// /proc/<pid>/cmdline.
+func procIsClaude(procRoot string, pid int) bool {
+	dir := filepath.Join(procRoot, strconv.Itoa(pid))
+	exe, _ := os.Readlink(filepath.Join(dir, "exe"))
+	var argv []string
+	if b, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
+		argv = strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
+	}
+	return looksLikeClaude(exe, argv)
+}
+
+// pidAlive tests that <procRoot>/<pid> exists: one stat, about 1 us, no file read.
+func pidAlive(procRoot string, pid int) bool {
+	var path [96]byte
+	n := copy(path[:], procRoot)
+	path[n] = '/'
+	n++
+	n += copy(path[n:], strconv.Itoa(pid))
+	var st syscall.Stat_t
+	return syscall.Stat(string(path[:n]), &st) == nil
+}
