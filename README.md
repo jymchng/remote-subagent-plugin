@@ -17,6 +17,40 @@ Claude Code sessions on other machines (**B**) and keep a conversation going wit
 them. The model chooses a machine by its free RAM and disk, then calls
 `RemoteClaudeSession(...)`.
 
+## v2 (Go mesh): pre-release
+
+A rewrite in Go is replacing this Python version. It is a **mesh**: every machine runs the same
+`rsap` daemon, any session can start a `LocalClaudeSession` or a `RemoteClaudeSession` on any machine,
+and any session can `SendMessage` any other. It ships as one static binary
+(Linux and macOS, amd64 and arm64) from [GitHub Releases](https://github.com/jymchng/remote-subagent-plugin/releases),
+so it needs no Python. **Operating systems:** CI builds the macOS binaries, but they have never been run on a Mac, and
+the installer, the daemon and the tests have only been exercised on Linux. Treat macOS as untested.
+
+> **Not released yet.** The commands below work once a release is published. Until then use the v1
+> instructions that follow. Known limits: see [prds/WAVE2.md](prds/WAVE2.md) (three performance targets are
+> not met) and [prds/PARITY.md](prds/PARITY.md) (what is still missing before v1 can be retired).
+
+First machine (it becomes the mesh's certificate authority):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh   | bash -s -- --yes --name gpu1 --listen 0.0.0.0:7777 --host 203.0.113.7
+```
+
+It prints the exact command for the next machine, which carries a one-time join token. Mesh members
+must reach each other on the mesh port (`7777`) and the first machine on the port above it (`7778`) to join.
+Then, in Claude Code, `RemoteClaudeSession(...)` picks a machine, or you name one with `--machine`.
+Every machine in a mesh can run code on every other: add only machines you trust equally.
+
+Existing v1 users: `rsap migrate --dry-run` shows what it would do, `rsap migrate` moves a machine over, and
+`rsap migrate --rollback` undoes it. The old `setup-*.sh` scripts still work and print a notice.
+
+Useful commands: `rsap mesh ls`, `rsap ls`, `rsap spawn local|remote`, `rsap send`, `rsap stop`,
+`rsap doctor` (`--wire`, `--fix`, `--hooks FILE`), `rsap status`.
+
+## v1 (Python)
+
+The rest of this file describes the Python version.
+
 ## Requirements
 
 - Python 3.8 or later, `curl` and `openssl` on both machines.
