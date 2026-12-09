@@ -1,0 +1,446 @@
+// Package daemon wires the W1 packages into one process (PRD-02): registry, discovery,
+// inventory, spawner, router, peer sockets, the loopback hook server and the admin socket.
+// It holds no logic of its own beyond adapting one package's types to another's.
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/discover"
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/hook"
+	"github.com/jymchng/remote-subagent-plugin/internal/inventory"
+	"github.com/jymchng/remote-subagent-plugin/internal/mesh"
+	"github.com/jymchng/remote-subagent-plugin/internal/peers"
+	"github.com/jymchng/remote-subagent-plugin/internal/pki"
+	"github.com/jymchng/remote-subagent-plugin/internal/registry"
+	"github.com/jymchng/remote-subagent-plugin/internal/router"
+	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
+	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
+	"github.com/jymchng/remote-subagent-plugin/internal/spool"
+)
+
+// Config is everything the daemon needs. Only Machine and Home are required.
+type Config struct {
+	Machine string // this machine's name (entity.ValidMachine)
+	Home    string // RSAP_HOME, e.g. ~/.rsap; sockets, token and port live under it
+
+	ClaudeBin    string // default "claude"
+	ClaudeHome   string // default ~/.claude
+	SettingsFile string // passed to `claude --bg --settings`
+	WorkDir      string // default Home/work
+
+	HookAddr string // loopback address for the PreToolUse hook, default 127.0.0.1:47318; "127.0.0.1:0" picks a port
+
+	Logger *slog.Logger
+
+	// Mesh (W2). Mesh is used only when Home/pki holds this machine's identity (`rsap mesh init`
+	// or `rsap mesh join`); without it the daemon is a one-machine daemon, as in W1.
+	MeshListen string             // "host:port" to accept links on; "" = do not listen
+	MeshPeers  []mesh.Peer        // machines to dial; also read from Home/mesh.json
+	MeshLink   func(*mesh.Config) // test seam: adjust the mesh config (shorter timeouts)
+
+	// Test seams.
+	SpawnerConfig func(*spawn.Config) // may adjust the spawner config (e.g. a fake claude)
+	DiscoverEvery time.Duration       // default 1s
+	NoDiscover    bool
+}
+
+// Paths derived from Home.
+func (c Config) AdminSocket() string { return filepath.Join(c.Home, "rsapd.sock") }
+func (c Config) PeersDir() string    { return filepath.Join(c.Home, "peers") }
+func (c Config) TokenFile() string   { return filepath.Join(c.Home, "hook.token") }
+func (c Config) PortFile() string    { return filepath.Join(c.Home, "hook.port") }
+func (c Config) PIDFile() string     { return filepath.Join(c.Home, "rsapd.pid") }
+func (c Config) MeshFile() string    { return filepath.Join(c.Home, "mesh.json") }
+func (c Config) SpoolDir() string    { return filepath.Join(c.Home, "spool") }
+func (c Config) DedupDir() string    { return filepath.Join(c.Home, "dedup") }
+
+// Daemon is a running instance. Create with New, start with Start, stop with Close.
+type Daemon struct {
+	cfg Config
+	log *slog.Logger
+
+	Registry  *registry.Registry
+	Spawner   *spawn.Spawner
+	Router    *router.Router
+	Peers     *peers.Peers
+	Inventory *inventory.Sampler
+	Scanner   *discover.Scanner
+	Hook      *hook.Handler
+	Mesh      *mesh.Mesh // nil on a machine that is not in a mesh
+	Spool     *spool.Spool
+	Dedup     *spool.Dedup
+	Identity  *pki.Identity
+	inv       invCache
+	joinAddr  string
+	RPC       *rpc.Server
+	RPCClient *rpc.Client
+
+	hookSrv   *hook.Server
+	hookLn    net.Listener
+	adminLn   net.Listener
+	token     []byte
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	closeOnce sync.Once
+	started   time.Time
+}
+
+func New(cfg Config) (*Daemon, error) {
+	if !entity.ValidMachine(cfg.Machine) {
+		return nil, fmt.Errorf("daemon: invalid machine name %q", cfg.Machine)
+	}
+	if cfg.Home == "" {
+		return nil, errors.New("daemon: Home is required")
+	}
+	if cfg.HookAddr == "" {
+		cfg.HookAddr = "127.0.0.1:47318"
+	}
+	if cfg.WorkDir == "" {
+		cfg.WorkDir = filepath.Join(cfg.Home, "work")
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	if err := os.MkdirAll(cfg.Home, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(cfg.WorkDir, 0o755); err != nil { // the spawner's default cwd must exist
+		return nil, err
+	}
+	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine)}
+
+	sc := spawn.Config{
+		Machine: cfg.Machine, Registry: d.Registry,
+		ClaudeBin: cfg.ClaudeBin, ClaudeHome: cfg.ClaudeHome, SettingsFile: cfg.SettingsFile, Cwd: cfg.WorkDir,
+	}
+	if cfg.SpawnerConfig != nil {
+		cfg.SpawnerConfig(&sc)
+	}
+	sp, err := spawn.New(sc)
+	if err != nil {
+		return nil, fmt.Errorf("daemon: spawner: %w", err)
+	}
+	d.Spawner = sp
+
+	d.Inventory = inventory.New(inventory.Config{
+		Name: cfg.Machine, WorkDir: cfg.WorkDir,
+		Sessions: d.sessionCounts,
+		Claude:   claudeVersion(cfg.ClaudeBin),
+	})
+
+	// Peers needs the router as its handler and the router needs Peers.SocketFor. SocketFor
+	// only joins a path, so a forwarding handler set after construction breaks the cycle.
+	fwd := &forwardHandler{log: d.log}
+	d.Peers = peers.New(peers.Config{
+		Dir: cfg.PeersDir(), Machine: cfg.Machine,
+		MirrorLocal: true, // W1: a local session reaches another through its peer socket, see peers.Config
+		Logf:        func(f string, a ...any) { d.log.Debug(fmt.Sprintf(f, a...), "component", "peers") },
+	}, d.Registry, fwd)
+	rc := router.Config{
+		Registry: d.Registry, Machine: cfg.Machine,
+		PeerSocketFor: d.Peers.SocketFor,
+		Waker:         d.Spawner,
+	}
+	if err := d.openMesh(&rc); err != nil {
+		return nil, err
+	}
+	d.Router = router.New(rc)
+	fwd.set(d.Router)
+	if err := d.buildMesh(); err != nil {
+		return nil, err
+	}
+
+	if !cfg.NoDiscover {
+		scan, err := discover.New(discover.Config{
+			Registry: d.Registry, Machine: cfg.Machine, ClaudeHome: cfg.ClaudeHome,
+			Interval: cfg.DiscoverEvery, Logger: d.log,
+			ClaudeVersion: claudeVersion(cfg.ClaudeBin),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("daemon: discover: %w", err)
+		}
+		d.Scanner = scan
+	}
+
+	d.Hook = &hook.Handler{
+		Spawner: spawnerAdapter{d}, Machine: cfg.Machine,
+		Live:     d.liveEntities,
+		PeerPath: d.Peers.SocketFor,
+		Session:  d.sessionByClaudeID,
+	}
+	d.Hook.Control = controlAdapter{d}
+	if d.Mesh != nil { // RemoteClaudeSession exists only on a machine that is in a mesh
+		d.Hook.RemoteEnabled = true
+		d.Hook.Machines = d.machineTable
+		d.Hook.KnownMachine = d.knownMachine
+	}
+	return d, nil
+}
+
+// Start brings everything up. It returns once the admin socket and hook port are listening.
+func (d *Daemon) Start(ctx context.Context) error {
+	ctx, d.cancel = context.WithCancel(ctx)
+	d.started = time.Now()
+
+	// A second daemon must fail fast (P02-R1): probe the admin socket now, but only LISTEN on it
+	// at the very end of Start. `rsap up` treats a connectable admin socket as "the daemon is
+	// ready" (and so do the scripts that run `rsap mesh join` straight after it), and the kernel
+	// accepts connections the instant the socket is listening, so listening early reported
+	// "up" while the mesh and join ports were still unbound.
+	if err := probeAdmin(d.cfg.AdminSocket()); err != nil {
+		return err
+	}
+	var err error
+
+	d.token, err = hook.EnsureToken(d.cfg.TokenFile())
+	if err != nil {
+		return fmt.Errorf("daemon: hook token: %w", err)
+	}
+	d.hookLn, err = hook.ListenLoopback(d.cfg.HookAddr)
+	if err != nil {
+		return fmt.Errorf("daemon: hook listener: %w", err)
+	}
+	if err := os.WriteFile(d.cfg.PortFile(), []byte(fmt.Sprint(d.hookLn.Addr().(*net.TCPAddr).Port)+"\n"), 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(d.cfg.PIDFile(), []byte(fmt.Sprint(os.Getpid())+"\n"), 0o600); err != nil {
+		return err
+	}
+	d.hookSrv = &hook.Server{Handler: d.Hook, Token: d.token}
+
+	if err := d.Peers.Start(ctx); err != nil {
+		return fmt.Errorf("daemon: peers: %w", err)
+	}
+	if _, err := d.Spawner.Reconcile(ctx); err != nil {
+		d.log.Warn("reconcile failed", "err", err)
+	}
+	if d.Scanner != nil {
+		if err := d.Scanner.ScanOnce(ctx); err != nil {
+			d.log.Warn("first scan failed", "err", err)
+		}
+		d.goRun(func() { d.Scanner.Run(ctx) })
+	}
+	if d.Mesh != nil {
+		if err := d.Mesh.Start(ctx); err != nil {
+			return fmt.Errorf("daemon: mesh: %w", err)
+		}
+		d.goRun(func() { d.inventoryLoop(ctx) })
+		jl, jm, err := d.listenJoin()
+		if err != nil {
+			return fmt.Errorf("daemon: %w", err)
+		}
+		if jl != nil {
+			d.goRun(func() { d.serveJoin(ctx, jl, jm) })
+		}
+	}
+	d.goRun(func() { d.Inventory.Run(ctx) })
+	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
+	// Last: from here on `rsap up` reports the daemon as up, so everything else is listening.
+	aln, err := listenAdmin(d.cfg.AdminSocket())
+	if err != nil {
+		return err
+	}
+	d.adminLn = aln
+	d.goRun(func() { d.serveAdmin(ctx) })
+	return nil
+}
+
+func (d *Daemon) goRun(f func()) {
+	d.wg.Add(1)
+	go func() { defer d.wg.Done(); f() }()
+}
+
+// HookURL is where PreToolUse should be POSTed.
+func (d *Daemon) HookURL() string {
+	return "http://" + d.hookLn.Addr().String() + "/v2/hook/pretooluse"
+}
+
+// Token is the bearer token the hook server requires.
+func (d *Daemon) Token() []byte { return d.token }
+
+// Close stops everything. It is safe to call more than once.
+func (d *Daemon) Close() {
+	d.closeOnce.Do(func() {
+		if d.cancel != nil {
+			d.cancel()
+		}
+		if d.hookSrv != nil {
+			ctx, c := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = d.hookSrv.Shutdown(ctx)
+			c()
+		}
+		if d.adminLn != nil {
+			_ = d.adminLn.Close()
+		}
+		d.wg.Wait()
+		if d.Mesh != nil {
+			d.Mesh.Close()
+		}
+		d.Peers.Close()
+		d.Router.Close()
+		d.Spawner.Close()
+		if d.Spool != nil {
+			d.Spool.Close()
+		}
+		if d.Dedup != nil {
+			d.Dedup.Close()
+		}
+		_ = os.Remove(d.cfg.AdminSocket())
+		_ = os.Remove(d.cfg.PIDFile())
+		_ = os.Remove(d.cfg.PortFile())
+	})
+}
+
+// --- adapters -------------------------------------------------------------------------
+
+func (d *Daemon) liveEntities() []entity.Entity {
+	all := d.Registry.Snapshot().All()
+	out := make([]entity.Entity, 0, len(all))
+	for _, e := range all {
+		if e.Role == entity.RoleExt || e.Status == entity.StatusUnreachable {
+			continue
+		}
+		out = append(out, *e)
+	}
+	return out
+}
+
+func (d *Daemon) sessionByClaudeID(id string) (entity.Entity, bool) {
+	for _, e := range d.Registry.Snapshot().All() {
+		if e.SessionID == id {
+			return *e, true
+		}
+	}
+	return entity.Entity{}, false
+}
+
+func (d *Daemon) sessionCounts() inventory.SessionCounts {
+	var c inventory.SessionCounts
+	for _, e := range d.Registry.Snapshot().All() {
+		switch e.Status {
+		case entity.StatusBusy:
+			c.Busy++
+		case entity.StatusIdle:
+			c.Idle++
+		}
+	}
+	return c
+}
+
+// spawnerAdapter maps hook.SpawnRequest/Result onto internal/spawn.
+type spawnerAdapter struct{ d *Daemon }
+
+func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.SpawnResult, error) {
+	if r.Kind == hook.KindRemote {
+		return a.d.spawnRemote(ctx, r)
+	}
+	if r.Kind != hook.KindLocal {
+		return hook.SpawnResult{}, &codedErr{"bad_request", "unknown subagent type"}
+	}
+	cwd := r.Cwd // PRD-12 P12-R3: default is the foreground session's cwd
+	if cwd == "" {
+		cwd = r.CallerCwd
+	}
+	if st, err := os.Stat(cwd); cwd != "" && (err != nil || !st.IsDir()) {
+		cwd = "" // the caller's directory is gone or unreadable here: fall back to the work dir
+	}
+	res, err := a.d.Spawner.Spawn(ctx, spawn.Request{
+		Label: entity.LabelLocal, Alias: r.Alias, Prompt: r.Task,
+		Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
+		Parent: r.Parent, Wait: r.Wait,
+	})
+	if err != nil {
+		return hook.SpawnResult{}, &codedErr{string(spawn.CodeOf(err)), err.Error()}
+	}
+	out := hook.SpawnResult{
+		Label: res.Label, Machine: a.d.cfg.Machine, Alias: res.Alias, ID: res.ID,
+		Model: res.Model, Agent: res.Agent, FirstReply: res.FirstReply, Status: entity.StatusIdle,
+	}
+	if e, ok := a.d.Registry.Get(res.ID); ok {
+		out.Peer = a.d.Peers.SocketFor(*e)
+		out.Status = e.Status
+	}
+	if res.ReplyError {
+		out.Note = "the session's first turn ended with an API error, not an answer"
+	}
+	return out, nil
+}
+
+type codedErr struct{ code, msg string }
+
+func (e *codedErr) Error() string     { return e.msg }
+func (e *codedErr) ErrorCode() string { return e.code }
+
+func claudeVersion(bin string) func() (string, error) {
+	if bin == "" {
+		bin = "claude"
+	}
+	return func() (string, error) {
+		out, err := exec.Command(bin, "--version").Output()
+		if err != nil {
+			return "", err
+		}
+		return parseClaudeVersion(string(out))
+	}
+}
+
+var versionRe = regexp.MustCompile(`\d+\.\d+\.\d+`)
+
+// parseClaudeVersion pulls the version number out of `claude --version`. Claude Code prints
+// "2.1.339 (Claude Code)"; taking the first word was wrong for any build that prints a name first.
+func parseClaudeVersion(out string) (string, error) {
+	if v := versionRe.FindString(out); v != "" {
+		return v, nil
+	}
+	if strings.TrimSpace(out) == "" {
+		return "", errors.New("empty `claude --version`")
+	}
+	return "", fmt.Errorf("no version number in `claude --version` output %q", strings.TrimSpace(out))
+}
+
+// forwardHandler lets peers.New be given its handler before the router exists.
+type forwardHandler struct {
+	mu  sync.RWMutex
+	h   peers.Handler
+	log *slog.Logger
+}
+
+func (f *forwardHandler) set(h peers.Handler) { f.mu.Lock(); f.h = h; f.mu.Unlock() }
+
+func (f *forwardHandler) Handle(ctx context.Context, dest string, line []byte) []byte {
+	f.mu.RLock()
+	h := f.h
+	f.mu.RUnlock()
+	if h == nil {
+		return nil
+	}
+	res := h.Handle(ctx, dest, line)
+	// Claude's own SendMessage treats any reply line on a peer socket as a failure: with a
+	// reply written it reports "Timed out sending" (W1 e2e, Claude Code 2.1.339), and with
+	// none it reports success. A session's real messaging socket never replies, so a peer
+	// socket must not either. The result goes to the log; `rsap send` still returns it
+	// through the admin socket.
+	f.log.Debug("peer line routed", "dest", dest, "result", string(res))
+	return nil
+}
+
+// hookAddrString is the address the hook server listens on ("" before Start binds it).
+func (d *Daemon) hookAddrString() string {
+	if d.hookLn == nil {
+		return ""
+	}
+	return d.hookLn.Addr().String()
+}

@@ -1,0 +1,269 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/hook"
+	"github.com/jymchng/remote-subagent-plugin/internal/inventory"
+	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/registry"
+	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
+)
+
+// invCache holds the last inventory record fetched from each peer (PRD-15), refreshed over the
+// RPC stream. W2 polls; W3 gossips a summary instead.
+type invCache struct {
+	mu  sync.RWMutex
+	rec map[string]invEntry
+}
+
+type invEntry struct {
+	Rec inventory.Record
+	At  time.Time
+}
+
+func (c *invCache) put(machine string, r inventory.Record, at time.Time) {
+	c.mu.Lock()
+	if c.rec == nil {
+		c.rec = map[string]invEntry{}
+	}
+	c.rec[machine] = invEntry{r, at}
+	c.mu.Unlock()
+}
+
+func (c *invCache) get(machine string) (invEntry, bool) {
+	c.mu.RLock()
+	e, ok := c.rec[machine]
+	c.mu.RUnlock()
+	return e, ok
+}
+
+// refreshInventory fetches every live peer's inventory once, concurrently.
+func (d *Daemon) refreshInventory(ctx context.Context) {
+	if d.Mesh == nil {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, m := range d.Mesh.Peers() {
+		m := m
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			ir, err := d.RPCClient.Inventory(cctx, m)
+			if err != nil {
+				return
+			}
+			var rec inventory.Record
+			if json.Unmarshal(ir.JSON, &rec) != nil {
+				return
+			}
+			d.inv.put(m, rec, time.Now())
+		}()
+	}
+	wg.Wait()
+}
+
+func (d *Daemon) inventoryLoop(ctx context.Context) {
+	d.refreshInventory(ctx)
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			d.refreshInventory(ctx)
+		}
+	}
+}
+
+// candidates are every machine we could place a session on, seen from here.
+func (d *Daemon) candidates() []rpc.Candidate {
+	self := d.Inventory.Current()
+	out := []rpc.Candidate{candidateFrom(d.cfg.Machine, self, time.Now(), true)}
+	if d.Mesh == nil {
+		return out
+	}
+	live := map[string]bool{}
+	for _, m := range d.Mesh.Peers() {
+		live[m] = true
+	}
+	for _, mi := range d.Mesh.Machines() {
+		if mi.Self {
+			continue
+		}
+		e, have := d.inv.get(mi.Name)
+		c := rpc.Candidate{Machine: mi.Name, Alive: live[mi.Name]}
+		if have {
+			c = candidateFrom(mi.Name, e.Rec, e.At, live[mi.Name])
+		} else {
+			c.Stale = true
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func candidateFrom(name string, r inventory.Record, at time.Time, alive bool) rpc.Candidate {
+	return rpc.Candidate{
+		Machine: name, Alive: alive, HasClaude: r.ClaudeInstalled,
+		FreeRAM: r.RAMAvail, FreeDisk: r.DiskFree, Load1: r.Load1, Sessions: r.Sessions.Total(),
+		Tags: r.Tags, InventoryAt: at,
+	}
+}
+
+// machineTable feeds SessionStart.
+func (d *Daemon) machineTable() []hook.MachineInfo {
+	var out []hook.MachineInfo
+	add := func(name string, r inventory.Record) {
+		out = append(out, hook.MachineInfo{
+			Name: name, FreeRAM: int64(r.RAMAvail), TotalRAM: int64(r.RAMTotal),
+			FreeDisk: int64(r.DiskFree), TotalDisk: int64(r.DiskTotal), Load: r.Load1, Tags: r.Tags,
+		})
+	}
+	add(d.cfg.Machine, d.Inventory.Current())
+	if d.Mesh != nil {
+		for _, m := range d.Mesh.Peers() {
+			if e, ok := d.inv.get(m); ok {
+				add(m, e.Rec)
+			} else {
+				out = append(out, hook.MachineInfo{Name: m})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (d *Daemon) knownMachine(name string) bool {
+	if name == d.cfg.Machine {
+		return true
+	}
+	for _, c := range d.candidates() {
+		if c.Machine == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.SpawnResult, error) {
+	if d.Mesh == nil {
+		return hook.SpawnResult{}, &codedErr{"not_in_mesh", "this machine is not in a mesh: run `rsap mesh init` or `rsap mesh join` first"}
+	}
+	prefer := r.Machine
+	if prefer == "auto" {
+		prefer = ""
+	}
+	// Never place on a machine whose inventory we have not seen (or have not seen lately): fetch it
+	// now. This is what makes a spawn right after a link comes up work.
+	d.ensureInventory(ctx, prefer)
+	req := rpc.PlaceRequest{MinRAM: uint64(r.MinRAM), MinDisk: uint64(r.MinDisk), Tags: r.Tags, Exclude: r.Exclude, Prefer: prefer}
+	chosen, reason, err := rpc.Place(d.candidates(), req)
+	if err != nil {
+		return hook.SpawnResult{}, err
+	}
+	// P13-R6: placed on the caller's own machine = an ordinary local session
+	if chosen.Machine == d.cfg.Machine {
+		lr := r
+		lr.Kind, lr.Machine = hook.KindLocal, ""
+		res, err := spawnerAdapter{d}.Spawn(ctx, lr)
+		if err == nil {
+			res.Placement = string(reason) + " (this machine, so it is a [LOCAL] session)"
+		}
+		return res, err
+	}
+	// alias: refuse early if any entity we know of already holds it (the owner checks too)
+	if r.Alias != "" {
+		if _, taken := d.Registry.ByAlias(r.Alias); taken {
+			return hook.SpawnResult{}, &codedErr{"alias_taken", fmt.Sprintf("alias %q is already in use", r.Alias)}
+		}
+	}
+	cwd := r.Cwd // only an absolute path that exists ON THE REMOTE is accepted there; a local-only cwd is dropped
+	if cwd != "" && !strings.HasPrefix(cwd, "/") {
+		cwd = ""
+	}
+	resp, err := d.RPCClient.Spawn(ctx, chosen.Machine, meshproto.SpawnRequest{
+		Alias: r.Alias, Prompt: r.Task, Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
+		WaitMS: r.Wait.Milliseconds(), Parent: r.Parent, Caller: d.cfg.Machine,
+	})
+	if err != nil {
+		d.log.Warn("remote spawn failed", "machine", chosen.Machine, "alias", r.Alias, "err", err)
+		if errors.Is(err, rpc.ErrAmbiguous) {
+			// the session may exist: give the registry a moment to catch up before saying so
+			time.Sleep(1500 * time.Millisecond)
+			if e, ok := d.Registry.ByAlias(r.Alias); ok && e.Machine == chosen.Machine {
+				return d.remoteResult(chosen.Machine, reason, meshproto.SpawnResponse{Entity: *e}, "the connection dropped during the call, but the session did start"), nil
+			}
+			return hook.SpawnResult{}, &codedErr{"spawn_ambiguous", fmt.Sprintf(
+				"the connection to %s dropped during the call; the session %q may or may not exist. Check `rsap ls` before starting another one", chosen.Machine, r.Alias)}
+		}
+		return hook.SpawnResult{}, err
+	}
+	// register at once so the caller can message it before the next registry broadcast
+	if err := d.Registry.Put(resp.Entity); err != nil && !errors.Is(err, registry.ErrAliasTaken) {
+		d.log.Warn("registering remote session", "err", err)
+	}
+	return d.remoteResult(chosen.Machine, reason, resp, ""), nil
+}
+
+func (d *Daemon) remoteResult(machine string, reason rpc.Reason, resp meshproto.SpawnResponse, note string) hook.SpawnResult {
+	out := hook.SpawnResult{
+		Label: entity.LabelRemote, Machine: machine, Alias: resp.Entity.Alias, ID: resp.Entity.ID,
+		Model: resp.Model, Agent: resp.Agent, FirstReply: resp.FirstReply, Status: resp.Entity.Status,
+		Placement: string(reason), Note: note,
+	}
+	if e, ok := d.Registry.Get(resp.Entity.ID); ok {
+		out.Peer = d.Peers.SocketFor(*e)
+	}
+	if resp.ReplyError && out.Note == "" {
+		out.Note = "the session's first turn ended with an API error, not an answer"
+	}
+	return out
+}
+
+// ensureInventory refreshes the inventory of the named machine (or of every live peer when
+// machine is "") if it is missing or older than rpc.StaleAfter/2.
+func (d *Daemon) ensureInventory(ctx context.Context, machine string) {
+	if d.Mesh == nil {
+		return
+	}
+	var want []string
+	for _, m := range d.Mesh.Peers() {
+		if machine != "" && m != machine {
+			continue
+		}
+		if e, ok := d.inv.get(m); !ok || time.Since(e.At) > rpc.StaleAfter/2 {
+			want = append(want, m)
+		}
+	}
+	var wg sync.WaitGroup
+	for _, m := range want {
+		m := m
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			ir, err := d.RPCClient.Inventory(cctx, m)
+			if err != nil {
+				return
+			}
+			var rec inventory.Record
+			if json.Unmarshal(ir.JSON, &rec) == nil {
+				d.inv.put(m, rec, time.Now())
+			}
+		}()
+	}
+	wg.Wait()
+}

@@ -1,0 +1,19 @@
+{
+  "wait": 600,
+  "remotes": {
+    "box1": {
+      "uds": "/tmp/rsap-fixture/local-box1.sock",
+      "host": "203.0.113.7",
+      "port": 8443,
+      "server_name": "box1.example",
+      "token": "v1-secret-token-box1",
+      "cafile": "certs/box1.pem"
+    },
+    "Gpu Box": {
+      "host": "198.51.100.9",
+      "port": 9443,
+      "token": "v1-secret-token-gpu",
+      "cafile": "certs/Gpu Box.pem"
+    }
+  }
+}

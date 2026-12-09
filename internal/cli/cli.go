@@ -1,0 +1,420 @@
+// Package cli is the `rsap` command line (PRD-16), W1 subset. Commands talk to the daemon
+// over its admin socket, except those that need no daemon (version, hook when it is down).
+package cli
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/hook"
+)
+
+// Exit codes (PRD-16 P16-R5).
+const (
+	ExitOK         = 0
+	ExitGeneric    = 1
+	ExitUsage      = 2
+	ExitRunning    = 3 // already running
+	ExitNotRunning = 4
+	ExitNotFound   = 6
+	ExitTimeout    = 8
+)
+
+// Home resolves RSAP_HOME, default ~/.rsap.
+func Home() string {
+	if h := os.Getenv("RSAP_HOME"); h != "" {
+		return h
+	}
+	u, err := os.UserHomeDir()
+	if err != nil {
+		return ".rsap"
+	}
+	return filepath.Join(u, ".rsap")
+}
+
+// MachineName is RSAP_MACHINE or the sanitised hostname.
+func MachineName() string {
+	if m := os.Getenv("RSAP_MACHINE"); m != "" {
+		return m
+	}
+	h, _ := os.Hostname()
+	h = strings.ToLower(h)
+	var b strings.Builder
+	for _, r := range h {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '-' || r == '.' || r == '_':
+			b.WriteRune('-')
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if len(s) > 32 {
+		s = s[:32]
+	}
+	if !entity.ValidMachine(s) {
+		return "local"
+	}
+	return s
+}
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, `usage: rsap <command> [args]
+
+  serve            run the daemon in the foreground
+  up               start the daemon in the background
+  down             stop the daemon (sessions keep running)
+  status           daemon health
+  ls [--json]      list sessions
+  send <addr> <text>   send a message to a session
+  spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR]
+              [--wait SECONDS] [--json] "<prompt>"
+                   start a [LOCAL] background session on this machine
+  stop <addr> [--yes] [--json]   stop a background session (asks on a terminal)
+  doctor [--json] [--wire] [--fix] [--hooks FILE...]
+                   self-checks. --wire tests the Claude wire formats (no daemon or model).
+                   --fix applies safe repairs only: modes 0700/0600, stale hook.port and
+                   rsapd.pid, and (with --hooks FILE) an http SessionStart hook rewritten
+                   to 'rsap hook sessionstart' after saving FILE.bak. It never starts or
+                   stops the daemon.
+  mesh init|token|join|ls   create, join and list a mesh of machines
+  trust DIR...     mark folders trusted for Claude Code
+  migrate          move a v1 (Python) install to the Go mesh; --dry-run, --rollback
+  restart          down, then up
+  ping             does every machine in the mesh answer?
+  install-plugin   write and register the Claude Code plugin
+  install-service  run the daemon at login (systemd user unit / launchd agent)
+  hook <event>     Claude Code command hook (sessionstart | pretooluse)
+  version
+
+environment: RSAP_HOME (default ~/.rsap), RSAP_MACHINE (default: hostname)
+`)
+}
+
+// Run executes one command and returns the process exit code.
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		usage(stderr)
+		return ExitUsage
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "serve":
+		return cmdServe(rest, stderr)
+	case "up":
+		return cmdUp(rest, stdout, stderr)
+	case "down":
+		return cmdDown(stdout, stderr)
+	case "status":
+		return cmdStatus(rest, stdout, stderr)
+	case "ls":
+		return cmdLs(rest, stdout, stderr)
+	case "send":
+		return cmdSend(rest, stdout, stderr)
+	case "spawn":
+		return cmdSpawn(rest, stdout, stderr)
+	case "stop":
+		return cmdStop(rest, stdin, stdout, stderr)
+	case "doctor":
+		return cmdDoctor(rest, stdout, stderr)
+	case "hook":
+		return cmdHook(rest, stdin, stdout, stderr)
+	case "mesh":
+		return cmdMesh(rest, stdout, stderr)
+	case "trust":
+		return cmdTrust(rest, stdout, stderr)
+	case "migrate":
+		return cmdMigrate(rest, stdout, stderr)
+	case "restart":
+		return cmdRestart(rest, stdout, stderr)
+	case "ping":
+		return cmdPing(rest, stdout, stderr)
+	case "install-plugin":
+		return cmdInstallPlugin(rest, stdout, stderr)
+	case "install-service":
+		return cmdInstallService(rest, stdout, stderr)
+	case "help", "-h", "--help":
+		usage(stdout)
+		return ExitOK
+	default:
+		fmt.Fprintf(stderr, "rsap: unknown command %q\n", cmd)
+		usage(stderr)
+		return ExitUsage
+	}
+}
+
+func daemonConfig() daemon.Config {
+	return daemon.Config{
+		Machine: MachineName(), Home: Home(),
+		ClaudeBin: os.Getenv("RSAP_CLAUDE"), ClaudeHome: os.Getenv("RSAP_CLAUDE_HOME"),
+		SettingsFile: settingsFile(),
+		HookAddr:     os.Getenv("RSAP_HOOK_ADDR"),
+	}
+}
+
+// settingsFile is ~/.rsap/claude-settings.json when it exists (the gateway environment
+// travels there, AGENTS.md).
+func settingsFile() string {
+	p := filepath.Join(Home(), "claude-settings.json")
+	if _, err := os.Stat(p); err == nil {
+		return p
+	}
+	return ""
+}
+
+func cmdServe(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	d, err := daemon.New(daemonConfig())
+	if err != nil {
+		fmt.Fprintln(stderr, "rsap serve:", err)
+		return ExitGeneric
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := d.Start(ctx); err != nil {
+		d.Close()
+		fmt.Fprintln(stderr, "rsap serve:", err)
+		if strings.Contains(err.Error(), "already served") {
+			return ExitRunning
+		}
+		return ExitGeneric
+	}
+	fmt.Fprintf(stderr, "rsapd: machine %s, hook %s, admin %s\n", daemonConfig().Machine, d.HookURL(), daemonConfig().AdminSocket())
+	<-ctx.Done()
+	// Drain within 10s (P02-R3).
+	done := make(chan struct{})
+	go func() { d.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		fmt.Fprintln(stderr, "rsapd: shutdown timed out")
+		return ExitTimeout
+	}
+	return ExitOK
+}
+
+func adminDial() (net.Conn, error) {
+	return net.DialTimeout("unix", daemonConfig().AdminSocket(), 2*time.Second)
+}
+
+func running() bool {
+	c, err := adminDial()
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+func cmdUp(args []string, stdout, stderr io.Writer) int {
+	if running() {
+		fmt.Fprintln(stdout, "rsap: already running")
+		return ExitRunning
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(stderr, "rsap up:", err)
+		return ExitGeneric
+	}
+	if err := os.MkdirAll(filepath.Join(Home(), "log"), 0o700); err != nil {
+		fmt.Fprintln(stderr, "rsap up:", err)
+		return ExitGeneric
+	}
+	logf, err := os.OpenFile(filepath.Join(Home(), "log", "rsapd.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		fmt.Fprintln(stderr, "rsap up:", err)
+		return ExitGeneric
+	}
+	defer logf.Close()
+	c := exec.Command(exe, append([]string{"serve"}, args...)...)
+	c.Stdout, c.Stderr = logf, logf
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // survive the terminal
+	if err := c.Start(); err != nil {
+		fmt.Fprintln(stderr, "rsap up:", err)
+		return ExitGeneric
+	}
+	go c.Wait() // reap if it exits early
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if running() {
+			fmt.Fprintf(stdout, "rsap: up (pid %d), log %s\n", c.Process.Pid, logf.Name())
+			return ExitOK
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	fmt.Fprintf(stderr, "rsap up: daemon did not answer within 10s; see %s\n", logf.Name())
+	return ExitTimeout
+}
+
+func readPID() (int, error) {
+	b, err := os.ReadFile(daemonConfig().PIDFile())
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(b)))
+}
+
+func cmdDown(stdout, stderr io.Writer) int {
+	pid, err := readPID()
+	if err != nil {
+		// A daemon that is already gone is not an error (AGENTS.md: rsap down tolerates it).
+		fmt.Fprintln(stdout, "rsap: not running")
+		return ExitOK
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		fmt.Fprintln(stderr, "rsap down:", err)
+		return ExitGeneric
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if syscall.Kill(pid, 0) != nil && !running() {
+			fmt.Fprintln(stdout, "rsap: stopped (sessions keep running)")
+			return ExitOK
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	fmt.Fprintln(stderr, "rsap down: daemon did not exit within 15s")
+	return ExitTimeout
+}
+
+// adminRPC sends one {"op":...} line to the daemon and decodes one reply line.
+func adminRPC(req map[string]any, out any) error {
+	return adminRPCTimeout(req, out, 10*time.Second)
+}
+
+// adminRPCTimeout is adminRPC with its own reply deadline, for ops that wait (spawn).
+func adminRPCTimeout(req map[string]any, out any, timeout time.Duration) error {
+	c, err := adminDial()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	b, _ := json.Marshal(req)
+	if _, err := c.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	c.SetReadDeadline(time.Now().Add(timeout))
+	line, err := bufio.NewReader(c).ReadBytes('\n')
+	if err != nil && len(line) == 0 {
+		return err
+	}
+	return json.Unmarshal(line, out)
+}
+
+func cmdStatus(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	var st daemon.Status
+	if err := adminRPC(map[string]any{"op": "status"}, &st); err != nil {
+		if *asJSON {
+			fmt.Fprintln(stdout, `{"running":false}`)
+		} else {
+			fmt.Fprintln(stdout, "rsap: not running (start it with `rsap up`)")
+		}
+		return ExitNotRunning
+	}
+	if *asJSON {
+		b, _ := json.Marshal(st)
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+	}
+	fmt.Fprintf(stdout, "running  machine %s  pid %d  uptime %s\n", st.Machine, st.PID, (time.Duration(st.UptimeSeconds) * time.Second).String())
+	fmt.Fprintf(stdout, "hook     %s\n", st.HookURL)
+	fmt.Fprintf(stdout, "sessions %d (%d local-spawned)\n", st.Sessions, st.Spawned)
+	if st.Claude != "" {
+		fmt.Fprintf(stdout, "claude   %s\n", st.Claude)
+	} else {
+		fmt.Fprintln(stdout, "claude   not found: install Claude Code, spawning will fail")
+	}
+	if st.Inventory != "" {
+		fmt.Fprintln(stdout, st.Inventory)
+	}
+	return ExitOK
+}
+
+func cmdLs(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	var r daemon.ListReply
+	if err := adminRPC(map[string]any{"op": "ls"}, &r); err != nil {
+		fmt.Fprintln(stderr, "rsap ls: daemon not running (start it with `rsap up`)")
+		return ExitNotRunning
+	}
+	sort.Slice(r.Entities, func(i, j int) bool { return r.Entities[i].ID < r.Entities[j].ID })
+	if *asJSON {
+		b, _ := json.Marshal(r)
+		fmt.Fprintln(stdout, string(b))
+		return ExitOK
+	}
+	fmt.Fprintf(stdout, "%-20s %-24s %-3s %-8s %-8s %s\n", "ID", "ALIAS", "ROLE", "STATUS", "LABEL", "ADDRESS")
+	for _, e := range r.Entities {
+		fmt.Fprintf(stdout, "%-20s %-24s %-3s %-8s %-8s %s\n", e.ID, e.Alias, e.Role, e.Status, e.Label, e.Address)
+	}
+	return ExitOK
+}
+
+func cmdSend(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 2 {
+		fmt.Fprintln(stderr, "usage: rsap send <addr> <text>")
+		return ExitUsage
+	}
+	var r daemon.SendReply
+	if err := adminRPC(map[string]any{"op": "send", "to": args[0], "text": strings.Join(args[1:], " ")}, &r); err != nil {
+		fmt.Fprintln(stderr, "rsap send: daemon not running (start it with `rsap up`)")
+		return ExitNotRunning
+	}
+	fmt.Fprintln(stdout, r.Result)
+	if r.Error != "" {
+		fmt.Fprintln(stderr, "rsap send:", r.Error)
+	}
+	switch r.Result {
+	case "delivered", "queued":
+		return ExitOK
+	case "unknown_destination":
+		return ExitNotFound
+	}
+	return ExitGeneric
+}
+
+// cmdHook is `rsap hook <event>`, a Claude Code command hook (stdin payload, stdout answer).
+// With the daemon down it prints nothing and exits 0 so Claude proceeds (hook.HookCommand).
+func cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) != 1 {
+		fmt.Fprintln(stderr, "usage: rsap hook sessionstart|pretooluse")
+		return ExitUsage
+	}
+	if err := hook.HookCommand(args[0], stdin, stdout, hook.UnixDialer(daemonConfig().AdminSocket())); err != nil {
+		fmt.Fprintln(stderr, "rsap hook:", err)
+		return ExitGeneric
+	}
+	return ExitOK
+}
