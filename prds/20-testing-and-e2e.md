@@ -62,7 +62,7 @@ dependency (`claude --bg`) fails in ways unit tests do not show.
 - P20-R10. **Test speed.** PR tier finishes in < 10 min.
 - P20-R11. **Compatibility matrix.** The e2e runs against the pinned Claude Code version
   and the latest; the PRD-10/11 version guard decides pass/warn.
-- P20-R12. **Python parity tests** (PRD-21) run the old suite's cases against the Go daemon.
+- P20-R12. (Removed 2026-12-09, D31: there is no old suite to run.)
 
 ## Acceptance criteria
 

@@ -105,7 +105,7 @@ has no process start, so the p99 < 5 ms target (D21) is reachable.
     The SessionStart context teaches exactly this table. It is the model's choice whether
     to obey it, so the hook must tolerate a missing `name` or `mode` and apply the D16-D19
     defaults. Untested: `subagent_type: "RemoteClaudeSession:<machine>"` as a carrier for
-    the machine (v1 code already splits on `:`), and whether a model reliably emits `name`
+    the machine (the earlier code already split on `:`), and whether a model reliably emits `name`
     when the context says to.
     - `permission_mode` is in the PreToolUse payload (`default`, `acceptEdits`, …) and can
       seed the default for `--mode`.

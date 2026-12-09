@@ -77,7 +77,6 @@ type Call struct {
 	Task       string // the prompt without the flag block
 	Title      string // the description without its machine prefix
 	Background bool
-	Legacy     bool // the old `model:X agent:Y on:M` syntax was used
 }
 
 // ParseOptions carries what the parser needs from outside.
@@ -90,7 +89,6 @@ type ParseOptions struct {
 
 var (
 	flagTokRe   = regexp.MustCompile(`^--[A-Za-z][A-Za-z0-9-]*(=|$)`)
-	legacyRe    = regexp.MustCompile(`^\[?(on|model|agent):([^\s\]]+)\]?[ \t]*`)
 	descMachRe  = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,31}|auto):[ \t]+(\S.*)$`)
 	modelRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$`)
 	agentRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
@@ -130,17 +128,6 @@ func ParseCall(kind Kind, in ToolInput, o ParseOptions) (Call, error) {
 		task = rest
 		if err := parseFlagLines(block, set); err != nil {
 			return Call{}, err
-		}
-	} else if lk, lv, lrest, ok := legacyPrefix(task); ok {
-		// 2. legacy first-line options.
-		c.Legacy = true
-		task = lrest
-		for i := range lk {
-			k := lk[i]
-			if k == "on" {
-				k = "machine"
-			}
-			set(k, lv[i])
 		}
 	}
 
@@ -508,24 +495,6 @@ func flagList() string {
 		parts[i] = "--" + f
 	}
 	return strings.Join(parts, ", ")
-}
-
-// legacyPrefix reads the v1 first-line options `[model:X] agent:Y on:M` (rsap/local.py).
-func legacyPrefix(s string) (keys, vals []string, rest string, ok bool) {
-	rest = strings.TrimLeft(s, " \t\r\n")
-	for {
-		m := legacyRe.FindStringSubmatch(rest)
-		if m == nil {
-			break
-		}
-		keys = append(keys, m[1])
-		vals = append(vals, m[2])
-		rest = rest[len(m[0]):]
-	}
-	if len(keys) == 0 {
-		return nil, nil, s, false
-	}
-	return keys, vals, rest, true
 }
 
 func parseWait(s string) (time.Duration, error) {

@@ -19,9 +19,12 @@ ok()  { pass=$((pass+1)); echo "ok   - $1"; }
 bad() { fail=$((fail+1)); echo "FAIL - $1"; [ -z "${2:-}" ] || sed 's/^/       | /' <<<"$2"; }
 
 # --- the command under test, taken from the README -------------------------------------------------
-V2="$(awk '/^## v2 \(Go mesh\)/{f=1;next} /^## v1 /{f=0} f' "$ROOT/README.md")"
-INSTALL_CMD="$(awk '/^```bash/{b=1;next} /^```/{if(b){exit}} b' <<<"$V2" | tr '\n' ' ' | sed 's/\\ / /g')"
-case "$INSTALL_CMD" in *install.sh*"--version"*) ok "README has a v2 install command with a pinned --version" ;; *) bad "no v2 install command in README" "$INSTALL_CMD"; exit 1 ;; esac
+V2="$(awk '/^## Install/{f=1;next} /^## Evidence/{f=0} f' "$ROOT/README.md")"   # the Install and Use sections
+# the first and second ```bash blocks of the Install section, each joined into one line
+block() { awk -v n="$1" '/^```bash/{c++; b=(c==n); next} /^```/{b=0} b' <<<"$V2" | tr '\n' ' ' | sed 's/\\ / /g'; }
+INSTALL_CMD="$(block 1)"; JOIN_CMD="$(block 2)"
+case "$INSTALL_CMD" in *install.sh*"--version"*"--host"*) ok "README has a first-machine install command with a pinned --version" ;; *) bad "no install command in README" "$INSTALL_CMD"; exit 1 ;; esac
+case "$JOIN_CMD" in *install.sh*"--token"*) ok "README has a join command with --token" ;; *) bad "no join command in README" "$JOIN_CMD"; exit 1 ;; esac
 VER="$(grep -o -- '--version v[0-9][^ ]*' <<<"$INSTALL_CMD" | head -1 | sed 's/--version v//')"
 PLUGIN_VER="$(grep -o '"version": *"[^"]*"' "$ROOT/.claude-plugin/plugin.json" | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
 [ "$VER" = "$PLUGIN_VER" ] && ok "README pins $VER, the version in plugin.json" || bad "README pins $VER but plugin.json is $PLUGIN_VER"
@@ -55,7 +58,7 @@ FREE="$(python3 -I -c 'import socket
 a=socket.socket(); a.bind(("127.0.0.1",0)); p=a.getsockname()[1]
 b=socket.socket(); b.bind(("127.0.0.1",p+1)); print(p)' 2>/dev/null || echo 47777)"
 # the README's text, with: the download from this checkout's script, a free mesh port, no service unit
-CMD="$(sed "s#curl -fsSL [^ ]*install.sh#cat $ROOT/scripts/install.sh#; s#0\.0\.0\.0:7777#127.0.0.1:$FREE#; s#bash -s -- #bash -s -- --no-service #" <<<"$INSTALL_CMD")"
+CMD="$(sed "s#curl -fsSL [^ ]*install.sh#cat $ROOT/scripts/install.sh#; s#<ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>#127.0.0.1#; s#bash -s -- #bash -s -- --no-service --listen 127.0.0.1:$FREE #" <<<"$INSTALL_CMD")"
 
 OUT="$(setsid -w bash -c "$CMD" </dev/null 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ok "README install command exits 0" || bad "README install command rc=$RC" "$OUT"
@@ -67,6 +70,22 @@ grep -q -- "--token" <<<"$OUT" \
 rsap status >/dev/null 2>&1 && ok "the daemon is up (rsap status)" || bad "daemon not up" "$(rsap status 2>&1)"
 rsap mesh ls 2>&1 | grep -q self && ok "rsap mesh ls shows this machine" || bad "mesh ls" "$(rsap mesh ls 2>&1)"
 rsap ping >/dev/null 2>&1 && ok "rsap ping exits 0" || bad "ping"
+
+# the second step of the README: paste the command the installer printed on another machine
+JOIN_PRINTED="$(grep -m1 'install.sh | bash -s -- --token' <<<"$OUT" | sed 's/^ *//')"
+if [ -z "$JOIN_PRINTED" ]; then bad "the installer printed no 'curl ... | bash -s -- --token' command" "$OUT"; else
+  FREE2="$(python3 -I -c 'import socket
+a=socket.socket(); a.bind(("127.0.0.1",0)); p=a.getsockname()[1]; a.close()
+print(p if p%2==0 else p+1)' 2>/dev/null || echo 47877)"
+  H2="$T/home2"; mkdir -p "$H2"
+  JCMD="$(sed "s#curl -fsSL [^ ]*install.sh#cat $ROOT/scripts/install.sh#; s#<NAME>#box2#; s#bash -s -- #bash -s -- --no-service --listen 127.0.0.1:$FREE2 #" <<<"$JOIN_PRINTED")"
+  JOUT="$(HOME="$H2" RSAP_HOME="$H2/.rsap" RSAP_HOOK_ADDR=127.0.0.1:0 PATH="$H2/.local/bin:$PATH" setsid -w bash -c "$JCMD" </dev/null 2>&1)"; JRC=$?
+  [ "$JRC" = 0 ] && ok "the printed join command exits 0 on a second machine" || bad "join command rc=$JRC" "$JOUT"
+  for _ in $(seq 1 30); do rsap mesh ls 2>/dev/null | grep -q "box2 *up" && break; sleep 1; done
+  rsap mesh ls 2>&1 | grep -q "box2 *up" && ok "machine 1 sees box2 up" || bad "box1 does not see box2" "$(rsap mesh ls 2>&1)"
+  HOME="$H2" RSAP_HOME="$H2/.rsap" "$H2/.local/bin/rsap" mesh ls 2>&1 | grep -q "box1 *up" && ok "box2 sees box1 up" || bad "box2 does not see box1" "$(HOME="$H2" RSAP_HOME="$H2/.rsap" "$H2/.local/bin/rsap" mesh ls 2>&1)"
+  HOME="$H2" RSAP_HOME="$H2/.rsap" "$H2/.local/bin/rsap" down >/dev/null 2>&1
+fi
 
 # every `rsap <word>` the v2 section names must be a real command
 for c in $(grep -o '`rsap [a-z-]*' <<<"$V2" | sed 's/`rsap //' | sort -u); do

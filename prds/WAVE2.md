@@ -1,7 +1,7 @@
 # Wave 2 results
 
-Wave 2 (`WAVES.md`): two machines. The secure link, the durable spool and remote spawn, so the v1
-scenario runs on Go. Numbers come from one shared 8-vCPU host (load average 10 to 30), so tails are
+Wave 2 (`WAVES.md`): two machines. The secure link, the durable spool and remote spawn, so the
+first scenario (foreground on A spawns `[REMOTE]` on B) runs on Go. Numbers come from one shared 8-vCPU host (load average 10 to 30), so tails are
 pessimistic. Nothing here is committed.
 
 ## Status
@@ -18,7 +18,7 @@ pessimistic. Nothing here is committed.
 
 ## Exit criteria (from `WAVES.md`)
 
-> the v1 scenario runs on Go: foreground on A spawns `[REMOTE]` on B, two-way `SendMessage`,
+> the scenario runs on Go: foreground on A spawns `[REMOTE]` on B, two-way `SendMessage`,
 > FastAPI shortener task. A daemon killed mid-burst loses nothing.
 
 | Criterion | Result |
@@ -95,9 +95,9 @@ session absorbs). Not changed in W2.
 
 - Cert auto-renewal, revocation, signer copies, SWIM, gossip, relay, alias quorum (W3).
 - `rsap mesh revoke|unrevoke|signer|seeds`, `rsap machines`, `rsap spool`, `rsap resolve`.
-- Regenerated `evidences/` screenshots for the Go mesh (REQUIREMENTS #30, #33, #34); the old ones show the Python version.
+- Screenshots for the Go mesh (done later: `evidences/`).
 - `internal/spool.Expire` is O(pending); expired messages are logged, the sender is not notified (P09-R7).
-- Setup scripts and the installer for the Go binary (W5). The shipped plugin is still the Python one.
+- Setup scripts and the installer for the Go binary (W5; done later).
 
 ## How Wave 2 was built
 

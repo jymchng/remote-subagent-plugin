@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -52,11 +51,7 @@ type world struct {
 // newWorld creates a mesh with machines a and b already joined (the real join path).
 func newWorld(t *testing.T, machines ...string) *world {
 	t.Helper()
-	root, err := os.MkdirTemp("/root/.cache", "meshw")
-	if err != nil {
-		root = t.TempDir()
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
+	root := t.TempDir()
 	w := &world{t: t, root: root, ids: map[string]*pki.Identity{}}
 	founder := machines[0]
 	m, err := pki.Init(filepath.Join(root, founder, "pki"), founder, time.Now())

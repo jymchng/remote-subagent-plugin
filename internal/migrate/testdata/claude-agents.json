@@ -1,5 +1,0 @@
-[
-  {"id":"1a2b3c4d","name":"[REMOTE] build the thing","pid":4242,"status":"idle","state":"running","sessionId":"11111111-2222-3333-4444-555555555555"},
-  {"id":"5e6f7a8b","name":"[REMOTE] review","pid":0,"status":"idle","state":"stopped","sessionId":"66666666-7777-8888-9999-000000000000"},
-  {"id":"9c9c9c9c","name":"my own notes","pid":99,"status":"busy","state":"running"}
-]

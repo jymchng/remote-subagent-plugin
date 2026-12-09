@@ -72,8 +72,8 @@ func TestLooksLikeClaude(t *testing.T) {
 		argv []string
 		want bool
 	}{
-		{"/root/.local/share/claude/versions/2.1.339", []string{"claude", "agents"}, true},
-		{"/root/.local/share/claude/versions/2.1.339", nil, true},
+		{"/home/dev/.local/share/claude/versions/2.1.339", []string{"claude", "agents"}, true},
+		{"/home/dev/.local/share/claude/versions/2.1.339", nil, true},
 		{"/usr/local/bin/claude", nil, true},
 		{"/usr/bin/node", []string{"/usr/bin/claude", "--bg"}, true},
 		{"/usr/bin/python3.14", []string{"python3", "x.py"}, false},
@@ -168,9 +168,9 @@ func TestParseSessionFileGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.PID != 976545 || s.short != "69d73d4c" || s.Kind != "interactive" || s.ProcStart != "429124733" ||
-		s.Status != "busy" || s.Version != "2.1.336" || s.Name != "sxh root" || s.StartedAt != 1796608716893 ||
-		s.MessagingSocketPath != "/run/user/0/cc-socks/976545.sock" || s.Cwd != "/root/golang_projects/sxh" {
+	if s.PID != 976545 || s.short != "00000000" || s.Kind != "interactive" || s.ProcStart != "429124733" ||
+		s.Status != "busy" || s.Version != "2.1.336" || s.Name != "main" || s.StartedAt != 1796608716893 ||
+		s.MessagingSocketPath != "/run/user/1000/cc-socks/976545.sock" || s.Cwd != "/home/dev/project" {
 		t.Fatalf("%+v", s)
 	}
 	if _, err := parseSessionFile(b, 1); err == nil {

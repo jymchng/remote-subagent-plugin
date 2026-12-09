@@ -1,11 +1,11 @@
 # Progress: RSAP v2 (Go many-to-many mesh)
 
-Last updated 2026-12-08 (after Wave 2). This file is a status snapshot. The detail lives in `prds/` (start at
-`prds/README.md`, then `prds/WAVES.md`). Nothing described here is committed to git yet.
+Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). The detail lives in `prds/` (start at
+`prds/README.md`, then `prds/WAVES.md`).
 
 ## The goal
 
-Turn the Python plugin into a many-to-many hub, in Go, highly concurrent and performant:
+Build a many-to-many hub, in Go, highly concurrent and performant:
 
 1. any foreground Claude session can spawn a `RemoteClaudeSession` and a `LocalClaudeSession`;
 2. any entities can message each other through Claude Code's own `SendMessage`, unfettered.
@@ -22,9 +22,7 @@ Decisions made with the user are recorded in `prds/DECISIONS.md` (D1 to D27).
 | W2 | Two machines: mTLS, link, spool, remote spawn | Built; exit criteria met with real Claude Code; **three performance targets missed** (`prds/WAVE2.md`) |
 | W3 | The mesh: gossip, replicated registry, any-to-any | Not started |
 | W4 | Hardening: simulation, load tests, observability, security review | Not started |
-| W5 | Release, installer, Python cutover | Not started |
-
-The Python implementation is untouched and is still what the plugin ships.
+| W5 | Release and installer | Done for `v2.0.0-rc2`; the Python version was deleted, not migrated |
 
 ## Wave 0 (done)
 
@@ -107,11 +105,10 @@ guarantee. Not done: renewal, revocation, SWIM, relay, alias quorum (W3); regene
 
 ## What to do next
 
-2. **Wave 3** (`prds/WAVES.md`): SWIM membership, replicated registry, any-to-any routing, `--machine
+1. **Wave 3** (`prds/WAVES.md`): SWIM membership, replicated registry, any-to-any routing, `--machine
    auto` with gossiped inventory, `@rsap`/`@all`/`@machine`, revocation. Decide first what to do about
    Wave 2's three missed performance targets (see `prds/WAVE2.md`).
-3. Commit. Nothing from this work is in git: the repo's working tree also still shows the earlier
-   Python-side changes as uncommitted.
+2. Run the messaging rounds again with recordings (they were tested, not recorded).
 
 ## Where to look
 
@@ -119,7 +116,6 @@ guarantee. Not done: renewal, revocation, SWIM, relay, alias quorum (W3); regene
 |---|---|
 | Requirements, decisions, wave plan | `prds/README.md`, `prds/DECISIONS.md`, `prds/WAVES.md` |
 | Wave results with every measurement | `prds/WAVE0.md`, `prds/WAVE1.md` |
-| v1 requirement to v2 PRD mapping | `prds/parity.md` |
 | End-to-end tests against real Claude | `tests/w1_e2e.sh`, `tests/w1_interactive.sh` (need `claude` and the gateway at `localhost:4000`) |
 | Spike code and evidence | `spikes/` |
 | Change history | `CHANGELOG.md` under `[Unreleased]` |

@@ -102,7 +102,6 @@ func usage(w io.Writer) {
                    stops the daemon.
   mesh init|token|join|ls   create, join and list a mesh of machines
   trust DIR...     mark folders trusted for Claude Code
-  migrate          move a v1 (Python) install to the Go mesh; --dry-run, --rollback
   upgrade          install the newest release (checksum + cosign checked), restart the daemon
   uninstall        stop the daemon, remove service, plugin and binary (--purge: and RSAP_HOME)
   restart          down, then up
@@ -148,8 +147,6 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdMesh(rest, stdout, stderr)
 	case "trust":
 		return cmdTrust(rest, stdout, stderr)
-	case "migrate":
-		return cmdMigrate(rest, stdout, stderr)
 	case "restart":
 		return cmdRestart(rest, stdout, stderr)
 	case "ping":

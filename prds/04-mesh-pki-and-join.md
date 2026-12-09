@@ -8,7 +8,7 @@ is the only authorization gate (D15), so this PRD is the security perimeter.
 
 ## Motivation
 
-The Python version pins one server certificate. That does not scale to N machines and
+The earlier version pinned one server certificate. That does not scale to N machines and
 authenticates only one side.
 
 ## Requirements

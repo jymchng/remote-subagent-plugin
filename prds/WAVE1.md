@@ -85,10 +85,9 @@ Also learned and not yet in a PRD:
 - **`doctor --fix` rewrites hooks.json as re-indented JSON** (key order and whitespace change; the
   original is saved as `FILE.bak`). It only repairs permissions, stale pid/port files and an `http`
   SessionStart hook, and never starts or stops the daemon.
-- **The real plugin `hooks/hooks.json` is still the Python one.** The Go hooks are exercised
-  by `tests/w1_e2e.sh` through a generated plugin dir. Switching the shipped plugin is a
-  Wave 5 cutover step (PRD-21), because Python stays the default until then.
-- **No install script, service file, or release for the Go binary** (Wave 5).
+- **The shipped `hooks/hooks.json` was the Python one at the time**; it is the Go plugin now (the Python version
+  was deleted, D31). Wave 1 exercised the Go hooks through a generated plugin dir (`tests/w1_e2e.sh`).
+- **No install script, service file, or release for the Go binary** at the time (Wave 5; they now exist).
 - **`staticcheck` and `govulncheck`:** not run (not installed). The CI workflow declares them
   and has never run on GitHub.
 - **One unexplained hang.** The latency agent saw one run of the new inline-delivery router under

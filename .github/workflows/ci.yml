@@ -22,12 +22,13 @@ jobs:
         run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/rsap
       - name: test (race)
         run: go test -race -count=1 ./...
-      - name: shell tests (installer, launcher, README commands)
+      - name: shell tests (installer, launcher, README commands, no personal data)
         run: |
-          shellcheck -S warning scripts/*.sh tests/install_test.sh tests/launcher_test.sh tests/readme_test.sh
+          shellcheck -S warning scripts/*.sh tests/install_test.sh tests/launcher_test.sh tests/readme_test.sh tests/pii_test.sh
           bash tests/install_test.sh
           bash tests/launcher_test.sh
           bash tests/readme_test.sh
+          bash tests/pii_test.sh
       - name: staticcheck
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@latest

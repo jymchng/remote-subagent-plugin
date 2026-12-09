@@ -41,9 +41,8 @@ these. A change here needs the user's say-so.
 - D10. **Delivery: at-least-once, ordered per sender→receiver pair, durable spool.**
   Persist before ack, retry while the target is unreachable, deduplicate by message ID.
   Messages survive daemon restarts and short partitions.
-- D11. **Migration: full Go rewrite, Python removed after a parity milestone.** One
-  static Go binary replaces `rsap/*.py`, the hook scripts and the Python install in the
-  setup scripts.
+- D11. **Full Go rewrite.** One static Go binary replaces the Python bridge, the hook scripts and the Python
+  install. (2026-12-09: the Python version and `rsap migrate` were then removed outright, because nobody used it.)
 
 ## Round 3
 
@@ -111,14 +110,12 @@ these. A change here needs the user's say-so.
 
 - D28. **Releases live in `jymchng/remote-subagent-plugin`.** The release workflow runs there, the
   binaries are GitHub Release assets there, and the installer downloads from there. This is the repo the
-  README, the `curl -fsSL` URLs and `/plugin marketplace add` already use. (`origin` in this checkout
-  still points at `jymchng/claude-code-plugins`: it has to be re-pointed or a second remote added before
-  the first release.)
+  README, the `curl -fsSL` URLs and `/plugin marketplace add` use.
 - D29. **Release artifacts are signed with cosign keyless (GitHub OIDC).** The workflow signs
   `SHA256SUMS` with its own GitHub identity (no key to manage). The installer always verifies the SHA-256
   checksum, and also verifies the cosign signature when `cosign` is installed, warning and continuing on the
   checksum alone when it is not.
-- D30. **A v1-parity slice of Wave 5 may be built before Wave 3** (user, 2026-12-09, as an option under
-  discussion): the GitHub release workflow, the installer, `rsap install-plugin`, `rsap migrate` and the
-  missing v1 prompt commands, so v1 users can move to a Go two-machine setup before the full mesh exists.
-  Waves 3 and 4 still follow. See `prds/PARITY.md`.
+- D30. **The release slice of Wave 5 was built before Wave 3** (user, 2026-12-09): the GitHub release workflow, the
+  installer, `rsap install-plugin`, `rsap upgrade|uninstall`. Waves 3 and 4 still follow. See `prds/PARITY.md`.
+- D31. **No v1, no migration** (user, 2026-12-09): nobody runs the Python version, so it, `rsap migrate`, the
+  `setup-*.sh` shims and the old prompt syntax were deleted, and migration is no longer a criterion.

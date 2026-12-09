@@ -20,7 +20,6 @@ func TestParseCallTable(t *testing.T) {
 		wait                                                 time.Duration
 		minRAM, minDisk                                      int64
 		tags, exclude                                        []string
-		legacy                                               bool
 	}
 	tests := []struct {
 		name string
@@ -95,12 +94,6 @@ func TestParseCallTable(t *testing.T) {
 			want: want{alias: "w9", machine: "gpu3", mode: "auto", wait: DefaultWait, task: "go", title: "short title"},
 		},
 		{
-			name: "legacy syntax", kind: KindRemote,
-			in: ToolInput{Prompt: "on:gpu1 [model:claude-sonnet-5-5] agent:Explore build it"},
-			want: want{alias: "box-remote-ab12", machine: "gpu1", model: "claude-sonnet-5-5", agent: "Explore", mode: "auto",
-				wait: DefaultWait, task: "build it", legacy: true},
-		},
-		{
 			name: "background returns at once", kind: KindLocal,
 			in:   ToolInput{Prompt: "go", RunInBackground: true},
 			want: want{alias: "box-local-ab12", mode: "auto", wait: 0, task: "go"},
@@ -149,7 +142,7 @@ func TestParseCallTable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := want{c.Alias, c.Model, c.Mode, c.Agent, c.Machine, c.Cwd, c.Task, c.Title, c.Wait, c.MinRAM, c.MinDisk, c.Tags, c.Exclude, c.Legacy}
+			got := want{c.Alias, c.Model, c.Mode, c.Agent, c.Machine, c.Cwd, c.Task, c.Title, c.Wait, c.MinRAM, c.MinDisk, c.Tags, c.Exclude}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got  %+v\nwant %+v", got, tt.want)
 			}
@@ -172,7 +165,7 @@ func TestParseCallErrors(t *testing.T) {
 			[]string{"--bogus", "--machine", "--name", "--model", "--mode", "--agent", "--cwd", "--wait", "--min-ram", "--min-disk", "--tag", "--exclude"}},
 		{"machine on local", KindLocal, ToolInput{Prompt: "--machine gpu1\ngo"}, CodeMachineOnLoc, []string{"LocalClaudeSession", "caller's machine"}},
 		{"machine on local via equals", KindLocal, ToolInput{Prompt: "--machine=auto\ngo"}, CodeMachineOnLoc, nil},
-		{"machine on local via legacy on:", KindLocal, ToolInput{Prompt: "on:gpu1 go"}, CodeMachineOnLoc, nil},
+		{"machine on a local call", KindLocal, ToolInput{Prompt: "--machine gpu1\ngo"}, CodeMachineOnLoc, nil},
 		{"reserved alias", KindLocal, ToolInput{Prompt: "--name rsap\ngo"}, CodeBadAlias, []string{"rsap"}},
 		{"bad alias chars", KindLocal, ToolInput{Prompt: "go", Name: "a/b"}, CodeBadAlias, nil},
 		{"alias too long", KindLocal, ToolInput{Prompt: "go", Name: strings.Repeat("a", 33)}, CodeBadAlias, nil},

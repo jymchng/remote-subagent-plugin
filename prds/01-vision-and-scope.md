@@ -10,11 +10,11 @@ It is written in Go as a single static binary.
 
 ## Motivation
 
-- The Python bridge is point-to-point. With N machines it needs N² manual pairings, and
+- The earlier bridge was point-to-point. With N machines it needs N² manual pairings, and
   sessions on two remote machines cannot talk to each other.
 - Only the foreground can start sessions, and only remotely. Starting a local background
   session needs a separate mechanism.
-- Python's threads-and-`select` splice does not meet the latency or concurrency a busy
+- The earlier threads-and-`select` splice does not meet the latency or concurrency a busy
   mesh needs (see PRD-19).
 
 ## Personas
@@ -38,7 +38,7 @@ It is written in Go as a single static binary.
   list (PRD-02 lists it). One static binary per OS/arch (D2, D23).
 - P01-R5. The mesh meets the SLOs in PRD-19 (D21).
 - P01-R6. Mesh membership is the only authorization gate (D15).
-- P01-R7. The existing Python behaviour keeps working until the parity gate in PRD-21.
+- P01-R7. (Removed 2026-12-09, D31: the Python version no longer exists, so there is nothing to keep working.)
 
 ## Non-goals
 

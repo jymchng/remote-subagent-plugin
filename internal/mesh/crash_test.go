@@ -46,11 +46,7 @@ func TestCrashHelper(t *testing.T) {
 // the restart, every message whose Append had returned is delivered to the owner exactly once and
 // in order. A message that was never acknowledged may or may not exist; that is fine.
 func TestKill9MidBurstLosesNothing(t *testing.T) {
-	root, err := os.MkdirTemp("/root/.cache", "crash")
-	if err != nil {
-		root = t.TempDir()
-	}
-	defer os.RemoveAll(root)
+	root := t.TempDir()
 	spoolDir := filepath.Join(root, "spool")
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestCrashHelper", "-test.v")
