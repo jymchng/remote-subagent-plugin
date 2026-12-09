@@ -15,7 +15,7 @@ Machines running Claude Code form a **mesh**. From any session, Claude can start
 machine (`LocalClaudeSession`) or on any other machine (`RemoteClaudeSession`), and any session can message any
 other with Claude Code's own `SendMessage`.
 
-> **Pre-release (`v2.0.0-rc2`).** Linux, amd64 and arm64. Every machine in a mesh can run code on every other:
+> **Pre-release (`v2.0.0-rc3`).** Linux, amd64 and arm64. Every machine in a mesh can run code on every other:
 > add only machines you trust equally.
 
 ## Install
@@ -26,7 +26,7 @@ You need Linux, `curl`, and [Claude Code](https://docs.claude.com/en/docs/claude
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \
-  | bash -s -- --yes --version v2.0.0-rc2 --name box1 --host <ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>
+  | bash -s -- --yes --version v2.0.0-rc3 --name box1 --host <ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>
 ```
 
 It downloads the binary, checks its SHA-256 (and the cosign signature if `cosign` is installed), installs the
@@ -36,7 +36,7 @@ Claude Code plugin, starts the daemon, and **prints the exact command for the ne
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \
-  | bash -s -- --yes --version v2.0.0-rc2 --name box2 --token <TOKEN>
+  | bash -s -- --yes --version v2.0.0-rc3 --name box2 --token <TOKEN>
 ```
 
 Machines must reach each other on TCP ports `7777` (mesh) and, to join, `7778` on machine 1.
@@ -58,7 +58,7 @@ call, so Claude Code labels it an error. No local subagent runs.
 | `rsap spawn local\|remote "<prompt>"` | start a session (`--machine NAME\|auto`, `--model`, `--name`, …) |
 | `rsap send <address> "<text>"` · `rsap stop <address>` | message · stop a session |
 | `rsap status` · `rsap doctor` | health · self-checks (`--wire`, `--fix`) |
-| `rsap upgrade --version 2.0.0-rc2` | update (checksum and signature checked; the daemon restarts) |
+| `rsap upgrade --version 2.0.0-rc3` | update (checksum and signature checked; the daemon restarts) |
 | `rsap uninstall` | remove binary, service, plugin (`--purge` also deletes `~/.rsap`, the mesh identity) |
 
 Plugin only, from a checkout: `claude --plugin-dir /path/to/remote-subagent-plugin` (needs `rsap` installed).

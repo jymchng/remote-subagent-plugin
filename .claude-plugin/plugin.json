@@ -1,6 +1,6 @@
 {
   "name": "rsap",
-  "version": "2.0.0-rc2",
+  "version": "2.0.0-rc3",
   "description": "Start and talk to Claude Code sessions on any machine of a mesh: LocalClaudeSession, RemoteClaudeSession, and SendMessage between any sessions. One Go binary.",
   "license": "MIT",
   "author": {

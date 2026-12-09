@@ -5,6 +5,8 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.0.0-rc3] - 2026-12-09 (pre-release)
+
 ### Removed
 - **The Python implementation (v1) and `rsap migrate`.** Nobody runs v1, so there is nothing to migrate: `rsap/`,
   `tests/test_transport.py`, `tests/e2e.sh`, `scripts/setup-local.sh`, `scripts/setup-remote.sh`, `internal/migrate`,

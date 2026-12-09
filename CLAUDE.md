@@ -18,7 +18,7 @@
 - Build and test: `go vet ./... && go test -race ./...` (about 5 minutes; `internal/cli` and `internal/daemon`
   run the real binary). Pre-release checks: `staticcheck ./...`, `govulncheck ./...`.
 - Install a build into a throwaway home to try it: `HOME=/tmp/h RSAP_HOME=/tmp/h/.rsap bash scripts/install.sh
-  --version v2.0.0-rc2 --yes --name test --no-service`, then `rsap down` and delete `/tmp/h`.
+  --version v2.0.0-rc3 --yes --name test --no-service`, then `rsap down` and delete `/tmp/h`.
 - Live scripts against the gateway: `tests/w1_e2e.sh`, `tests/w2_e2e.sh` (model `gpt-6-luna`).
 - Do not leave `/tmp/rsap-*` directories behind: `/tmp` is a RAM disk shared with other projects and the spawn
   guard fails tests when it is nearly full.
