@@ -61,7 +61,6 @@ func meshInit(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "mesh created: this machine is %q and holds the CA key (%s/pki/ca.key).\n", machine, Home())
 	fmt.Fprintf(stdout, "It will accept mesh links on %s and joins on port %s.\n", *listen, nextPort(*listen))
 	fmt.Fprintln(stdout, "Next: `rsap up`, then `rsap mesh token --host <this machine's address>` and run the printed `rsap mesh join` on another machine.")
-	fmt.Fprintf(stdout, "Run the daemon as RSAP_MACHINE=%s (or set the hostname to it).\n", machine)
 	return ExitOK
 }
 
@@ -182,7 +181,7 @@ func meshJoin(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "rsap mesh join: could not join:", last)
 		return ExitGeneric
 	}
-	fmt.Fprintf(stdout, "joined mesh %s as %q. Run the daemon as RSAP_MACHINE=%s, then `rsap up`.\n", id.MeshID, machine, machine)
+	fmt.Fprintf(stdout, "joined mesh %s as %q. Run `rsap up`.\n", id.MeshID, machine)
 	return ExitOK
 }
 

@@ -551,3 +551,24 @@ func TestDoctorHooksLint(t *testing.T) {
 		t.Fatalf("unreadable file: %d %+v", code, d)
 	}
 }
+
+// `rsap mesh init --name gpu1` must be enough: afterwards the daemon, CLI and hooks call this
+// machine gpu1 although the hostname (and RSAP_MACHINE, here unset) say otherwise. Before, the
+// daemon refused to start ("this machine is <hostname> but the mesh identity is for gpu1").
+func TestMachineNameFollowsMeshIdentity(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("RSAP_HOME", home)
+	t.Setenv("RSAP_MACHINE", "")
+	host := MachineName()
+	var out, errb bytes.Buffer
+	if code := meshInit([]string{"--name", "gpu-one-test"}, &out, &errb); code != ExitOK {
+		t.Fatalf("mesh init: %d %s", code, errb.String())
+	}
+	if got := MachineName(); got != "gpu-one-test" {
+		t.Fatalf("MachineName() = %q after mesh init --name gpu-one-test (hostname gave %q)", got, host)
+	}
+	t.Setenv("RSAP_MACHINE", "override")
+	if got := MachineName(); got != "override" {
+		t.Fatalf("RSAP_MACHINE must still win, got %q", got)
+	}
+}
