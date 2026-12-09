@@ -1,0 +1,1 @@
+{"parentUuid": "redacted", "isSidechain": false, "type": "system", "subtype": "turn_duration", "durationMs": 1063919, "messageCount": 57, "timestamp": "redacted", "uuid": "redacted", "isMeta": false, "sessionKind": "bg", "userType": "redacted", "entrypoint": "cli", "cwd": "redacted", "sessionId": "redacted", "version": "2.1.332", "gitBranch": "redacted", "dataFlowOn": true}

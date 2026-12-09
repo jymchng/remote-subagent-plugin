@@ -1,0 +1,12 @@
+{
+ "session_id": "<id>",
+ "transcript_path": "<path>",
+ "cwd": "<path>",
+ "prompt_id": "<id>",
+ "hook_event_name": "MessageDisplay",
+ "turn_id": "<id>",
+ "message_id": "<id>",
+ "index": 0,
+ "final": true,
+ "delta": "Done. `echo hi` printed `hi`, and the general-purpose agent replied `PONG`. The `RemoteClaudeSession` agent type isn\u2019t available, so that step couldn\u2019t be completed."
+}

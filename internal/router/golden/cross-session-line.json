@@ -1,0 +1,1 @@
+{"msgV":1,"msg_id":"0190a1b2-0000-7000-8000-000000000001","type":"user","priority":"next","from":"uds:/tmp/cc-socks-1000/42.sock","message":{"role":"user","content":"<cross-session-message from=\"uds:/tmp/cc-socks-1000/42.sock\" from-name=\"builder\">hello from builder</cross-session-message>"}}

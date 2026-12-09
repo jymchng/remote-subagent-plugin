@@ -1,0 +1,15 @@
+{
+ "session_id": "<id>",
+ "transcript_path": "<path>",
+ "cwd": "<path>",
+ "prompt_id": "<id>",
+ "permission_mode": "acceptEdits",
+ "effort": {
+  "level": "high"
+ },
+ "hook_event_name": "Stop",
+ "stop_hook_active": false,
+ "last_assistant_message": "Done. `echo hi` printed `hi`, and the general-purpose agent replied `PONG`. The `RemoteClaudeSession` agent type isn\u2019t available, so that step couldn\u2019t be completed.",
+ "background_tasks": [],
+ "session_crons": []
+}

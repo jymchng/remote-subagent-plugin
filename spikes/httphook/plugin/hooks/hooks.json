@@ -1,0 +1,7 @@
+{"hooks":{
+ "SessionStart":[{"hooks":[
+   {"type":"http","url":"http://127.0.0.1:47399/v2/hook/sessionstart","headers":{"Authorization":"Bearer $SPIKE_TOKEN"},"allowedEnvVars":["SPIKE_TOKEN"],"timeout":10},
+   {"type":"command","command":"echo CMD-SESSIONSTART-FIRED >> /tmp/spike-http/cmd.log; echo '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"CMD-CTX\"}}'","timeout":10}
+ ]}],
+ "PreToolUse":[{"matcher":"Agent|Task","hooks":[{"type":"http","url":"http://127.0.0.1:47399/v2/hook/pretooluse","headers":{"Authorization":"Bearer $SPIKE_TOKEN"},"allowedEnvVars":["SPIKE_TOKEN"],"timeout":10}]}]
+}}

@@ -1,7 +1,7 @@
 {
   "name": "rsap",
-  "version": "0.4.0",
-  "description": "Remote subagent proxy: Agent(subagent_type=\"remote\") starts and talks to a backgrounded Claude Code session on another machine, over UDS -> TLS/TCP -> UDS.",
+  "version": "2.0.0-rc1",
+  "description": "Remote subagent proxy: start and talk to Claude Code sessions on other machines. v2 pre-release adds a Go mesh (LocalClaudeSession, RemoteClaudeSession, SendMessage between any sessions); v1 (Python) remains the default until `rsap migrate`.",
   "license": "MIT",
   "author": {
     "name": "Jim Chng",

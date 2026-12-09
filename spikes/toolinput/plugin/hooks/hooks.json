@@ -1,0 +1,6 @@
+{"hooks":{
+ "SessionStart":[{"hooks":[{"type":"command","command":"python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\" sessionstart","timeout":10}]}],
+ "PreToolUse":[{"matcher":"Agent|Task","hooks":[{"type":"command","command":"python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\" pretooluse","timeout":10}]}],
+ "PostToolUse":[{"matcher":"Agent|Task","hooks":[{"type":"command","command":"python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\" posttooluse","timeout":10}]}],
+ "PostToolUseFailure":[{"matcher":"Agent|Task","hooks":[{"type":"command","command":"python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\" posttooluse","timeout":10}]}]
+}}

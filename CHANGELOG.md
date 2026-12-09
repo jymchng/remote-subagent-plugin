@@ -6,7 +6,75 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added
+- Go v2 planning (no behaviour change; the Python implementation is untouched): 22 PRDs,
+  `DECISIONS.md`, `WAVES.md` and `parity.md` in `prds/`.
+- Wave 0 of the Go rewrite: Go module and `rsap version` skeleton (`cmd/`, `internal/`),
+  CI workflow, golden files and tests for Claude Code's session, `agents --json` and
+  `turn_duration` formats, and spike code in `spikes/` (own module). Results and the
+  decisions they drive (PreToolUse over `http`, SessionStart as a command hook, eager peer
+  sockets, in-tree multiplexer, `pebble` spool) are in `prds/WAVE0.md`.
+- `spikes/toolinput/`: tests whether SessionStart can make the model pass extra Agent
+  fields and whether `updatedInput` can add them. PRD-14 P14-R7a maps each spawn option to
+  the native field (`name`, `mode`, `model`) or the prompt flag block (`machine`, the rest).
+- `spikes/hookcapture/`: a plugin that records the JSON each Claude Code hook event receives,
+  plus redacted payloads for 12 event/tool combinations from a real run. PRD-14 now records
+  the SessionStart contract (command-only per the hooks docs) and what the payloads imply.
+- Wave 1 of the Go rewrite (the Python implementation is untouched and still the shipped
+  plugin): the `rsap` Go binary now runs a daemon (`rsap serve|up|down|status|ls|send|hook`)
+  that serves `Agent(subagent_type="LocalClaudeSession")` through an HTTP PreToolUse hook and a
+  command SessionStart hook, starts durable `[LOCAL]` `claude --bg` sessions, and routes
+  `SendMessage` between any local sessions through per-session peer sockets. New packages:
+  `entity`, `registry`, `wire`, `router`, `peers`, `discover`, `inventory`, `spawn`, `hook`,
+  `daemon`, `cli`. `tests/w1_e2e.sh` runs it against real Claude Code. Results, the S1/S2
+  latency numbers (not met on the shared test host) and open items are in `prds/WAVE1.md`.
+- `rsap doctor --wire` (checks the session-file fields discovery relies on, the cross-session line
+  parse/rewrite, and a real router delivery) and `rsap doctor --fix` (permissions, stale pid/port
+  files, and an `http` SessionStart hook rewritten to a command hook with a `.bak`).
+- `spikes/stallprobe/`: two C programs showing the ~70 ms wake-up stalls on the test host are not
+  caused by Go.
+- `rsap spawn local`, `rsap stop` and `rsap doctor` (with a `--hooks FILE` lint that fails on an
+  `http` SessionStart hook, which Claude Code ignores). `tests/w1_interactive.sh` runs real
+  interactive Claude Code in tmux: an unrelated session with no plugin is discovered and
+  messaged, and a background session messages it unprompted.
+- Router: inline delivery on the caller's goroutine when the destination shard is idle, a
+  one-pass `wire.Scan`, pooled buffers in `peers` (about half the CPU per routed message).
+- PRD notes from Wave 1 in PRD-08, 10, 11, 14, 15, 16 and 19.
+
+- Wave 2 of the Go rewrite (the Python implementation is untouched and is still what ships): two
+  machines. New packages `meshproto`, `pki` (mesh CA, join tokens, mTLS), `link` (multiplexed priority
+  link), `spool` (durable pebble queue with receiver dedup), `rpc` (spawn/stop/inventory and `--machine
+  auto` placement) and `mesh` (links, registry exchange, ordered at-least-once delivery, spawn RPC).
+  New commands: `rsap mesh init|token|join|ls`, `rsap spawn remote`. `tests/w2_e2e.sh` runs two real
+  daemons and real Claude Code; `tests/w2_shortener.sh` has a remote session build the FastAPI URL
+  shortener and checks coverage with its own pytest run. Results, the missed performance targets and a finding that Claude Code
+  drops cross-session messages sent faster than about 1/s are in `prds/WAVE2.md`.
+- `.github/workflows/release.yml` (tag `vX.Y.Z` builds linux and darwin x amd64 and arm64 on the runners,
+  checks the build is reproducible, signs `SHA256SUMS` with cosign keyless, publishes a GitHub Release) and a
+  `cross-build` job in `ci.yml`. Neither has run on GitHub yet. `prds/PARITY.md` lists what remains before a
+  v1 user can move to the Go version (installer, `rsap migrate`, missing v1 commands, plugin switch).
+  Decisions D28 to D30 in `prds/DECISIONS.md`.
+- v1 parity slice: `scripts/install.sh` (checksum-verified install from a GitHub release; the old setup
+  scripts are now shims), `rsap migrate [--dry-run|--rollback]`, `rsap trust|restart|ping|install-plugin|
+  install-service`, the v1 prompt commands `/machines`, `/list` and `@machine/id /kill` (which now stops
+  sessions on other machines too), and a `bin/rsap` launcher that runs the Go binary on a machine with a
+  mesh identity and the Python package elsewhere. README gains a v2 pre-release section. See `prds/PARITY.md`.
+- `spikes/burstprobe/` (message loss with no mesh) and `spikes/stallprobe/` (host stalls).
+
 ### Fixed
+- (Go daemon) a refusal from a remote machine (alias already taken, no claude installed) was reported as
+  "the session may or may not exist" because `mesh.Call` passed the link's error frame on as a transport
+  error. It now comes back as that refusal, with its own code.
+- (Go daemon) `claude --version` was parsed as its first word, giving `2.1.339` only by luck; it now takes
+  the version number wherever it appears.
+- (Go daemon, found by the live end-to-end run) `rsap up` reported the daemon ready before its mesh
+  and join ports were listening, so `rsap mesh join` straight after it was refused. The admin socket is now
+  opened last.
+- (Go daemon, found by the live end-to-end run) peer sockets no longer write a reply line:
+  Claude Code's `SendMessage` reports `Timed out sending` when it gets one, although the
+  message had been delivered.
+- (Go daemon) a data race between `hook.Server.Serve` and `Shutdown` that could hang a stop
+  issued right after a start.
 - Two threads delivering the same queued follow-up could crash a request ("closed
   the connection without answering"). `pump()` now checks the queue again under the
   lock.

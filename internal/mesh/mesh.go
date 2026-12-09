@@ -1,0 +1,487 @@
+// Package mesh is the W2 two-machine layer: it keeps mTLS links to the peers named in a static
+// peer list (PRD-05 P05-R3, no gossip yet), exchanges registries over them, carries SendMessage
+// lines to entities on other machines through the durable spool (PRD-09), and runs the spawn,
+// stop and inventory RPCs (PRD-13).
+//
+// What it does NOT do (W3): SWIM membership, relay through a third machine, alias quorum,
+// revocation. With more than two machines it works as a full mesh of statically listed peers.
+package mesh
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/link"
+	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/registry"
+	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
+	"github.com/jymchng/remote-subagent-plugin/internal/spool"
+)
+
+// Peer is one machine we dial. Addr is host:port of its mesh listener.
+type Peer struct {
+	Machine string `json:"machine"`
+	Addr    string `json:"addr"`
+}
+
+// Local is what the mesh needs from the daemon that is not itself part of the mesh. The daemon
+// supplies it; tests supply fakes.
+type Local struct {
+	// Deliver hands one Claude cross-session line to an entity THIS machine owns, through the
+	// router, which rewrites `from` for this machine and writes into the session (PRD-08).
+	// It returns the router result code.
+	Deliver func(ctx context.Context, to entity.ID, line []byte, env DeliverEnv) (result, detail string)
+	// Inventory returns this machine's compact line and JSON record.
+	Inventory func() (line string, json []byte)
+	// Server answers the spawn/stop/inventory RPCs for sessions on this machine.
+	Server *rpc.Server
+}
+
+// DeliverEnv is the router metadata that travels with a delivery.
+type DeliverEnv struct {
+	Hops   int
+	From   entity.ID // sender, as the origin machine knows it
+	Origin string
+}
+
+// Config configures a Mesh.
+type Config struct {
+	Machine  string
+	MeshID   string
+	Build    string
+	Registry *registry.Registry
+	Spool    *spool.Spool // outbound queue; required
+	Dedup    *spool.Dedup // inbound duplicate filter; required
+	Local    Local
+	Logger   *slog.Logger
+
+	// Peers are dialled and kept up (Maintain). Peers that dial US need no entry here.
+	Peers []Peer
+
+	// ListenAddr, when set, accepts links from other machines ("host:port", ":0" picks a port).
+	ListenAddr string
+
+	// ClientTLS(peerName) and ServerTLS come from pki.Identity; PeerName extracts the verified
+	// machine name from a connection state.
+	ClientTLS func(expectPeer string) *tls.Config
+	ServerTLS *tls.Config
+	PeerName  func(tls.ConnectionState) (string, error)
+
+	// Link tuning, passed through (tests shorten the timeouts).
+	LinkOptions link.Options
+
+	// Delivery tuning.
+	RetryMin     time.Duration // first retry of an unacknowledged message, default 200 ms
+	RetryMax     time.Duration // cap, default 30 s
+	DeliverWait  time.Duration // how long one Deliver call may take, default 30 s
+	ExpireEvery  time.Duration // spool expiry sweep, default 1 min
+	RegistryEach time.Duration // re-send the registry at least this often, default 5 s
+	Now          func() time.Time
+}
+
+// Mesh owns the links. Create with New, run with Start, stop with Close.
+type Mesh struct {
+	cfg Config
+	log *slog.Logger
+
+	mu    sync.RWMutex
+	peers map[string]*peerState // by machine name
+
+	ln     *link.Listener
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	closed atomic.Bool
+
+	regSeq atomic.Uint64
+	notify chan struct{} // wakes the sender loop (spool append, link up)
+
+	stats Stats
+}
+
+// Stats are counters for status output and tests.
+type Stats struct {
+	Delivered, Duplicates, Retries, LinksUp, LinksDown atomic.Int64
+}
+
+type peerState struct {
+	name  string
+	conn  *link.Conn // nil while down
+	since time.Time
+	// inbound is true when the link was accepted from the peer, false when we dialled it.
+	inbound bool
+}
+
+// New validates cfg and builds a Mesh. It does not start any goroutine.
+func New(cfg Config) (*Mesh, error) {
+	if !entity.ValidMachine(cfg.Machine) {
+		return nil, fmt.Errorf("mesh: invalid machine name %q", cfg.Machine)
+	}
+	if cfg.Registry == nil || cfg.Spool == nil || cfg.Dedup == nil {
+		return nil, errors.New("mesh: Registry, Spool and Dedup are required")
+	}
+	if cfg.PeerName == nil {
+		return nil, errors.New("mesh: PeerName is required")
+	}
+	if cfg.Local.Deliver == nil {
+		return nil, errors.New("mesh: Local.Deliver is required")
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewTextHandler(discard{}, nil))
+	}
+	def := func(d *time.Duration, v time.Duration) {
+		if *d <= 0 {
+			*d = v
+		}
+	}
+	def(&cfg.RetryMin, 200*time.Millisecond)
+	def(&cfg.RetryMax, 30*time.Second)
+	def(&cfg.DeliverWait, 30*time.Second)
+	def(&cfg.ExpireEvery, time.Minute)
+	def(&cfg.RegistryEach, 5*time.Second)
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	m := &Mesh{cfg: cfg, log: cfg.Logger, peers: map[string]*peerState{}, notify: make(chan struct{}, 1)}
+	return m, nil
+}
+
+type discard struct{}
+
+func (discard) Write(p []byte) (int, error) { return len(p), nil }
+
+func (m *Mesh) linkOptions() link.Options {
+	o := m.cfg.LinkOptions
+	o.Machine, o.MeshID, o.Build, o.PeerName = m.cfg.Machine, m.cfg.MeshID, m.cfg.Build, m.cfg.PeerName
+	return o
+}
+
+// Start opens the listener (if configured) and starts dialling the listed peers.
+func (m *Mesh) Start(ctx context.Context) error {
+	ctx, m.cancel = context.WithCancel(ctx)
+	if m.cfg.ListenAddr != "" {
+		if m.cfg.ServerTLS == nil {
+			return errors.New("mesh: ListenAddr set without ServerTLS")
+		}
+		ln, err := link.Listen(m.cfg.ListenAddr, m.cfg.ServerTLS, m.linkOptions())
+		if err != nil {
+			return fmt.Errorf("mesh: listen: %w", err)
+		}
+		m.ln = ln
+		m.goRun(func() { m.acceptLoop(ctx) })
+	}
+	for _, p := range m.cfg.Peers {
+		p := p
+		if p.Machine == m.cfg.Machine || p.Addr == "" {
+			continue
+		}
+		if m.cfg.ClientTLS == nil {
+			return errors.New("mesh: Peers set without ClientTLS")
+		}
+		m.goRun(func() {
+			link.Maintain(ctx, p.Addr, m.cfg.ClientTLS(p.Machine), m.linkOptions(),
+				func(c *link.Conn) { m.linkUp(ctx, c, false) },
+				func(err error) { m.log.Debug("link dial failed", "peer", p.Machine, "err", err) })
+		})
+	}
+	m.goRun(func() { m.senderLoop(ctx) })
+	m.goRun(func() { m.housekeeping(ctx) })
+	m.goRun(func() { m.watchRegistry(ctx) })
+	return nil
+}
+
+// ListenAddr is the address the listener is bound to ("" if not listening).
+func (m *Mesh) ListenAddr() string {
+	if m.ln == nil {
+		return ""
+	}
+	return m.ln.Addr().String()
+}
+
+func (m *Mesh) goRun(f func()) {
+	m.wg.Add(1)
+	go func() { defer m.wg.Done(); f() }()
+}
+
+// Close stops everything. Messages still in the spool stay there for the next run.
+func (m *Mesh) Close() {
+	if !m.closed.CompareAndSwap(false, true) {
+		return
+	}
+	if m.cancel != nil {
+		m.cancel()
+	}
+	if m.ln != nil {
+		m.ln.Close()
+	}
+	m.mu.Lock()
+	for _, p := range m.peers {
+		if p.conn != nil {
+			p.conn.Close()
+		}
+	}
+	m.mu.Unlock()
+	m.wg.Wait()
+}
+
+func (m *Mesh) acceptLoop(ctx context.Context) {
+	for {
+		c, err := m.ln.Accept(ctx)
+		if err != nil {
+			return
+		}
+		m.linkUp(ctx, c, true)
+	}
+}
+
+// linkUp registers handlers on a new link, records it, announces our registry and wakes the
+// sender. P06-R1: if both machines dialled each other, the link initiated by the
+// lexicographically smaller name is kept.
+func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
+	peer := c.Peer().Machine
+	if peer == "" || peer == m.cfg.Machine {
+		c.Close()
+		return
+	}
+	c.Handle(meshproto.KindRegistry, m.handleRegistry(peer))
+	c.Handle(meshproto.KindDeliver, m.handleDeliver(peer))
+	c.Handle(meshproto.KindInventory, m.handleRPC(meshproto.KindInventory))
+	c.Handle(meshproto.KindSpawn, m.handleRPC(meshproto.KindSpawn))
+	c.Handle(meshproto.KindStop, m.handleRPC(meshproto.KindStop))
+
+	m.mu.Lock()
+	ps := m.peers[peer]
+	if ps == nil {
+		ps = &peerState{name: peer}
+		m.peers[peer] = ps
+	}
+	if old := ps.conn; old != nil {
+		select {
+		case <-old.Done():
+			old = nil
+		default:
+		}
+		if old != nil {
+			// two live links: keep the one whose initiator has the smaller machine name
+			keepNew := initiatorName(m.cfg.Machine, peer, c) < initiatorName(m.cfg.Machine, peer, old)
+			if !keepNew {
+				m.mu.Unlock()
+				c.Close()
+				return
+			}
+			go old.Close()
+		}
+	}
+	ps.conn, ps.since, ps.inbound = c, m.cfg.Now(), inbound
+	m.mu.Unlock()
+	m.stats.LinksUp.Add(1)
+	m.log.Info("link up", "peer", peer, "inbound", inbound)
+
+	m.sendRegistry(c)
+	m.wake()
+	m.goRun(func() {
+		select {
+		case <-c.Done():
+		case <-ctx.Done():
+			return
+		}
+		m.linkDown(peer, c)
+	})
+}
+
+func initiatorName(self, peer string, c *link.Conn) string {
+	if c.Initiator() {
+		return self
+	}
+	return peer
+}
+
+func (m *Mesh) linkDown(peer string, c *link.Conn) {
+	m.mu.Lock()
+	if ps := m.peers[peer]; ps != nil && ps.conn == c {
+		ps.conn = nil
+	}
+	still := m.peers[peer] != nil && m.peers[peer].conn != nil
+	m.mu.Unlock()
+	if still {
+		return // a replacement link is already up
+	}
+	m.stats.LinksDown.Add(1)
+	m.log.Info("link down", "peer", peer, "err", c.Err())
+	// D14: its sessions keep running; we mark them unreachable and keep spooling.
+	m.cfg.Registry.MarkMachine(peer, entity.StatusUnreachable)
+}
+
+// Peers returns the machines we have a live link to.
+func (m *Mesh) Peers() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []string
+	for n, p := range m.peers {
+		if p.conn != nil {
+			select {
+			case <-p.conn.Done():
+			default:
+				out = append(out, n)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (m *Mesh) connTo(machine string) *link.Conn {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if p := m.peers[machine]; p != nil && p.conn != nil {
+		select {
+		case <-p.conn.Done():
+			return nil
+		default:
+			return p.conn
+		}
+	}
+	return nil
+}
+
+func (m *Mesh) wake() {
+	select {
+	case m.notify <- struct{}{}:
+	default:
+	}
+}
+
+// Stats returns the counters.
+func (m *Mesh) Stats() *Stats { return &m.stats }
+
+// ---------------------------------------------------------------- registry exchange
+
+// ownEntities are the entities this machine owns, which is all it ever announces (P07-R1).
+func (m *Mesh) ownEntities() []entity.Entity {
+	var out []entity.Entity
+	for _, e := range m.cfg.Registry.Snapshot().All() {
+		if e.Machine == m.cfg.Machine && e.Role != entity.RoleExt {
+			out = append(out, *e)
+		}
+	}
+	return out
+}
+
+func (m *Mesh) sendRegistry(c *link.Conn) {
+	body, err := json.Marshal(meshproto.Registry{Machine: m.cfg.Machine, Seq: m.regSeq.Add(1), Entities: m.ownEntities()})
+	if err != nil {
+		return
+	}
+	if err := c.Send(meshproto.ClassReg, meshproto.KindRegistry, body); err != nil {
+		m.log.Debug("registry send failed", "peer", c.Peer().Machine, "err", err)
+	}
+}
+
+func (m *Mesh) broadcastRegistry() {
+	m.mu.RLock()
+	conns := make([]*link.Conn, 0, len(m.peers))
+	for _, p := range m.peers {
+		if p.conn != nil {
+			conns = append(conns, p.conn)
+		}
+	}
+	m.mu.RUnlock()
+	for _, c := range conns {
+		m.sendRegistry(c)
+	}
+}
+
+func (m *Mesh) handleRegistry(peer string) link.Handler {
+	return func(ctx context.Context, body []byte) ([]byte, error) {
+		var r meshproto.Registry
+		if err := json.Unmarshal(body, &r); err != nil {
+			return nil, coded("bad_request", "registry: "+err.Error())
+		}
+		if r.Machine != peer { // a machine announces only for itself (the link proves who it is)
+			return nil, coded("forbidden", "registry for "+r.Machine+" from "+peer)
+		}
+		for i := range r.Entities {
+			r.Entities[i].Machine = peer
+			if r.Entities[i].Status == entity.StatusUnreachable {
+				r.Entities[i].Status = entity.StatusIdle // its own view of itself is never "unreachable"
+			}
+		}
+		if c := m.cfg.Registry.ReplaceMachine(peer, r.Entities); len(c) > 0 {
+			m.log.Warn("alias conflict in registry from peer", "peer", peer, "entities", c)
+		}
+		m.wake() // a destination that was unknown may have just appeared
+		return nil, nil
+	}
+}
+
+// watchRegistry re-announces our entities when they change, coalesced, plus a slow heartbeat so
+// a peer that missed one converges (W2 has no anti-entropy; W3 adds it).
+func (m *Mesh) watchRegistry(ctx context.Context) {
+	ev, cancel := m.cfg.Registry.Watch()
+	defer cancel()
+	t := time.NewTicker(m.cfg.RegistryEach)
+	defer t.Stop()
+	dirty := false
+	flush := time.NewTimer(time.Hour)
+	flush.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case e, ok := <-ev:
+			if !ok {
+				return
+			}
+			if e.Entity.Machine == m.cfg.Machine && e.Entity.Role != entity.RoleExt && !dirty {
+				dirty = true
+				flush.Reset(50 * time.Millisecond)
+			}
+		case <-flush.C:
+			if dirty {
+				dirty = false
+				m.broadcastRegistry()
+			}
+		case <-t.C:
+			m.broadcastRegistry()
+		}
+	}
+}
+
+func (m *Mesh) housekeeping(ctx context.Context) {
+	t := time.NewTicker(m.cfg.ExpireEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			for _, dead := range m.cfg.Spool.Expire(m.cfg.Now()) {
+				m.log.Warn("message expired in spool", "msg_id", dead.MsgID, "to", dead.Dest)
+			}
+			m.cfg.Dedup.Prune(m.cfg.Now())
+		}
+	}
+}
+
+// ---------------------------------------------------------------- errors
+
+type codedErr struct{ code, msg string }
+
+func (e *codedErr) Error() string     { return e.msg }
+func (e *codedErr) ErrorCode() string { return e.code }
+func coded(code, msg string) error    { return &codedErr{code, msg} }
+
+// machineOf returns the machine part of an entity ID.
+func machineOf(id entity.ID) string {
+	m, _, _ := strings.Cut(string(id), "/")
+	return m
+}

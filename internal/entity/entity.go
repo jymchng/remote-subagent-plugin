@@ -1,0 +1,129 @@
+// Package entity defines what the mesh can address: a Claude session (or machine) with a
+// stable ID, an optional alias and a status. PRD-03.
+package entity
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+type Role string
+
+const (
+	RoleFG  Role = "fg"  // interactive session
+	RoleBG  Role = "bg"  // `claude --bg` session
+	RoleExt Role = "ext" // non-RSAP sender registered so it can be replied to (PRD-08 P08-R2)
+)
+
+type Status string
+
+const (
+	StatusStarting    Status = "starting"
+	StatusIdle        Status = "idle"
+	StatusBusy        Status = "busy"
+	StatusStopped     Status = "stopped"
+	StatusUnreachable Status = "unreachable"
+	StatusOrphaned    Status = "orphaned"
+)
+
+// Label is the display prefix RSAP puts on sessions it spawns (PRD-11 P11-R1).
+type Label string
+
+const (
+	LabelNone   Label = ""
+	LabelLocal  Label = "LOCAL"
+	LabelRemote Label = "REMOTE"
+)
+
+// Entity is one registry record. Machines write only their own entities (PRD-07 P07-R1).
+type Entity struct {
+	ID          ID     // "<machine>/<short>"
+	Machine     string // owner machine name
+	Alias       string // mesh-unique, may be empty
+	Role        Role
+	Label       Label
+	Parent      ID     // spawning entity, may be empty
+	SessionID   string // full Claude session UUID
+	PID         int
+	Socket      string // the session's own messaging socket on its machine
+	Cwd         string
+	Name        string // Claude display name
+	Status      Status
+	Incarnation uint64
+	UpdatedAt   int64 // unix millis
+}
+
+// ID is "<machine>/<short>" (PRD-03 P03-R1).
+type ID string
+
+var (
+	machineRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	shortRe   = regexp.MustCompile(`^[0-9a-f]{8}$`)
+	aliasRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+)
+
+// Reserved names cannot be aliases (PRD-03 P03-R4a).
+var reserved = map[string]bool{"rsap": true, "all": true}
+
+var (
+	ErrBadMachine = errors.New("entity: invalid machine name")
+	ErrBadShort   = errors.New("entity: short id must be 8 lowercase hex characters")
+	ErrBadAlias   = errors.New("entity: invalid alias")
+)
+
+func ValidMachine(s string) bool { return machineRe.MatchString(s) }
+
+func ValidAlias(s string) error {
+	if !aliasRe.MatchString(s) || reserved[s] || strings.HasPrefix(s, "machine") && strings.Contains(s, ":") {
+		return fmt.Errorf("%w: %q", ErrBadAlias, s)
+	}
+	return nil
+}
+
+func MakeID(machine, short string) (ID, error) {
+	if !machineRe.MatchString(machine) {
+		return "", fmt.Errorf("%w: %q", ErrBadMachine, machine)
+	}
+	if !shortRe.MatchString(short) {
+		return "", fmt.Errorf("%w: %q", ErrBadShort, short)
+	}
+	return ID(machine + "/" + short), nil
+}
+
+func (id ID) Split() (machine, short string, ok bool) {
+	m, s, found := strings.Cut(string(id), "/")
+	if !found || !machineRe.MatchString(m) || !shortRe.MatchString(s) {
+		return "", "", false
+	}
+	return m, s, true
+}
+
+// FileSafe is the ID with "/" replaced by "-", for socket file names (PRD-03 P03-R3).
+func (id ID) FileSafe() string { return strings.ReplaceAll(string(id), "/", "-") }
+
+// StripLabel removes a leading "[LOCAL] " or "[REMOTE] " so user input cannot forge the
+// prefix RSAP adds itself (PRD-03 notes).
+func StripLabel(s string) string {
+	s = strings.TrimSpace(s)
+	for {
+		l := strings.ToUpper(s)
+		switch {
+		case strings.HasPrefix(l, "[LOCAL]"):
+			s = strings.TrimSpace(s[len("[LOCAL]"):])
+		case strings.HasPrefix(l, "[REMOTE]"):
+			s = strings.TrimSpace(s[len("[REMOTE]"):])
+		default:
+			return s
+		}
+	}
+}
+
+// DisplayName is the name passed to `claude --bg --name`.
+func DisplayName(l Label, alias string) string {
+	if l == LabelNone {
+		return alias
+	}
+	return "[" + string(l) + "] " + alias
+}

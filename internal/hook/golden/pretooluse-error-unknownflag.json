@@ -1,0 +1,1 @@
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"[RSAP ERROR unknown_flag] unknown flag --speed; valid flags are --machine, --name, --model, --mode, --agent, --cwd, --wait, --min-ram, --min-disk, --tag, --exclude. No session was started."}}

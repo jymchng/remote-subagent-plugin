@@ -1,0 +1,9 @@
+{
+ "session_id": "<id>",
+ "transcript_path": "<path>",
+ "cwd": "<path>",
+ "prompt_id": "<id>",
+ "permission_mode": "acceptEdits",
+ "hook_event_name": "UserPromptSubmit",
+ "prompt": "Do these in order: 1) run the Bash command 'echo hi'. 2) Use the Agent tool with subagent_type general-purpose, description 'x', prompt 'reply PONG'. 3) Use the Agent tool with subagent_type RemoteClaudeSession, description 'y', prompt 'hello'. Then say done."
+}

@@ -1,0 +1,135 @@
+name: release
+
+# A tag vX.Y.Z builds the four binaries, signs the checksums and publishes a GitHub Release.
+# Decisions: D23 (static binary, linux/darwin x amd64/arm64), D28 (this repository), D29 (cosign
+# keyless). PRD-17 P17-R2, R9, R10. Cross-compiling happens HERE, on the runners; it is not done
+# on developer machines.
+#
+# NOT YET RUN: this workflow has never executed on GitHub. Every action is pinned to a commit
+# SHA (P17-R10) with its tag in a trailing comment; the SHAs were resolved through the GitHub API
+# on 2026-12-09 and are the v4/v5/v3/v0 lines, not the newest majors (checkout v7, setup-go v7,
+# upload-artifact v7, download-artifact v8, cosign-installer v4 exist). Upgrade deliberately.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: tag must equal the plugin version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          ver=$(python3 -c 'import json; print(json.load(open(".claude-plugin/plugin.json"))["version"])')
+          if [ "$tag" != "$ver" ]; then
+            echo "::error::tag v$tag does not match .claude-plugin/plugin.json version $ver"
+            exit 1
+          fi
+      - name: vet
+        run: go vet ./...
+      - name: test (race)
+        run: go test -race -count=1 ./...
+      - name: govulncheck (a reachable vulnerability fails the release)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  build:
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {goos: linux, goarch: amd64}
+          - {goos: linux, goarch: arm64}
+          - {goos: darwin, goarch: amd64}
+          - {goos: darwin, goarch: arm64}
+    env:
+      CGO_ENABLED: "0"
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: build twice and compare (reproducible build, P17-R9)
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          pkg=github.com/jymchng/remote-subagent-plugin/internal/version
+          out="rsap_${ver}_${GOOS}_${GOARCH}"
+          mkdir -p dist
+          build() {
+            go build -trimpath \
+              -ldflags "-s -w -X ${pkg}.Version=${ver} -X ${pkg}.Commit=${GITHUB_SHA}" \
+              -o "$1" ./cmd/rsap
+          }
+          build "dist/${out}"
+          build "dist/${out}.second"
+          if ! cmp -s "dist/${out}" "dist/${out}.second"; then
+            echo "::error::two builds of the same commit differ: the build is not reproducible"
+            exit 1
+          fi
+          rm "dist/${out}.second"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rsap_${{ matrix.goos }}_${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the release and upload assets
+      id-token: write   # cosign keyless signing with the workflow's GitHub identity
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: checksums
+        working-directory: dist
+        run: |
+          ls -l
+          count=$(find . -maxdepth 1 -name 'rsap_*' | wc -l)
+          test "$count" = 4
+          sha256sum rsap_* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+      - name: sign SHA256SUMS (cosign keyless, D29)
+        working-directory: dist
+        run: |
+          cosign sign-blob --yes SHA256SUMS \
+            --output-signature SHA256SUMS.sig \
+            --output-certificate SHA256SUMS.pem
+      - name: SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: dist/sbom.json
+          upload-artifact: false
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # a tag with a suffix (v2.0.0-rc1) is a pre-release
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $pre
