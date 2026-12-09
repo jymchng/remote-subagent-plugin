@@ -15,8 +15,7 @@ Machines running Claude Code form a **mesh**. From any session, Claude can start
 machine (`LocalClaudeSession`) or on any other machine (`RemoteClaudeSession`), and any session can message any
 other with Claude Code's own `SendMessage`.
 
-> **Pre-release (`v2.0.0-rc3`).** Linux, amd64 and arm64. Every machine in a mesh can run code on every other:
-> add only machines you trust equally.
+> **Linux, amd64 and arm64.** Every machine in a mesh can run code on every other: add only machines you trust equally.
 
 ## Install
 
@@ -26,7 +25,7 @@ You need Linux, `curl`, and [Claude Code](https://docs.claude.com/en/docs/claude
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \
-  | bash -s -- --yes --version v2.0.0-rc3 --name box1 --host <ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>
+  | bash -s -- --yes --name box1 --host <ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>
 ```
 
 It downloads the binary, checks its SHA-256 (and the cosign signature if `cosign` is installed), installs the
@@ -36,11 +35,11 @@ Claude Code plugin, starts the daemon, and **prints the exact command for the ne
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \
-  | bash -s -- --yes --version v2.0.0-rc3 --name box2 --token <TOKEN>
+  | bash -s -- --yes --name box2 --token <TOKEN>
 ```
 
 Machines must reach each other on TCP ports `7777` (mesh) and, to join, `7778` on machine 1.
-`--version` is required while only pre-releases exist (GitHub's "latest" skips them).
+To pin a release instead of taking the latest, add `--version vX.Y.Z`.
 
 ## Use
 
@@ -58,7 +57,7 @@ call, so Claude Code labels it an error. No local subagent runs.
 | `rsap spawn local\|remote "<prompt>"` | start a session (`--machine NAME\|auto`, `--model`, `--name`, …) |
 | `rsap send <address> "<text>"` · `rsap stop <address>` | message · stop a session |
 | `rsap status` · `rsap doctor` | health · self-checks (`--wire`, `--fix`) |
-| `rsap upgrade --version 2.0.0-rc3` | update (checksum and signature checked; the daemon restarts) |
+| `rsap upgrade` | update to the latest release (checksum and signature checked; the daemon restarts) |
 | `rsap uninstall` | remove binary, service, plugin (`--purge` also deletes `~/.rsap`, the mesh identity) |
 
 Plugin only, from a checkout: `claude --plugin-dir /path/to/remote-subagent-plugin` (needs `rsap` installed).
@@ -80,7 +79,10 @@ other), Claude Code 2.1.339, model `gpt-6-luna`. Each machine's foreground `clau
 > **Messaging between sessions was tested but not recorded.** `SendMessage` in both directions, replies across the
 > mesh, and a remote session writing a file at a foreground session's request were all exercised in that run and
 > read from terminal captures; only the spawning, the session lists and the mesh state were saved as screenshots.
-> Replies sometimes needed several attempts (see [prds/PARITY.md](prds/PARITY.md)).
+> Recorded runs of the messaging are planned for 2.1.0. Caveats of that run: the gateway rejected fields Claude Code
+> sends, so a small shim (`tools/stripproxy.py`) sat in front of it, and a reply sometimes needed several attempts (up
+> to five) because Claude Code's auto-mode safety check, which calls the same model, failed until the shim stripped
+> `stop_sequences`. Details: [prds/PARITY.md](prds/PARITY.md).
 
 ## How it works
 
@@ -92,5 +94,22 @@ Every machine runs the same `rsap` daemon. A `SendMessage` to `uds:…/<machine>
 local daemon keeps for each session, over the mesh to the machine that owns the session, and into that session's
 own messaging socket. Delivery is ordered and survives restarts of either side.
 
-Known limits: [prds/WAVE2.md](prds/WAVE2.md) and [prds/PARITY.md](prds/PARITY.md). Changes: [CHANGELOG.md](CHANGELOG.md).
-Security and trust model: [prds/04-mesh-pki-and-join.md](prds/04-mesh-pki-and-join.md).
+## Known limits
+
+- Linux only (amd64, arm64); not tested on macOS or Windows.
+- Three performance targets were missed, measured on a shared, heavily loaded host: spool appends (3.2 to 4.6k/s
+  against 10k/s), control-message latency while the link is saturated (p99 about 100 ms against 20 ms), and link
+  throughput (82k frames/s against 200k/s). Not re-measured on a quiet host. Details: [prds/WAVE2.md](prds/WAVE2.md).
+- Claude Code drops cross-session messages sent faster than about one per second, so a sender must pace itself.
+- No independent security review yet.
+
+## Trust model
+
+Membership of the mesh is the only gate. Machines authenticate each other with mutual TLS under the mesh's own CA,
+and a machine joins with a short-lived, single-use token. **Every machine in a mesh can make every other machine run
+`claude` with an arbitrary prompt in auto permission mode**: remote code execution by design. Add only machines you
+trust equally, and keep `~/.rsap` private (it holds the machine's key, and on machine 1 the CA key).
+`rsap uninstall --purge` removes a machine's identity. Design: [prds/04-mesh-pki-and-join.md](prds/04-mesh-pki-and-join.md),
+[prds/22-security-model.md](prds/22-security-model.md).
+
+Changes: [CHANGELOG.md](CHANGELOG.md).
