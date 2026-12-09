@@ -6,6 +6,8 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+(`2.0.0-rc2` is the next pre-release: everything below.)
+
 ### Added
 - Go v2 planning (no behaviour change; the Python implementation is untouched): 22 PRDs,
   `DECISIONS.md`, `WAVES.md` and `parity.md` in `prds/`.
@@ -26,8 +28,7 @@ All notable changes to RSAP are recorded here. Format:
   command SessionStart hook, starts durable `[LOCAL]` `claude --bg` sessions, and routes
   `SendMessage` between any local sessions through per-session peer sockets. New packages:
   `entity`, `registry`, `wire`, `router`, `peers`, `discover`, `inventory`, `spawn`, `hook`,
-  `daemon`, `cli`. `tests/w1_e2e.sh` runs it against real Claude Code. Results, the S1/S2
-  latency numbers (not met on the shared test host) and open items are in `prds/WAVE1.md`.
+  `daemon`, `cli`. `tests/w1_e2e.sh` runs it against real Claude Code. Results and open items are in `prds/WAVE1.md`.
 - `rsap doctor --wire` (checks the session-file fields discovery relies on, the cross-session line
   parse/rewrite, and a real router delivery) and `rsap doctor --fix` (permissions, stale pid/port
   files, and an `http` SessionStart hook rewritten to a command hook with a `.bak`).
@@ -60,8 +61,38 @@ All notable changes to RSAP are recorded here. Format:
   sessions on other machines too), and a `bin/rsap` launcher that runs the Go binary on a machine with a
   mesh identity and the Python package elsewhere. README gains a v2 pre-release section. See `prds/PARITY.md`.
 - `spikes/burstprobe/` (message loss with no mesh) and `spikes/stallprobe/` (host stalls).
+- `v2.0.0-rc1`, the first release from `release.yml`, published as a pre-release (four static binaries,
+  `SHA256SUMS` with a cosign keyless signature, a CycloneDX SBOM). The signature was verified with cosign
+  against the workflow identity, and the README's install command was run against the published assets.
+- `rsap upgrade [--version V] [--check] [--force]` (checksum, cosign when installed, "the new binary runs",
+  atomic replace, plugin refresh, daemon restart; identity and spool untouched) and `rsap uninstall [--yes]
+  [--purge]` (daemon, service, plugin, binary; keeps `~/.rsap` unless `--purge`, which refuses `$HOME`).
+- `tests/readme_test.sh` runs the README's v2 install command against a local release of the checkout, then
+  `upgrade` and `uninstall`, and checks that every `rsap <command>` the README names exists. The installer,
+  launcher and README shell tests now run in CI with shellcheck.
+- `AGENTS.md`, `CLAUDE.md` and `REQUIREMENTS.md` describe the Go layout (requirements 36 to 41).
+- A real two-machine run on two GitHub Codespaces with real Claude Code and `gpt-6-luna`: each machine's foreground
+  `claude` started three `RemoteClaudeSession` sessions on the other and exchanged `SendMessage` with them both
+  ways. New screenshots in `evidences/` replace the Python-era ones. `tools/stripproxy.py` is the test shim for a
+  gateway that rejects some of the fields Claude Code sends.
+
+### Removed
+- The hook-latency (S1) and same-machine-message-latency (S2) targets, and every macOS claim: PRD-19 rows and
+  measurements, WAVE1/WAVES/PROGRESS status text, the `RSAP_LATENCY_STRICT` assertions (the tests still log the
+  numbers), and the README and REQUIREMENTS text.
+
+### Changed
+- `scripts/setup-local.sh` and `scripts/setup-remote.sh` are now the deprecation shims that forward to
+  `scripts/install.sh` (they used to be the v1 installers).
 
 ### Fixed
+- (Go daemon, found by installing the published release) `rsap mesh init --name gpu1` followed by `rsap up`
+  failed with "this machine is <hostname> but the mesh identity is for gpu1" unless `RSAP_MACHINE` was set.
+  The machine name is now `RSAP_MACHINE`, else the mesh identity's name, else the hostname.
+- (Go daemon, found by `TestW1EndToEnd`) a spawn reply could name a peer socket before it existed;
+  `Peers.Ensure` now creates it first.
+- The release workflow's build-twice check failed because the first build's `dist/` made the second build
+  stamp `vcs.modified=true`; builds now use `-buildvcs=false`.
 - (Go daemon) a refusal from a remote machine (alias already taken, no claude installed) was reported as
   "the session may or may not exist" because `mesh.Call` passed the link's error frame on as a transport
   error. It now comes back as that refusal, with its own code.

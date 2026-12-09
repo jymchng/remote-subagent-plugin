@@ -1,8 +1,7 @@
 # Wave 1 results
 
 Wave 1 (`WAVES.md`): one machine, `LocalClaudeSession`. Status of each item, with what was
-actually run. Performance numbers come from one shared 8-vCPU host at load average 48 to 86,
-so **tails are pessimistic and no latency number here is a final SLO verdict**.
+actually run. Latency of the hook and of same-machine messages is not a criterion (removed by the user, 2026-12-09).
 
 ## Status
 
@@ -22,8 +21,7 @@ so **tails are pessimistic and no latency number here is a final SLO verdict**.
 ## Exit criteria (from `WAVES.md`)
 
 > a foreground session spawns `[LOCAL]` sessions, messages them, and is messaged back
-> unprompted. An unrelated interactive session is discovered and reachable. Hook p99 under
-> 5 ms (S1) and same-machine message under 2 ms (S2).
+> unprompted. An unrelated interactive session is discovered and reachable.
 
 | Criterion | Result |
 |---|---|
@@ -31,58 +29,12 @@ so **tails are pessimistic and no latency number here is a final SLO verdict**.
 | Foreground messages it | **Met, real.** A foreground `claude -p` used `SendMessage` to the worker's peer socket. The worker's own transcript shows the cross-session message with `from` set to a peer socket, and the worker answered. |
 | Messaged back unprompted (bg to fg) | **Met, real** (`tests/w1_interactive.sh`): a `[LOCAL]` session started with `rsap spawn local` used `SendMessage` to write to an interactive `claude` session unprompted. The interactive session's own transcript contains the message, with `from` set to the reporter session's peer socket. |
 | An unrelated interactive session is discovered and reachable | **Met, real** (same script): an interactive `claude` run in tmux with **no plugin loaded** was registered by the daemon as a `fg` entity, `rsap send` to it returned `delivered`, and its transcript shows the cross-session message and its answer. |
-| S1: hook p99 < 5 ms | **Met only at elevated priority; not met on an ordinary run.** See the table below. |
-| S2: same-machine message p99 < 2 ms | **Met only at elevated priority, and with one miss in five; not met on an ordinary run.** See below. |
 
-### S1 / S2 measured (my own runs on the final code, `go test` binary, 3,000 and 1,000 calls)
+### Latency criteria removed (user, 2026-12-09)
 
-The host was at load average 52 to 54 on 8 cores. All figures are p99 unless stated. "Floor" is a bare
-`net/http` handler (S1) or a bare dial+write+close with no RSAP (S2) measured in the same process.
-
-| Run | S1 floor | S1 RSAP | S2 floor | S2 RSAP |
-|---|---|---|---|---|
-| plain 1 | 4.8 ms | 7.0 ms | 0.63 ms | 71 ms |
-| plain 2 | 66 ms | 2.4 ms | 2.0 ms | 4.7 ms |
-| plain 3 | 3.6 ms | 67 ms | 1.3 ms | 73 ms |
-| `chrt -f 50 taskset -c 2,3` 1 | 0.45 ms | 0.51 ms | 0.31 ms | 1.35 ms |
-| same 2 | 0.56 ms | 0.66 ms | 0.25 ms | 0.55 ms |
-| same 3 | 0.89 ms | 0.60 ms | 0.32 ms | 0.79 ms |
-| same 4 | 0.47 ms | 0.53 ms | 0.20 ms | 0.92 ms |
-| same 5 | 0.47 ms | 0.59 ms | 0.34 ms | **2.05 ms** |
-
-- **Elevated priority:** S1 met in 5 of 5 (0.51 to 0.66 ms). S2 met in 4 of 5 (0.55 to 1.35 ms); one
-  run was 2.05 ms, over the 2 ms target.
-- **Plain runs:** S1 met in 1 of 3 and S2 in 0 of 3. A 66 to 73 ms tail appears in the floor
-  measurements too (S1 floor 66 ms in plain 2), so it is the host's scheduler and not RSAP code.
-- **p99.9 is 67 to 97 ms in every run, elevated or not.** Something on this host stalls a running
-  process for about 70 ms every so often regardless of priority. Until the targets are measured on a
-  host without that, "met at elevated priority" means "met when the stall misses the sample", not
-  that the tail is bounded.
-- **The stall is the host, shown without Go.** `spikes/stallprobe/` is two C programs. `pingpong`
-  bounces 4 bytes over a unix socketpair between two threads: p50 15 to 24 us, p99 34 to 44 us,
-  but 10 to 15 of 20,000 round trips took over 50 ms (max 72 to 171 ms). With `chrt -f 50
-  taskset -c 2,3` it was no better: p99.9 70 ms and 26 to 29 stalls per 20,000. A thread that
-  never blocks (`stall`) saw no gap over 1 ms in 10 s. So a blocked thread waking up waits
-  about 70 ms roughly once in 1,000 wake-ups on this host, with or without Go, which is what
-  caps any p99.9 here and makes the p99 targets depend on how many samples a stall hits.
-- **Median costs:** S1 p50 about 0.19 to 0.22 ms; S2 p50 about 0.19 to 0.32 ms (about 0.1 ms of that
-  is the bare dial+write+close floor). The earlier 1.9 ms S2 median was mostly the test's own
-  session listener (it allocated a 1 MiB scan buffer per connection), not the router.
-- **CPU cost reduced** by the latency work (agent report, `getrusage` per op): routing without a
-  socket 112 to 133 us down to 49 to 70 us; with a real socket 760 to 794 us down to 525 to 563 us.
-  Changes: inline delivery on the caller's goroutine when the shard is idle, a one-pass `wire.Scan`,
-  pooled read buffers in `peers`, a switch instead of `ServeMux` in `hook`.
-- **Verdict:** S1 and S2 are **not met as targets on this host**. They are met in most runs with
-  elevated priority. Final verdict needs a quiet host (PRD-19 P19-R5).
-
-### Decision on S1 / S2: deferred to the end (user, 2026-12-08)
-
-The user chose to revisit the S1 and S2 latency exit criteria **at the very end of the project**, after
-the later waves. Until then they stay **open and unmet on ordinary runs**: the targets are not
-loosened or declared met here. At the revisit, pick one of: re-measure on a quiet host (PRD-19 P19-R5),
-accept "met at elevated priority" with the stall documented, or change the targets. Evidence to start
-from: the per-run table above, `spikes/stallprobe/` and `internal/daemon/latency_test.go`
-(`RSAP_LATENCY_STRICT=1` makes it fail on a miss).
+The hook round-trip and same-machine message latency targets are no longer exit criteria. The tests still log
+the numbers (`internal/daemon/latency_test.go`, `TestLatencyNonMatching`, `TestLocalLatency`) and assert nothing
+about them.
 
 ## Verified end to end against real Claude Code
 
@@ -137,7 +89,6 @@ Also learned and not yet in a PRD:
   by `tests/w1_e2e.sh` through a generated plugin dir. Switching the shipped plugin is a
   Wave 5 cutover step (PRD-21), because Python stays the default until then.
 - **No install script, service file, or release for the Go binary** (Wave 5).
-- **macOS:** only cross-vetted, never run.
 - **`staticcheck` and `govulncheck`:** not run (not installed). The CI workflow declares them
   and has never run on GitHub.
 - **One unexplained hang.** The latency agent saw one run of the new inline-delivery router under

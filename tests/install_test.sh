@@ -92,7 +92,7 @@ contains "$OUT" "warning: cosign" && bad "cosign present should not warn" || ok 
 grep -q -- "--certificate-identity-regexp ^https://github.com/jymchng/remote-subagent-plugin/\\\\.github/workflows/release\\\\.yml@refs/tags/v" "$COSIGN_LOG" \
   && grep -q -- "--certificate-oidc-issuer https://token.actions.githubusercontent.com" "$COSIGN_LOG" \
   && ok "success: cosign called with identity and issuer" || bad "cosign args" "$(cat "$COSIGN_LOG")"
-[ -z "$(ls -A "$PFX/bin" | grep '^\.rsap\.')" ] && ok "success: no temp file left in bin dir" || bad "temp file left"
+compgen -G "$PFX/bin/.rsap.*" >/dev/null && bad "temp file left" || ok "success: no temp file left in bin dir"
 
 # 2. latest resolution via the base: no --version ---------------------------------------------
 new_case latest
@@ -188,19 +188,19 @@ OUT=$(cat "$INSTALL" | PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w bash -s
 # 12. shims -----------------------------------------------------------------------------------
 new_case shim
 for s in setup-local.sh setup-remote.sh; do
-  OUT=$(PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w bash "$ROOT/scripts/shims/$s" --yes --version v1.2.3 2>&1 </dev/null); RC=$?
+  OUT=$(PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w bash "$ROOT/scripts/$s" --yes --version v1.2.3 2>&1 </dev/null); RC=$?
   [ "$RC" = 2 ] && ok "$s: unknown --version rejected like any unmapped flag" || bad "$s version rc=$RC" "$OUT"
 done
 for s in setup-local.sh setup-remote.sh; do
   new_case "shim-$s"
   mkdir -p "$CASE/p"
-  OUT=$(PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" HOME="$HOME" setsid -w bash "$ROOT/scripts/shims/$s" --yes --name Old --no-install --project "$CASE/p" 2>&1 </dev/null); RC=$?
+  OUT=$(PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" HOME="$HOME" setsid -w bash "$ROOT/scripts/$s" --yes --name Old --no-install --project "$CASE/p" 2>&1 </dev/null); RC=$?
   contains "$OUT" "deprecated" && ok "$s: prints deprecation notice" || bad "$s notice" "$OUT"
   # the shim forwards to install.sh, which installs to the default prefix under the throwaway HOME
   [ "$RC" = 0 ] && [ -x "$HOME/.local/bin/rsap" ] && ok "$s: forwards to install.sh (installed under throwaway HOME)" || bad "$s forward rc=$RC" "$OUT"
   grep -q '^install-plugin' "$FAKE_LOG" && bad "$s: --no-install must map to --no-plugin" || ok "$s: --no-install -> --no-plugin"
   for f in --host --port --token --cert; do
-    OUT=$(bash "$ROOT/scripts/shims/$s" "$f" x 2>&1 </dev/null); RC=$?
+    OUT=$(bash "$ROOT/scripts/$s" "$f" x 2>&1 </dev/null); RC=$?
     [ "$RC" = 2 ] && contains "$OUT" "no longer applies" && ok "$s: rejects old $f" || bad "$s $f rc=$RC" "$OUT"
   done
 done

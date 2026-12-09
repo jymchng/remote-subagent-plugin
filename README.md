@@ -22,23 +22,23 @@ them. The model chooses a machine by its free RAM and disk, then calls
 A rewrite in Go is replacing this Python version. It is a **mesh**: every machine runs the same
 `rsap` daemon, any session can start a `LocalClaudeSession` or a `RemoteClaudeSession` on any machine,
 and any session can `SendMessage` any other. It ships as one static binary
-(Linux and macOS, amd64 and arm64) from [GitHub Releases](https://github.com/jymchng/remote-subagent-plugin/releases),
-so it needs no Python. **Operating systems:** CI builds the macOS binaries, but they have never been run on a Mac, and
-the installer, the daemon and the tests have only been exercised on Linux. Treat macOS as untested.
+(Linux, amd64 and arm64) from [GitHub Releases](https://github.com/jymchng/remote-subagent-plugin/releases),
+so it needs no Python.
 
-> **Not released yet.** The commands below work once a release is published. Until then use the v1
-> instructions that follow. Known limits: see [prds/WAVE2.md](prds/WAVE2.md) (three performance targets are
-> not met) and [prds/PARITY.md](prds/PARITY.md) (what is still missing before v1 can be retired).
+> **Pre-release.** `v2.0.0-rc2` is published as a GitHub pre-release: signed, with an SBOM, and installed by
+> the commands below. It has not been run against a real v1 install. Known limits: see [prds/WAVE2.md](prds/WAVE2.md) (three performance targets are not met) and
+> [prds/PARITY.md](prds/PARITY.md).
 
 First machine (it becomes the mesh's certificate authority):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \
-  | bash -s -- --yes --version v2.0.0-rc1 --name gpu1 --listen 0.0.0.0:7777 --host 203.0.113.7
+  | bash -s -- --yes --version v2.0.0-rc2 --name gpu1 --listen 0.0.0.0:7777 --host 203.0.113.7
 ```
 
 `--version` is pinned because the installer's default, `latest`, follows GitHub's "latest release" link, which
-I expect to skip pre-releases (not yet confirmed for this repository); pin it until a stable release exists.
+skips pre-releases (checked: it answers 404 for this repository); pin it until a stable release exists.
+With `cosign` installed the installer also checks the signature of `SHA256SUMS`.
 
 It prints the exact command for the next machine, which carries a one-time join token. Mesh members
 must reach each other on the mesh port (`7777`) and the first machine on the port above it (`7778`) to join.
@@ -47,6 +47,9 @@ Every machine in a mesh can run code on every other: add only machines you trust
 
 Existing v1 users: `rsap migrate --dry-run` shows what it would do, `rsap migrate` moves a machine over, and
 `rsap migrate --rollback` undoes it. The old `setup-*.sh` scripts still work and print a notice.
+
+Update with `rsap upgrade --version 2.0.0-rc2` (checksum and signature checked, the daemon restarts, the mesh
+identity is kept). Remove with `rsap uninstall` (`--purge` also deletes `~/.rsap`, including the mesh identity).
 
 Useful commands: `rsap mesh ls`, `rsap ls`, `rsap spawn local|remote`, `rsap send`, `rsap stop`,
 `rsap doctor` (`--wire`, `--fix`, `--hooks FILE`), `rsap status`.
@@ -180,16 +183,23 @@ Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Evidence
 
-These screenshots come from one real run in the interactive TUI. The "machines" are
-separate HOME directories on one host, linked over TLS on localhost, with Claude Code
-2.1.339 and `gpt-6-luna`. A asked B for a FastAPI URL shortener with at least 50% test
-coverage.
+These screenshots come from a real run of the v2 pre-release on **two GitHub Codespaces** (two separate
+machines, each with its own hostname), with Claude Code 2.1.339 and `gpt-6-luna`. Each machine runs the same
+`rsap` daemon; they are joined with `rsap mesh init` and a one-time join token. (A Codespace cannot dial another
+Codespace, so the test linked them through the author's machine with two tunnels; RSAP itself is unchanged.)
+Each machine has an interactive foreground `claude`, and each started several `RemoteClaudeSession` sessions on
+the other.
 
 | | |
 |---|---|
-| 1. The foreground on A spawns `RemoteClaudeSession(build-box: implement URL shortener)` | ![](evidences/15-e2e-A-spawns-RemoteClaudeSession.png) |
-| 2. `[REMOTE] build-box: implement URL shortener` in B's Agents Hub, writing `app.py` | ![](evidences/16-e2e-B-agents-hub-REMOTE-session.png) |
-| 3. On A: the reply (3 passed, 95%), then a `SendMessage` asking for `GET /stats/{code}`, and the remote session's `SendMessage` reply (4 passed, 97%) | ![](evidences/17-e2e-A-SendMessage-and-reply.png) |
-| 4. The same exchange on B: the `[REMOTE]` session receives A's message… | ![](evidences/18-e2e-B-receives-SendMessage.png) |
-| …adds the endpoint and its test, and answers with `SendMessage` | ![](evidences/19-e2e-B-replies-with-SendMessage.png) |
-| 5. The finished work on B: three routes, `pytest --cov-fail-under=50` passes at 97% | ![](evidences/20-e2e-B-work-completed.png) |
+| 1. On **alpha**, one foreground `claude` starts three `RemoteClaudeSession` sessions on machine **beta** and gets `ONE TWO THREE` back | ![](evidences/01-alpha-spawns-three-remote-sessions-on-beta.png) |
+| 2. On **beta**, its foreground `claude` starts three sessions on **alpha** | ![](evidences/02-beta-spawns-three-remote-sessions-on-alpha.png) |
+| 3. alpha's own `claude agents`: only the `[REMOTE]` sessions beta started here; `rsap ls` shows every session on both machines | ![](evidences/03-alpha-claude-agents-and-rsap-ls.png) |
+| 4. beta's `claude agents`, the other half | ![](evidences/04-beta-claude-agents-and-rsap-ls.png) |
+| 5. `rsap mesh ls` from both machines, and a file written on beta by a remote session that alpha's foreground had asked, with `SendMessage`, to write it | ![](evidences/05-mesh-and-remote-file.png) |
+
+Not in the screenshots, but observed in the same run: alpha's foreground sent `SendMessage` to its three sessions on
+beta and got replies back across the mesh from all three (one at a time: the first round produced only one reply,
+because the auto-mode safety check, which calls the same model, was refused by the test gateway with
+`Unsupported parameters: stop_sequences` until the test shim stripped that field). beta's foreground did the same
+with two sessions on alpha, and both replied.

@@ -24,6 +24,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
+	"github.com/jymchng/remote-subagent-plugin/internal/pki"
 )
 
 // Exit codes (PRD-16 P16-R5).
@@ -49,10 +50,15 @@ func Home() string {
 	return filepath.Join(u, ".rsap")
 }
 
-// MachineName is RSAP_MACHINE or the sanitised hostname.
+// MachineName is RSAP_MACHINE; else the name in this machine's mesh identity (so that
+// `rsap mesh init --name gpu1` is enough: the daemon, the hooks and the CLI all keep calling
+// the machine gpu1 whatever its hostname is); else the sanitised hostname.
 func MachineName() string {
 	if m := os.Getenv("RSAP_MACHINE"); m != "" {
 		return m
+	}
+	if id, err := pki.Load(Home()); err == nil && id.Machine != "" {
+		return id.Machine
 	}
 	h, _ := os.Hostname()
 	h = strings.ToLower(h)
@@ -97,6 +103,8 @@ func usage(w io.Writer) {
   mesh init|token|join|ls   create, join and list a mesh of machines
   trust DIR...     mark folders trusted for Claude Code
   migrate          move a v1 (Python) install to the Go mesh; --dry-run, --rollback
+  upgrade          install the newest release (checksum + cosign checked), restart the daemon
+  uninstall        stop the daemon, remove service, plugin and binary (--purge: and RSAP_HOME)
   restart          down, then up
   ping             does every machine in the mesh answer?
   install-plugin   write and register the Claude Code plugin
@@ -146,6 +154,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdRestart(rest, stdout, stderr)
 	case "ping":
 		return cmdPing(rest, stdout, stderr)
+	case "upgrade":
+		return cmdUpgrade(rest, stdout, stderr)
+	case "uninstall":
+		return cmdUninstall(rest, stdin, stdout, stderr)
 	case "install-plugin":
 		return cmdInstallPlugin(rest, stdout, stderr)
 	case "install-service":
