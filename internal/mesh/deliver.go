@@ -1,0 +1,369 @@
+package mesh
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/link"
+	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
+	"github.com/jymchng/remote-subagent-plugin/internal/spool"
+	"github.com/jymchng/remote-subagent-plugin/internal/wire"
+)
+
+// Result codes the mesh reports to a caller of Send. They are the router's codes plus "queued".
+const (
+	ResultQueued             = "queued" // durably accepted, not yet delivered (PRD-08 P08-R6)
+	ResultDelivered          = "delivered"
+	ResultUnknownDestination = "unknown_destination"
+	ResultQueueFull          = "queue_full"
+	ResultUnreachable        = "unreachable"
+)
+
+// Send accepts one cross-session line for an entity owned by ANOTHER machine. The line is
+// appended to the spool and fsynced before Send returns (PRD-09 P09-R1), so "queued" means the
+// message survives a crash of this daemon. Delivery then happens in the background, in order per
+// (sender, destination), with retries, until the owner acknowledges it.
+//
+// from is the sending entity as THIS machine knows it. line is the original line from the
+// sender's SendMessage, unmodified: the owning machine rewrites `from` for itself (PRD-08 P08-R4).
+func (m *Mesh) Send(to, from entity.ID, line []byte, hops int) (result, detail string) {
+	if m.closed.Load() {
+		return ResultUnreachable, "mesh closed"
+	}
+	owner := machineOf(to)
+	if owner == "" || owner == m.cfg.Machine {
+		return ResultUnknownDestination, "not a remote entity: " + string(to)
+	}
+	if _, ok := m.cfg.Registry.Get(to); !ok {
+		return ResultUnknownDestination, "no such entity: " + string(to)
+	}
+	msgID := ""
+	if sc, err := wire.Scan(line); err == nil {
+		msgID = sc.MsgID()
+	}
+	if msgID == "" {
+		msgID = wire.NewMsgID() // the line is not edited to carry it (P08-R12); the spool and dedup use it
+	}
+	_, err := m.cfg.Spool.Append(spool.Message{MsgID: msgID, Dest: to, From: from, Line: line, Hops: hops})
+	switch {
+	case err == nil:
+	case errors.Is(err, spool.ErrQueueFull), errors.Is(err, spool.ErrDiskLow):
+		return ResultQueueFull, err.Error()
+	default:
+		return ResultUnreachable, "spool: " + err.Error()
+	}
+	m.wake()
+	return ResultQueued, ""
+}
+
+// senderLoop drains the spool toward every peer. One goroutine per destination machine keeps a
+// slow or dead peer from delaying the others (P09-R6) and keeps one in-flight message per
+// (sender, destination) pair, which is what makes delivery order hold across retries.
+func (m *Mesh) senderLoop(ctx context.Context) {
+	workers := map[string]context.CancelFunc{}
+	var mu sync.Mutex
+	stop := func() {
+		mu.Lock()
+		for _, c := range workers {
+			c()
+		}
+		mu.Unlock()
+	}
+	defer stop()
+	for {
+		// one worker per remote machine that has anything pending
+		want := map[string]bool{}
+		for _, d := range m.cfg.Spool.Dests() {
+			want[machineOf(d)] = true
+		}
+		mu.Lock()
+		for mach := range want {
+			if mach == "" || mach == m.cfg.Machine {
+				continue
+			}
+			if _, running := workers[mach]; running {
+				continue
+			}
+			wctx, cancel := context.WithCancel(ctx)
+			workers[mach] = cancel
+			mach := mach
+			m.goRun(func() {
+				m.machineWorker(wctx, mach)
+				mu.Lock()
+				delete(workers, mach)
+				mu.Unlock()
+			})
+		}
+		mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.notify:
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// machineWorker delivers everything queued for one machine, oldest first, until nothing is left.
+func (m *Mesh) machineWorker(ctx context.Context, machine string) {
+	backoff := m.cfg.RetryMin
+	for ctx.Err() == nil {
+		msgs := m.pendingFor(machine, 256)
+		if len(msgs) == 0 {
+			return
+		}
+		c := m.connTo(machine)
+		if c == nil { // D14: the machine is away; hold, no retry traffic, resume on link up
+			select {
+			case <-ctx.Done():
+				return
+			case <-m.notify:
+			case <-time.After(m.cfg.RetryMax):
+			}
+			continue
+		}
+		progressed := false
+		for _, msg := range msgs {
+			if ctx.Err() != nil {
+				return
+			}
+			ok := m.deliverOne(ctx, c, msg)
+			if !ok {
+				break // keep the order: do not send a later message past one that failed
+			}
+			progressed = true
+		}
+		if progressed {
+			backoff = m.cfg.RetryMin
+			continue
+		}
+		m.stats.Retries.Add(1)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff *= 2; backoff > m.cfg.RetryMax {
+			backoff = m.cfg.RetryMax
+		}
+	}
+}
+
+// pendingFor returns up to limit queued messages for machine's entities in delivery order: for
+// every sender the order they were accepted in (Seq), across senders by enqueue time.
+func (m *Mesh) pendingFor(machine string, limit int) []spool.Message {
+	var all []spool.Message
+	for _, d := range m.cfg.Spool.Dests() {
+		if machineOf(d) == machine {
+			all = append(all, m.cfg.Spool.Pending(d, limit)...)
+		}
+	}
+	return all
+}
+
+// deliverOne sends one message and waits for the owner's answer. It returns true when the
+// message is finished with (delivered, or permanently undeliverable) and has left the spool.
+func (m *Mesh) deliverOne(ctx context.Context, c *link.Conn, msg spool.Message) bool {
+	body, err := json.Marshal(meshproto.Deliver{
+		MsgID: msg.MsgID, Seq: msg.Seq, From: msg.From, To: msg.Dest, Hops: msg.Hops,
+		Line: msg.Line, Origin: m.cfg.Machine,
+	})
+	if err != nil {
+		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID) // cannot ever be sent
+		return true
+	}
+	cctx, cancel := context.WithTimeout(ctx, m.cfg.DeliverWait)
+	defer cancel()
+	kind, reply, err := c.Call(cctx, meshproto.ClassMsg, meshproto.KindDeliver, body)
+	if err != nil {
+		return false // link trouble: the message stays queued and is retried (at-least-once)
+	}
+	if kind == meshproto.KindError {
+		var eb meshproto.ErrorBody
+		_ = json.Unmarshal(reply, &eb)
+		m.log.Warn("deliver refused", "to", msg.Dest, "code", eb.Code, "msg", eb.Message)
+		return false
+	}
+	var dr meshproto.DeliverReply
+	if err := json.Unmarshal(reply, &dr); err != nil {
+		return false
+	}
+	switch dr.Result {
+	case ResultDelivered:
+		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
+		m.stats.Delivered.Add(1)
+		if dr.Dup {
+			m.stats.Duplicates.Add(1)
+		}
+		return true
+	case ResultUnknownDestination:
+		// the entity is gone for good on the owner: drop, do not retry forever
+		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
+		m.log.Warn("message dropped: unknown destination", "to", msg.Dest, "msg_id", msg.MsgID)
+		return true
+	default: // unreachable, busy, ...: transient, retry later
+		return false
+	}
+}
+
+// handleDeliver runs on the machine that owns the destination.
+func (m *Mesh) handleDeliver(peer string) link.Handler {
+	return func(ctx context.Context, body []byte) ([]byte, error) {
+		var d meshproto.Deliver
+		if err := json.Unmarshal(body, &d); err != nil {
+			return nil, coded("bad_request", "deliver: "+err.Error())
+		}
+		if machineOf(d.To) != m.cfg.Machine {
+			return reply(meshproto.DeliverReply{Result: ResultUnknownDestination, Detail: "not owned here"})
+		}
+		if d.Origin != "" && d.Origin != peer {
+			return nil, coded("forbidden", "deliver claims origin "+d.Origin+" on a link from "+peer)
+		}
+		if machineOf(d.From) != peer { // a machine can only send as one of its own entities
+			return nil, coded("forbidden", "deliver from "+string(d.From)+" on a link from "+peer)
+		}
+		if _, ok := m.cfg.Registry.Get(d.To); !ok {
+			return reply(meshproto.DeliverReply{Result: ResultUnknownDestination})
+		}
+		// Duplicate filter (PRD-09 P09-R4): record before delivering, confirm after.
+		st, err := m.cfg.Dedup.Begin(peer, d.MsgID)
+		if err != nil {
+			return nil, coded("internal", "dedup: "+err.Error())
+		}
+		if st == spool.DedupDelivered {
+			return reply(meshproto.DeliverReply{Result: ResultDelivered, Dup: true})
+		}
+		res, detail := m.cfg.Local.Deliver(ctx, d.To, d.Line, DeliverEnv{Hops: d.Hops, From: d.From, Origin: peer})
+		if res == ResultDelivered {
+			if err := m.cfg.Dedup.Done(peer, d.MsgID); err != nil {
+				m.log.Warn("dedup done failed", "err", err)
+			}
+		}
+		return reply(meshproto.DeliverReply{Result: res, Detail: detail})
+	}
+}
+
+func reply(v any) ([]byte, error) {
+	b, err := json.Marshal(v)
+	return b, err
+}
+
+// ---------------------------------------------------------------- spawn / stop / inventory
+
+// handleRPC serves the RPC kinds on the machine that hosts the session. Every request is
+// authenticated by the link (the peer is a mesh member) and nothing else (D15).
+func (m *Mesh) handleRPC(kind string) link.Handler {
+	return func(ctx context.Context, body []byte) ([]byte, error) {
+		srv := m.cfg.Local.Server
+		if srv == nil {
+			return nil, coded("unsupported", "this machine does not serve "+kind)
+		}
+		switch kind {
+		case meshproto.KindSpawn:
+			return srv.HandleSpawn(ctx, body)
+		case meshproto.KindStop:
+			return srv.HandleStop(ctx, body)
+		default:
+			return srv.HandleInventory(ctx, body)
+		}
+	}
+}
+
+// Call is the rpc.Call transport over the live links. A failure before the request left this
+// machine is marked NotSent so a spawn is not reported as ambiguous when nothing was sent.
+func (m *Mesh) Call(ctx context.Context, machine, kind string, body []byte) (string, []byte, error) {
+	c := m.connTo(machine)
+	if c == nil {
+		return "", nil, rpc.NotSent(fmt.Errorf("no live link to %q", machine))
+	}
+	rk, reply, err := c.Call(ctx, meshproto.ClassRPC, kind, body)
+	// link.Conn.Call returns an error FRAME as both a reply and a *link.RemoteError. rpc.Call's contract
+	// is that a KindError reply is a reply (the machine answered: the request was refused), and a Go error
+	// means the transport failed. Passing the RemoteError through made every refusal (alias_taken, no
+	// claude installed, bad_request) look like "the connection dropped after the request was sent", and a
+	// spawn then reported "may or may not exist". Convert it back to a reply.
+	var re *link.RemoteError
+	if err != nil && errors.As(err, &re) {
+		if len(reply) == 0 {
+			reply, _ = json.Marshal(meshproto.ErrorBody{Code: re.Code, Message: re.Message})
+		}
+		return meshproto.KindError, reply, nil
+	}
+	return rk, reply, err
+}
+
+// Machines lists every machine we know of, with the link state, for `rsap mesh ls`.
+func (m *Mesh) Machines() []MachineInfo {
+	seen := map[string]bool{m.cfg.Machine: true}
+	out := []MachineInfo{{Name: m.cfg.Machine, Self: true, Up: true}}
+	add := func(name string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		mi := MachineInfo{Name: name}
+		m.mu.RLock()
+		if p := m.peers[name]; p != nil && p.conn != nil {
+			select {
+			case <-p.conn.Done():
+			default:
+				mi.Up, mi.Since, mi.Inbound = true, p.since, p.inbound
+			}
+		}
+		m.mu.RUnlock()
+		out = append(out, mi)
+	}
+	for _, p := range m.cfg.Peers {
+		if p.Machine != "" { // a seed whose name is not known yet shows up under its real name once linked
+			add(p.Machine)
+		}
+	}
+	m.mu.RLock()
+	var names []string
+	for n := range m.peers {
+		names = append(names, n)
+	}
+	m.mu.RUnlock()
+	sort.Strings(names)
+	for _, n := range names {
+		add(n)
+	}
+	for _, e := range m.cfg.Registry.Snapshot().All() {
+		add(e.Machine)
+	}
+	for i := range out {
+		if !out[i].Self {
+			out[i].Queued = m.queuedFor(out[i].Name)
+		}
+	}
+	return out
+}
+
+func (m *Mesh) queuedFor(machine string) int {
+	n := 0
+	st := m.cfg.Spool.Stats()
+	for d, ds := range st.Dests {
+		if strings.HasPrefix(string(d), machine+"/") {
+			n += ds.Depth
+		}
+	}
+	return n
+}
+
+// MachineInfo is one row of `rsap mesh ls`.
+type MachineInfo struct {
+	Name    string    `json:"name"`
+	Self    bool      `json:"self,omitempty"`
+	Up      bool      `json:"up"`
+	Inbound bool      `json:"inbound,omitempty"`
+	Since   time.Time `json:"since,omitempty"`
+	Queued  int       `json:"queued"` // messages waiting in the spool for this machine
+}
