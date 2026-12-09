@@ -33,8 +33,12 @@ the installer, the daemon and the tests have only been exercised on Linux. Treat
 First machine (it becomes the mesh's certificate authority):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh   | bash -s -- --yes --name gpu1 --listen 0.0.0.0:7777 --host 203.0.113.7
+curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \
+  | bash -s -- --yes --version v2.0.0-rc1 --name gpu1 --listen 0.0.0.0:7777 --host 203.0.113.7
 ```
+
+`--version` is pinned because the installer's default, `latest`, follows GitHub's "latest release" link, which
+I expect to skip pre-releases (not yet confirmed for this repository); pin it until a stable release exists.
 
 It prints the exact command for the next machine, which carries a one-time join token. Mesh members
 must reach each other on the mesh port (`7777`) and the first machine on the port above it (`7778`) to join.
