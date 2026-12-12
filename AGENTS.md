@@ -29,7 +29,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `router`, `peers` | sharded delivery; one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
 | `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `@x /kill` |
-| `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA and one-time join tokens, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery |
+| `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA, one-time join tokens and the signed revocation list, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery, gossip membership and SWIM (`mesh/gossip.go`, `mesh/swim.go`), relay through other machines (`mesh/relay.go`, `regrelay.go`, `relayrpc.go`), digest anti-entropy (`mesh/regsync.go`) |
 | `daemon` | wires everything; the admin socket opens last, so `rsap up` means ready |
 | `cli` | every `rsap` command; `MachineName()` is `RSAP_MACHINE`, else the mesh identity's name, else the hostname |
 
@@ -39,6 +39,9 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `tests/*.sh` | installer, launcher and README-command tests (run in CI); `w1_*`/`w2_*` are live runs against a gateway |
 | `tools/` | `termshot.py` (terminal capture to PNG), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends) |
 | `spikes/` | Wave 0 experiments, own Go module |
+| `website/` | the marketing site: Next.js App Router, Tailwind v4, shadcn/ui and some CPNUI components; `src/lib/site-data.ts` holds the copy that must match the repository |
+| `website-screenshots/` | renders of the site at desktop, tablet and phone widths |
+| `netlify.toml` | builds `website/` with `@netlify/plugin-nextjs` |
 
 ## Rules
 
@@ -97,3 +100,4 @@ Verified against Claude Code 2.1.337 to 2.1.339:
   hostnames, home paths or keys in tracked files).
 - Live runs use Claude Code against a gateway at `$GATEWAY` (default `http://localhost:4000`) with model
   `gpt-6-luna`: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`, `tests/w2_shortener.sh`.
+- `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).

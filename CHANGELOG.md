@@ -5,6 +5,58 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added (website)
+- **A site in `website/`.** Next.js (App Router), Tailwind CSS v4 and shadcn/ui, with a few CPNUI
+  components (`navigation-header`, `copy-button`, `agent-presence-indicator`) themed to the site.
+  Sections: hero with a mesh diagram, how it works, commands, evidence from `evidences/`, install,
+  design notes and limits. The page is fully prerendered. `netlify.toml` deploys it with
+  `@netlify/plugin-nextjs`; `website-screenshots/` holds renders at desktop, tablet and phone
+  widths.
+
+### Added (Wave 3: the mesh)
+- **Peer discovery.** A joiner knows only its seed; machines gossip their addresses and dial each other, so every
+  machine links to every other (`rsap mesh ls` on a joiner now lists all machines as `up`). Before, two joiners
+  could not reach each other.
+- **Relay.** With no direct link to the owner of a session, a message goes through a linked third machine
+  (hop limit 8, end-to-end ack, still queued at the origin until acknowledged).
+- **Graceful leave.** `rsap down` is announced; the others show the machine as `left` and keep its sessions as
+  `unreachable`.
+- **Alias races** across machines have one winner everywhere: the earlier claim, then the smaller ID.
+- **Revocation.** `rsap mesh revoke <machine>` / `unrevoke`: a CA-signed list of names and certificate serials
+  gossiped mesh-wide; links to a revoked machine are closed and refused. `rsap mesh token --replace <machine>` and
+  `rsap mesh join <token> --replace` let an operator re-join a revoked name; the old certificate stays rejected and
+  the old sessions show as `orphaned`.
+- **SWIM failure detection:** probes, indirect probes, suspect/dead with incarnation refutation, `dead_ttl`, periodic
+  anti-entropy; `rsap mesh ls` shows `suspect` and `dead`.
+- **Alias uniqueness (P07-R4):** a spawn runs a synchronous reservation round with a majority of live members and is
+  refused with `alias_taken` on a majority refusal; with too few members answering it falls back to the local
+  reservation. A partition loser is renamed `<alias>-<4hex>` and its session is told. A restarted daemon bumps its
+  incarnation; tombstones are ordered by the hybrid clock, so a backwards wall clock cannot hide a new entity.
+- **Hybrid clocks and tombstones** in the registry; registry replication and spawn/stop/inventory RPCs also go
+  through a relay machine (RPCs through up to two).
+- **Signed relayed registry frames:** the origin signs each frame; a relayed frame is applied only if its certificate
+  chains to the mesh CA, names the machine and is not revoked, so a relay cannot forge another machine's sessions.
+- **Registry persistence** (`~/.rsap/registry.db`: own entities, tombstones, clock; a corrupt file is moved aside)
+  and **digest anti-entropy** (one hash per machine on the heartbeat; a pull only when it differs).
+- **Inventory gossip.** `--machine auto` and `--tag` place on the gossiped inventory instead of one RPC per spawn.
+  Machine tags come from `RSAP_TAGS` (comma-separated).
+- `@all` and `@machine:<name>` reach sessions on other machines; a line to `@rsap` returns the machine table.
+- `tests/w3_e2e.sh`: three real daemons (no Claude Code needed). `tests/w3_claude_e2e.sh`: the Wave 3 exit run with real
+  Claude Code (Remote on y, Local on x, y messages z, z replies to x, the four pairings, an alias race), recorded in
+  `evidences/w3-claude-e2e.log`. `prds/WAVE3.md` lists what was built and what was not.
+- `tools/stripproxy.py` takes `STRIP_API_KEY`, so a test gateway key stays in the proxy's environment.
+
+### Fixed
+- The daemon ran on the signal context, so `rsap down` closed the links before it could say goodbye.
+- Two registry frames from one machine could be handled out of order (link handlers run concurrently), so an older,
+  empty frame could wipe a newer one. Direct frames now follow the same `(Epoch, Seq)` rule as relayed ones.
+- A leave announcement carried no incarnation, so a peer holding a higher one for that machine ignored it and later
+  declared the machine dead.
+
+### Not built
+- A Merkle tree (P07-R2 asks for a "Merkle-ish digest per machine"; one hash per machine is used), relay paths beyond
+  two (P06-R11 specifies one hop), replay protection beyond `(Epoch, Seq)`, `max_entities`. See `prds/WAVE3.md`.
+
 ## [2.0.0] - 2026-12-09
 
 The first stable release. Same code as `2.0.0-rc3`; what changed is how it is published and described: it is not a
