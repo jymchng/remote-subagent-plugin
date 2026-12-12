@@ -1,0 +1,52 @@
+# Netlify configuration for the RSAP marketing site.
+#
+# The site lives in website/; Netlify builds from the repository root and publishes the
+# Next.js output through its official runtime plugin.
+[build]
+base = "website"
+command = "npm run build"
+publish = ".next"
+
+[build.environment]
+NODE_VERSION = "22"
+NEXT_TELEMETRY_DISABLED = "1"
+
+# The Next.js runtime handles server rendering, image optimisation and caching.
+[[plugins]]
+package = "@netlify/plugin-nextjs"
+
+[[headers]]
+for = "/*"
+[headers.values]
+X-Frame-Options = "DENY"
+X-Content-Type-Options = "nosniff"
+Referrer-Policy = "strict-origin-when-cross-origin"
+Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+# Hashed build assets never change under the same name.
+[[headers]]
+for = "/_next/static/*"
+[headers.values]
+Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+for = "/brand/*"
+[headers.values]
+Cache-Control = "public, max-age=604800"
+
+[[headers]]
+for = "/evidences/*"
+[headers.values]
+Cache-Control = "public, max-age=604800"
+
+[[redirects]]
+from = "/docs"
+to = "https://github.com/jymchng/remote-subagent-plugin#readme"
+status = 302
+force = true
+
+[[redirects]]
+from = "/github"
+to = "https://github.com/jymchng/remote-subagent-plugin"
+status = 302
+force = true
