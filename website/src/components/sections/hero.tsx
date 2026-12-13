@@ -128,7 +128,21 @@ export function Hero() {
             <p className="text-xs leading-relaxed text-muted-foreground">
               One daemon per machine keeps a silent socket for every session it can reach. A reply
               names an address; <span className="font-mono text-foreground/80">SendMessage</span>{" "}
-              does the rest.
+              does the rest. Start with the{" "}
+              <a
+                href="#install"
+                className="underline decoration-border underline-offset-4 transition-colors hover:text-foreground focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                install steps
+              </a>{" "}
+              or the{" "}
+              <a
+                href="#questions"
+                className="underline decoration-border underline-offset-4 transition-colors hover:text-foreground focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                questions
+              </a>
+              .
             </p>
           </div>
         </div>

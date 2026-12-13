@@ -1,4 +1,6 @@
-export const REPO = "https://github.com/jymchng/remote-subagent-plugin";
+import { SITE } from "@/lib/site";
+
+export const REPO = SITE.repo;
 
 export const installOne = `curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \\
   | bash -s -- --yes --name box1 --host <ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>`;
@@ -117,5 +119,33 @@ export const limits = [
   {
     title: "No independent security review yet",
     body: "The trust model and the PKI are documented, but nobody outside the project has audited them.",
+  },
+];
+
+/** The questions the page answers. Kept here so the FAQ markup and the visible accordion cannot drift. */
+export const faq = [
+  {
+    q: "Do I need to change any Claude Code setting?",
+    a: "No. RSAP uses the sockets Claude Code already opens for cross-session messages (messagingSocketPath, or $CLAUDE_CODE_MESSAGING_SOCKET in the session's tools) and rewrites the from field so a reply reaches a socket on the receiver's machine. No crossSessionInbound setting is needed.",
+  },
+  {
+    q: "Why does Claude see an Agent call at all?",
+    a: "A hook cannot rename a tool or add a new one. Claude Code labels an Agent call by its subagent_type, so the call is made with subagent_type RemoteClaudeSession (or LocalClaudeSession) and a PreToolUse hook answers it. Claude Code cannot render a hook's updatedInput, so the honest way to answer is to deny the call with the reply as the reason.",
+  },
+  {
+    q: "Where do the sessions run?",
+    a: "On the machine that owns them, as claude --bg sessions in auto permission mode, named with a [REMOTE] or [LOCAL] prefix and visible in that machine's claude agents. A running background session cannot take a resumed message directly, so RSAP stops it, waits for the pid to exit, and resumes the same session with the new message.",
+  },
+  {
+    q: "Does it survive a restart?",
+    a: "The queue is durable on both sides and the receiver deduplicates. Delivery is ordered and at-least-once; a message acknowledged at the origin is not lost when the daemon restarts. Registry state is persisted to ~/.rsap/registry.db.",
+  },
+  {
+    q: "What happens when a machine leaves?",
+    a: "rsap down announces the leave. Other machines show it as left and keep its sessions as unreachable rather than guessing they are gone. When it returns, gossip brings it back to up and its sessions become reachable again.",
+  },
+  {
+    q: "How is a machine's name chosen?",
+    a: "RSAP_MACHINE if set, otherwise the name in the mesh identity, otherwise the hostname. Aliases for sessions are unique across the mesh: a spawn reserves the alias with a majority of live members and is refused with alias_taken on a majority refusal.",
   },
 ];

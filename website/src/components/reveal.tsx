@@ -10,13 +10,16 @@ export function Reveal({
   children,
   className,
   delay = 0,
+  id,
 }: {
   children: ReactNode;
   className?: string;
   delay?: number;
+  id?: string;
 }) {
   return (
     <div
+      id={id}
       data-reveal=""
       className={cn("reveal", className)}
       style={{ "--reveal-delay": `${Math.round(delay * 1000)}ms` } as CSSProperties}

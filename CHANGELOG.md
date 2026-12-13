@@ -9,9 +9,13 @@ All notable changes to RSAP are recorded here. Format:
 - **A site in `website/`.** Next.js (App Router), Tailwind CSS v4 and shadcn/ui, with a few CPNUI
   components (`navigation-header`, `copy-button`, `agent-presence-indicator`) themed to the site.
   Sections: hero with a mesh diagram, how it works, commands, evidence from `evidences/`, install,
-  design notes and limits. The page is fully prerendered. `netlify.toml` deploys it with
-  `@netlify/plugin-nextjs`; `website-screenshots/` holds renders at desktop, tablet and phone
-  widths.
+  design notes, limits, a "keep reading" block and questions. The page is fully prerendered.
+  `netlify.toml` deploys it with `@netlify/plugin-nextjs` to <https://rsap.cc-plugins.uvwx.ai>;
+  `website-screenshots/` holds renders at desktop, tablet and phone widths.
+- **SEO.** Canonical URL, Open Graph and Twitter tags, a generated 1200×630 social card,
+  `SoftwareApplication`/`WebSite`/`FAQPage` JSON-LD built from the page's own FAQ, `robots.txt`,
+  a `sitemap.xml`, a web manifest, branded favicon and Apple touch icon, and `/llms.txt` for
+  coding agents. The domain is named once, in `website/src/lib/site.ts`.
 
 ### Added (Wave 3: the mesh)
 - **Peer discovery.** A joiner knows only its seed; machines gossip their addresses and dial each other, so every
