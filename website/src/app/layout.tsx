@@ -2,43 +2,77 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { SiteFooter } from "@/components/site-footer";
 import { NavigationHeader } from "@/components/blocks/navigation-header";
+import { SITE, absoluteUrl } from "@/lib/site";
+import { StructuredData } from "@/components/structured-data";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://rsap.dev"),
+  metadataBase: new URL(SITE.url),
   title: {
-    default: "RSAP — Remote Subagent Proxy for Claude Code",
-    template: "%s · RSAP",
+    default: `${SITE.name} — ${SITE.fullName}`,
+    template: `%s · ${SITE.name}`,
   },
-  description:
-    "Machines running Claude Code form a mesh. Start a LocalClaudeSession or RemoteClaudeSession on any machine and SendMessage any session, with one static Go binary per machine.",
-  applicationName: "RSAP",
+  description: SITE.description,
+  applicationName: SITE.name,
   keywords: [
-    "Claude Code",
+    "RSAP",
     "remote subagent",
-    "agent mesh",
+    "Claude Code",
+    "RemoteClaudeSession",
+    "LocalClaudeSession",
     "SendMessage",
+    "Claude Code plugin",
+    "agent mesh",
+    "multi-machine agents",
     "mTLS",
     "Go",
-    "plugin",
   ],
-  authors: [{ name: "jymchng", url: "https://github.com/jymchng" }],
+  authors: [SITE.author],
+  creator: SITE.author.name,
+  publisher: SITE.author.name,
+  category: "developer tools",
+  alternates: {
+    canonical: absoluteUrl("/"),
+  },
   openGraph: {
     type: "website",
-    siteName: "RSAP",
-    title: "RSAP — Remote Subagent Proxy for Claude Code",
-    description:
-      "Claude Code sessions on any machine of a mesh, addressed with uds: and messaged with SendMessage.",
+    siteName: SITE.name,
+    locale: SITE.locale,
+    url: absoluteUrl("/"),
+    title: `${SITE.name} — ${SITE.fullName}`,
+    description: SITE.description,
   },
   twitter: {
     card: "summary_large_image",
-    title: "RSAP — Remote Subagent Proxy for Claude Code",
-    description:
-      "Start and talk to Claude Code sessions on any machine of a mesh. One static Go binary.",
+    title: `${SITE.name} — ${SITE.fullName}`,
+    description: SITE.tagline,
   },
   icons: {
-    icon: "/brand/rsap-logo.png",
+    icon: [
+      { url: "/brand/rsap-logo.png", type: "image/png", sizes: "720x720" },
+      { url: "/favicon.ico", sizes: "any" },
+    ],
+    apple: [{ url: "/brand/apple-touch-icon.png", sizes: "180x180" }],
   },
-  robots: { index: true, follow: true },
+  manifest: "/manifest.webmanifest",
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+  formatDetection: { telephone: false, email: false, address: false },
+};
+
+export const viewport = {
+  themeColor: "#080b10",
+  colorScheme: "dark" as const,
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({
@@ -60,6 +94,7 @@ export default function RootLayout({
             { label: "Commands", href: "#commands" },
             { label: "Evidence", href: "#evidence" },
             { label: "Limits", href: "#limits" },
+            { label: "Questions", href: "#questions" },
           ]}
           action={{ label: "Install", href: "#install" }}
         />
@@ -67,6 +102,7 @@ export default function RootLayout({
           {children}
         </main>
         <SiteFooter />
+        <StructuredData />
       </body>
     </html>
   );

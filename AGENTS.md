@@ -39,9 +39,9 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `tests/*.sh` | installer, launcher and README-command tests (run in CI); `w1_*`/`w2_*` are live runs against a gateway |
 | `tools/` | `termshot.py` (terminal capture to PNG), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends) |
 | `spikes/` | Wave 0 experiments, own Go module |
-| `website/` | the marketing site: Next.js App Router, Tailwind v4, shadcn/ui and some CPNUI components; `src/lib/site-data.ts` holds the copy that must match the repository |
-| `website-screenshots/` | renders of the site at desktop, tablet and phone widths |
-| `netlify.toml` | builds `website/` with `@netlify/plugin-nextjs` |
+| `website/` | the marketing site: Next.js App Router, Tailwind v4, shadcn/ui and some CPNUI components; `src/lib/site-data.ts` holds the copy that must match the repository, and `src/lib/site.ts` the one place the domain is named |
+| `website-screenshots/` | renders of the site at desktop, tablet and phone widths, plus the generated social card |
+| `netlify.toml` | builds `website/` with `@netlify/plugin-nextjs`; production is <https://rsap.cc-plugins.uvwx.ai> |
 
 ## Rules
 
