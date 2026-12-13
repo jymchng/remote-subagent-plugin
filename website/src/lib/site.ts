@@ -11,6 +11,11 @@ export const SITE = {
   tagline: "Claude Code sessions on every machine you own.",
   description:
     "Claude Code sessions on any machine: spawn a RemoteClaudeSession, message it, and get replies. One static Go binary per machine.",
+  /** Kept under ~120 characters; social previews truncate around 125. */
+  ogDescription:
+    "Spawn Claude Code sessions on any machine of a mesh and message any of them. One static Go binary.",
+  /** The action the social card and the page both push toward. */
+  cta: "Set up a mesh",
   repo: "https://github.com/jymchng/remote-subagent-plugin",
   author: { name: "jymchng", url: "https://github.com/jymchng" },
   license: "MIT",

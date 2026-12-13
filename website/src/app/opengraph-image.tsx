@@ -115,31 +115,30 @@ export default function OpengraphImage() {
               <span style={{ marginLeft: 14 }}>you own.</span>
             </div>
             <div style={{ fontSize: 26, lineHeight: 1.4, color: "#9aa5b4", maxWidth: 680 }}>
-              RemoteClaudeSession on any machine, SendMessage between any sessions. One static Go
-              binary per host, mutual TLS, no orchestrator.
+              {SITE.ogDescription}
             </div>
           </div>
 
           <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 28 }}>
-              {[
-                ["1", "static binary"],
-                ["2", "TCP ports"],
-                ["0", "runtimes to install"],
-              ].map(([value, label]) => (
-                <div key={label} style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                  <div
-                    style={{
-                      fontFamily: "JetBrains Mono",
-                      fontSize: 28,
-                      color: "#e6eaf0",
-                    }}
-                  >
-                    {value}
-                  </div>
-                  <div style={{ fontSize: 17, color: "#9aa5b4" }}>{label}</div>
-                </div>
-              ))}
+            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  padding: "12px 22px",
+                  borderRadius: 10,
+                  background: "#f26a15",
+                  color: "#120a04",
+                  fontSize: 22,
+                  fontWeight: 600,
+                  letterSpacing: "-0.01em",
+                }}
+              >
+                {SITE.cta}
+              </div>
+              <div style={{ display: "flex", fontSize: 18, color: "#9aa5b4" }}>
+                two commands · MIT · Linux
+              </div>
             </div>
             <div
               style={{
