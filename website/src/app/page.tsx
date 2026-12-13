@@ -8,18 +8,12 @@ import { Design } from "@/components/sections/design";
 import { Limits } from "@/components/sections/limits";
 import { KeepReading } from "@/components/sections/keep-reading";
 import { FinalCta } from "@/components/sections/final-cta";
-import { SITE, absoluteUrl } from "@/lib/site";
-
+import { absoluteUrl } from "@/lib/site";
 export const metadata: Metadata = {
-  // The page carries the canonical URL and its own social text; the layout supplies the
-  // shared defaults (icons, manifest, robots, the image rendered from opengraph-image.tsx).
+  // The page only adds its canonical URL. Everything else comes from the layout: a page-level
+  // `openGraph` object would replace the layout's whole openGraph block (Next merges metadata
+  // shallowly), dropping `siteName` and `locale`.
   alternates: { canonical: absoluteUrl("/") },
-  openGraph: {
-    type: "website",
-    title: `${SITE.name} — ${SITE.fullName}`,
-    description: SITE.description,
-    url: absoluteUrl("/"),
-  },
 };
 
 export default function Home() {

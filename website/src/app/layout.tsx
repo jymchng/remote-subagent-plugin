@@ -39,7 +39,7 @@ export const metadata: Metadata = {
     locale: SITE.locale,
     url: absoluteUrl("/"),
     title: `${SITE.name} — ${SITE.fullName}`,
-    description: SITE.description,
+    description: SITE.ogDescription,
   },
   twitter: {
     card: "summary_large_image",
