@@ -3,6 +3,19 @@
 Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). The detail lives in `prds/` (start at
 `prds/README.md`, then `prds/WAVES.md`).
 
+## Log
+
+### 2026-12-17 17:24 CET
+
+- **Landed on branch `wave3-mesh` (pushed, not merged):** `e872456`, the Wave 3 code, which until now existed only
+  as uncommitted files; `1de3da3`, the owner's working rules in `AGENTS.md`.
+- **In flight:** nothing.
+- **Tests:** `go vet ./...` and `gofmt` clean; `go test` passes for `internal/mesh`, `internal/registry`,
+  `internal/pki` and `internal/router`; `tests/pii_test.sh` passes. Not run: the full suite, `-race`, the other shell
+  tests and the live runs.
+- **Blockers or decisions:** merging needs a version number. `evidences/w3-claude-e2e.log`, which the docs cite, is
+  ignored by Git (`*.log`) and contains home paths, so it is not in the repository.
+
 ## The goal
 
 Build a many-to-many hub, in Go, highly concurrent and performant:
