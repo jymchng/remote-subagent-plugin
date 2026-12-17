@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/discover"
@@ -57,6 +58,7 @@ type Config struct {
 	SpawnerConfig func(*spawn.Config) // may adjust the spawner config (e.g. a fake claude)
 	DiscoverEvery time.Duration       // default 1s
 	NoDiscover    bool
+	RenewEvery    time.Duration // how often to check whether the certificate is due for renewal, default 1 min
 }
 
 // Paths derived from Home.
@@ -86,6 +88,8 @@ type Daemon struct {
 	Spool     *spool.Spool
 	Dedup     *spool.Dedup
 	Identity  *pki.Identity
+	signer    *pki.Mesh // the CA key holder's view; nil on every machine but the founder
+	certErr   atomic.Pointer[string]
 	inv       invCache
 	joinAddr  string
 	RPC       *rpc.Server
@@ -258,10 +262,12 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.goRun(func() { d.Scanner.Run(ctx) })
 	}
 	if d.Mesh != nil {
+		d.renewFounder() // before the listeners: a founder that was off for months starts with a valid certificate
 		if err := d.Mesh.Start(ctx); err != nil {
 			return fmt.Errorf("daemon: mesh: %w", err)
 		}
 		d.goRun(func() { d.inventoryLoop(ctx) })
+		d.goRun(func() { d.renewLoop(ctx) })
 		jl, jm, err := d.listenJoin()
 		if err != nil {
 			return fmt.Errorf("daemon: %w", err)

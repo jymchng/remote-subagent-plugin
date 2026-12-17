@@ -366,6 +366,12 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	if st.Inventory != "" {
 		fmt.Fprintln(stdout, st.Inventory)
 	}
+	if st.CertExpires != "" {
+		fmt.Fprintf(stdout, "cert     expires %s\n", st.CertExpires)
+	}
+	if st.CertError != "" {
+		fmt.Fprintf(stdout, "WARNING: the certificate was not renewed: %s\n", st.CertError)
+	}
 	return ExitOK
 }
 

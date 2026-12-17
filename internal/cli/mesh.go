@@ -229,6 +229,9 @@ func meshLs(args []string, stdout, stderr io.Writer) int {
 		return ExitOK
 	}
 	fmt.Fprintf(stdout, "mesh %s, this machine %s, listening on %s, certificate expires %s\n", r.MeshID, r.Machine, r.Listen, r.CertEnds)
+	if r.CertErr != "" {
+		fmt.Fprintf(stdout, "WARNING: the certificate was not renewed: %s\n", r.CertErr)
+	}
 	fmt.Fprintf(stdout, "%-20s %-6s %-9s %s\n", "MACHINE", "LINK", "QUEUED", "SINCE")
 	for _, m := range r.Machines {
 		state := "down"

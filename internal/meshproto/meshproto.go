@@ -61,6 +61,7 @@ const (
 	KindInventory     = "inventory"      // ClassRPC,  request/reply
 	KindAliasReserve  = "alias_reserve"  // ClassReg,  request/reply: ask a member to hold an alias for an entity (PRD-07 P07-R4, D18)
 	KindRelayRPC      = "relay_rpc"      // ClassRPC,  request/reply: a spawn, stop or inventory request for a machine the sender has no link to
+	KindCertRenew     = "cert_renew"     // ClassRPC,  request/reply: a certificate renewal for the signer (PRD-04 P04-R5)
 	KindReply         = "reply"
 	KindError         = "error"
 )
@@ -150,6 +151,13 @@ type StopRequest struct {
 	ID entity.ID `json:"id"`
 }
 type StopResponse struct{}
+
+// CertRenew carries a renewal request (pki.Identity.RenewRequest) to the signer. A machine that is
+// not the signer passes it on once, marked Relayed. The reply is the signer's answer, unchanged.
+type CertRenew struct {
+	Req     []byte `json:"req"`
+	Relayed bool   `json:"relayed,omitempty"`
+}
 
 // ErrorBody is the body of a KindError frame. Code is a stable string (the spawn error codes,
 // or "unknown_kind", "bad_request", "internal").

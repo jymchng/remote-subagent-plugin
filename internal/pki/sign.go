@@ -47,7 +47,7 @@ func (i *Identity) SignFrame(payload []byte) (sig, certDER []byte, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return sig, i.cert.Raw, nil
+	return sig, i.cert().Raw, nil
 }
 
 // VerifyFrame checks that payload was signed by `machine`, a member of this mesh that is not

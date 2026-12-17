@@ -56,7 +56,7 @@ func TestInitFilesAndCert(t *testing.T) {
 	if _, err := hex.DecodeString(m.ID()); err != nil {
 		t.Fatal(err)
 	}
-	c := m.Self.cert
+	c := m.Self.cert()
 	if c.NotAfter.Sub(t0) != CertLifetime {
 		t.Fatalf("machine validity %v", c.NotAfter.Sub(t0))
 	}
@@ -81,7 +81,7 @@ func TestInitFilesAndCert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m2.Self.cert.SerialNumber.Cmp(c.SerialNumber) == 0 || m2.ID() == m.ID() {
+	if m2.Self.cert().SerialNumber.Cmp(c.SerialNumber) == 0 || m2.ID() == m.ID() {
 		t.Fatal("serial or mesh id repeated")
 	}
 	// Load round trip
@@ -339,14 +339,14 @@ func TestJoinMITMDifferentCA(t *testing.T) {
 	}
 	// Even if the transport were fooled, the joiner re-checks the CA in the response.
 	_, err := Join(tok, "beta", func(r JoinRequest) (JoinResponse, error) {
-		return JoinResponse{MeshID: evil.ID(), CertPEM: encodeCert(evil.Self.cert.Raw), CAPEM: evil.Self.CAPEM()}, nil
+		return JoinResponse{MeshID: evil.ID(), CertPEM: encodeCert(evil.Self.cert().Raw), CAPEM: evil.Self.CAPEM()}, nil
 	})
 	if err == nil {
 		t.Fatal("joiner accepted foreign CA in response")
 	}
 	// Right CA but SAN for a different machine name.
 	_, err = Join(tok, "beta", func(r JoinRequest) (JoinResponse, error) {
-		return JoinResponse{MeshID: real.ID(), CertPEM: encodeCert(real.Self.cert.Raw), CAPEM: real.Self.CAPEM()}, nil
+		return JoinResponse{MeshID: real.ID(), CertPEM: encodeCert(real.Self.cert().Raw), CAPEM: real.Self.CAPEM()}, nil
 	})
 	if err == nil {
 		t.Fatal("joiner accepted a cert for another name / key")
@@ -503,7 +503,7 @@ func TestWrongMeshIDSANRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	cert, _ := x509.ParseCertificate(der)
-	mal := &Identity{MeshID: a.ID(), Machine: "mallory", key: badKey, cert: cert, ca: a.Self.ca, Now: a.Self.Now}
+	mal := &Identity{MeshID: a.ID(), Machine: "mallory", key: badKey, leaf: newLeaf(cert), ca: a.Self.ca, Now: a.Self.Now}
 	if _, _, err := tryPair(a.Self, mal, "", a.Self.ServerTLS(), mal.ClientTLS("")); err == nil {
 		t.Fatal("server accepted leaf with foreign mesh_id")
 	}

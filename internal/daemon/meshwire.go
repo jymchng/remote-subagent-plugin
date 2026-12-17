@@ -70,6 +70,12 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 		return fmt.Errorf("daemon: this machine is %q but the mesh identity in %s is for %q (set RSAP_MACHINE)", d.cfg.Machine, d.cfg.Home, id.Machine)
 	}
 	d.Identity = id
+	// The founder holds the CA key. Its signer shares d.Identity, so a renewed certificate is used by
+	// the join listener too.
+	if sm, err := pki.LoadMesh(d.cfg.Home); err == nil {
+		sm.Self = id
+		d.signer = sm
+	}
 	d.Spool, err = spool.Open(d.cfg.SpoolDir(), spool.Options{})
 	if err != nil {
 		return fmt.Errorf("daemon: spool: %w", err)
@@ -127,7 +133,8 @@ func (d *Daemon) buildMesh() error {
 			}
 			return d.Identity.StoreRevocations(l)
 		},
-		SignFrame: d.Identity.SignFrame, VerifyFrame: d.Identity.VerifyFrame,
+		SignRenewal: d.signRenewal(),
+		SignFrame:   d.Identity.SignFrame, VerifyFrame: d.Identity.VerifyFrame,
 		ClientTLS: d.Identity.ClientTLS, ServerTLS: d.Identity.ServerTLS(), PeerName: pki.PeerName,
 		Local: mesh.Local{
 			Deliver:   d.deliverLocal,
@@ -201,6 +208,7 @@ type MeshReply struct {
 	Machines []mesh.MachineInfo `json:"machines,omitempty"`
 	Queued   int                `json:"queued"`
 	CertEnds string             `json:"cert_expires,omitempty"`
+	CertErr  string             `json:"cert_renew_error,omitempty"` // why the last renewal attempt failed
 }
 
 func (d *Daemon) meshStatus() MeshReply {
@@ -211,7 +219,7 @@ func (d *Daemon) meshStatus() MeshReply {
 	r.InMesh, r.MeshID, r.Listen = true, d.Identity.MeshID, d.Mesh.ListenAddr()
 	r.Machines = d.Mesh.Machines()
 	r.Queued = d.Spool.Stats().TotalDepth
-	r.CertEnds = d.Identity.NotAfter().UTC().Format(time.RFC3339)
+	r.CertEnds, r.CertErr = d.certStatus()
 	return r
 }
 
@@ -234,8 +242,8 @@ func JoinAddr(meshAddr string) (string, error) {
 // started in a goroutine left a window in which the port refused). It returns nil, nil on a
 // machine that is not a founder (no CA key) or has no mesh listen address.
 func (d *Daemon) listenJoin() (net.Listener, *pki.Mesh, error) {
-	m, err := pki.LoadMesh(d.cfg.Home)
-	if err != nil {
+	m := d.signer
+	if m == nil {
 		return nil, nil, nil // not the founder
 	}
 	listen := d.cfg.MeshListen

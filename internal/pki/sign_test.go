@@ -115,7 +115,7 @@ func TestMemberForgingAnotherMachinesDigestRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Self.VerifyFrame("beta", payload, sig, gamma.cert.Raw); !errors.Is(err, ErrBadFrame) {
+	if err := m.Self.VerifyFrame("beta", payload, sig, gamma.cert().Raw); !errors.Is(err, ErrBadFrame) {
 		t.Fatalf("gamma forged a frame for beta: %v", err)
 	}
 }

@@ -142,24 +142,36 @@ func (m *Mesh) Revoke(machine string) (RevocationList, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cur := m.Self.LoadRevocations()
-	serial := m.issuedSerial(machine)
-	if cur.Has(machine) && (serial == "" || cur.HasSerial(serial)) {
-		return cur, nil
+	// Repeat until a pass finds nothing to add: the daemon may sign a renewal for this machine while
+	// this runs (`rsap mesh revoke` is another process), and that certificate must be listed too.
+	for try := 0; ; try++ {
+		if try == 10 { // the stored list does not read back: do not spin
+			return RevocationList{}, errors.New("pki: the revocation list could not be stored")
+		}
+		cur := m.Self.LoadRevocations()
+		machines, serials := cur.Machines, append([]string(nil), cur.Serials...)
+		changed := false
+		if !cur.Has(machine) {
+			machines = append(append([]string(nil), machines...), machine)
+			changed = true
+		}
+		for _, s := range m.issuedSerials(machine) {
+			if !cur.HasSerial(s) {
+				serials = append(serials, s)
+				changed = true
+			}
+		}
+		if !changed {
+			return cur, nil
+		}
+		l, err := m.sign(machines, serials)
+		if err != nil {
+			return l, err
+		}
+		if _, err := m.Self.StoreRevocations(l); err != nil {
+			return l, err
+		}
 	}
-	machines, serials := cur.Machines, cur.Serials
-	if !cur.Has(machine) {
-		machines = append(append([]string(nil), machines...), machine)
-	}
-	if serial != "" && !cur.HasSerial(serial) {
-		serials = append(append([]string(nil), serials...), serial)
-	}
-	l, err := m.sign(machines, serials)
-	if err != nil {
-		return l, err
-	}
-	_, err = m.Self.StoreRevocations(l)
-	return l, err
 }
 
 // Unrevoke removes machine from the list so it may join (or be dialled) again.
@@ -198,14 +210,11 @@ func (m *Mesh) Replace(machine string) (RevocationList, error) {
 	return m.Unrevoke(machine)
 }
 
-// issuedSerial is the serial of the newest certificate issued for machine (lowercase hex), or "".
-func (m *Mesh) issuedSerial(machine string) string {
-	if machine == m.Self.Machine {
-		return SerialHex(m.Self.Serial())
-	}
-	tf, err := m.readIssued()
+// issuedSerials are the serials (lowercase hex) of the certificates issued for machine.
+func (m *Mesh) issuedSerials(machine string) []string {
+	all, err := m.readIssued()
 	if err != nil {
-		return ""
+		return nil
 	}
-	return tf[machine]
+	return all[machine]
 }

@@ -71,7 +71,7 @@ type Identity struct {
 
 	dir  string
 	key  *ecdsa.PrivateKey
-	cert *x509.Certificate
+	leaf *leaf // the current certificate; renewal replaces it (renew.go)
 	ca   *x509.Certificate
 }
 
@@ -87,7 +87,7 @@ func (m Mesh) now() time.Time {
 	return time.Now()
 }
 
-func (i Identity) now() time.Time {
+func (i *Identity) now() time.Time {
 	if i.Now != nil {
 		return i.Now()
 	}
@@ -350,7 +350,7 @@ func Init(dir, machine string, now time.Time) (*Mesh, error) {
 			return fail(err)
 		}
 	}
-	id := &Identity{MeshID: meshID, Machine: machine, dir: dir, key: mKey, cert: mCert, ca: caCert}
+	id := &Identity{MeshID: meshID, Machine: machine, dir: dir, key: mKey, leaf: newLeaf(mCert), ca: caCert}
 	return &Mesh{Self: id, dir: dir, meshID: meshID, caKey: caKey, mu: new(sync.Mutex)}, nil
 }
 
@@ -455,7 +455,7 @@ func Load(dir string) (*Identity, error) {
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
 		return nil, errors.New("pki: machine.crt does not chain to ca.crt")
 	}
-	return &Identity{MeshID: meta.MeshID, Machine: machine, dir: dir, key: key, cert: cert, ca: ca}, nil
+	return &Identity{MeshID: meta.MeshID, Machine: machine, dir: dir, key: key, leaf: newLeaf(cert), ca: ca}, nil
 }
 
 // LoadMesh loads the signer view: the Identity plus ca.key (same perm rule).
@@ -507,7 +507,7 @@ func (i *Identity) Save(dir string) error {
 		name string
 		data []byte
 	}{
-		{"machine.crt", encodeCert(i.cert.Raw)},
+		{"machine.crt", encodeCert(i.cert().Raw)},
 		{"ca.crt", encodeCert(i.ca.Raw)},
 		{"mesh.json", meta},
 	} {
@@ -520,21 +520,21 @@ func (i *Identity) Save(dir string) error {
 }
 
 // NotAfter is the machine certificate expiry.
-func (i *Identity) NotAfter() time.Time { return i.cert.NotAfter }
+func (i *Identity) NotAfter() time.Time { return i.cert().NotAfter }
 
 // Serial returns the machine certificate serial number.
-func (i *Identity) Serial() *big.Int { return new(big.Int).Set(i.cert.SerialNumber) }
+func (i *Identity) Serial() *big.Int { return new(big.Int).Set(i.cert().SerialNumber) }
 
 // CAPEM returns the mesh CA certificate in PEM form.
 func (i *Identity) CAPEM() []byte { return encodeCert(i.ca.Raw) }
 
 // NeedsRenewal reports whether 2/3 of the certificate lifetime has passed (P04-R5).
-// The renewal itself over a link is not part of this package yet.
-func (i *Identity) NeedsRenewal(now time.Time) bool {
-	life := i.cert.NotAfter.Sub(i.cert.NotBefore)
-	return !now.Before(i.cert.NotBefore.Add(life * 2 / 3))
-}
+func (i *Identity) NeedsRenewal(now time.Time) bool { return renewalDue(i.cert(), now) }
+
+// RenewalDue is NeedsRenewal by this identity's own clock.
+func (i *Identity) RenewalDue() bool { return i.NeedsRenewal(i.now()) }
 
 func (i *Identity) tlsCert() tls.Certificate {
-	return tls.Certificate{Certificate: [][]byte{i.cert.Raw}, PrivateKey: i.key, Leaf: i.cert}
+	c := i.cert()
+	return tls.Certificate{Certificate: [][]byte{c.Raw}, PrivateKey: i.key, Leaf: c}
 }

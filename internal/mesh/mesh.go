@@ -86,6 +86,9 @@ type Config struct {
 	SignFrame   func(payload []byte) (sig, cert []byte, err error)
 	VerifyFrame func(machine string, payload, sig, cert []byte) error
 
+	// SignRenewal answers a certificate renewal request; set only on the signer (pki.Mesh.HandleRenew).
+	SignRenewal func(req []byte) ([]byte, error)
+
 	// NoGossipDial stops dialling machines learned by gossip (tests that need a partial mesh).
 	NoGossipDial bool
 
@@ -344,6 +347,7 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 	c.Handle(meshproto.KindSpawn, m.handleRPC(meshproto.KindSpawn))
 	c.Handle(meshproto.KindStop, m.handleRPC(meshproto.KindStop))
 	c.Handle(meshproto.KindRelayRPC, m.handleRelayRPC(peer))
+	c.Handle(meshproto.KindCertRenew, m.handleCertRenew(peer))
 	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))
 
 	m.mu.Lock()

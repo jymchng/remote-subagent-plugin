@@ -46,12 +46,20 @@ func verifyMeshPeer(certs []*x509.Certificate, roots *x509.CertPool, meshID, exp
 }
 
 func (i *Identity) base() *tls.Config {
+	// The certificate is looked up per handshake, so a renewed one is used without a restart.
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		MaxVersion:   tls.VersionTLS13,
-		NextProtos:   []string{ALPN},
-		Certificates: []tls.Certificate{i.tlsCert()},
-		Time:         i.now,
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		NextProtos: []string{ALPN},
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			c := i.tlsCert()
+			return &c, nil
+		},
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			c := i.tlsCert()
+			return &c, nil
+		},
+		Time: i.now,
 	}
 }
 
@@ -121,15 +129,17 @@ func (i *Identity) PeerName(state tls.ConnectionState) (string, error) {
 // (the joiner has no certificate yet). The CA certificate is sent in the chain so the
 // joiner can pin it by fingerprint.
 func (m *Mesh) JoinServerTLS() *tls.Config {
-	cert := m.Self.tlsCert()
-	cert.Certificate = [][]byte{m.Self.cert.Raw, m.Self.ca.Raw}
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		MaxVersion:   tls.VersionTLS13,
-		NextProtos:   []string{JoinALPN},
-		Certificates: []tls.Certificate{cert},
-		ClientAuth:   tls.NoClientCert,
-		Time:         m.now,
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		NextProtos: []string{JoinALPN},
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			c := m.Self.tlsCert()
+			c.Certificate = append(c.Certificate, m.Self.ca.Raw)
+			return &c, nil
+		},
+		ClientAuth: tls.NoClientCert,
+		Time:       m.now,
 	}
 }
 

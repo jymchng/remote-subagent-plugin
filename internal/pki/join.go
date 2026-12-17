@@ -134,7 +134,7 @@ func Join(token Token, machine string, send func(JoinRequest) (JoinResponse, err
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}}); err != nil {
 		return nil, bad
 	}
-	return &Identity{MeshID: token.MeshID, Machine: machine, key: key, cert: cert, ca: ca}, nil
+	return &Identity{MeshID: token.MeshID, Machine: machine, key: key, leaf: newLeaf(cert), ca: ca}, nil
 }
 
 const maxJoinLine = 64 << 10
