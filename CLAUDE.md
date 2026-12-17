@@ -3,9 +3,6 @@
 ## Claude Code specifics
 
 - Load the plugin from this checkout: `claude --plugin-dir /path/to/remote-subagent-plugin` (needs `rsap` installed).
-- Test against the local gateway:
-  `ANTHROPIC_BASE_URL=http://localhost:4000 ANTHROPIC_AUTH_TOKEN=dummy claude -p --model gpt-6-luna …`.
-  A gateway that rejects fields Claude Code sends needs `tools/stripproxy.py` in front of it.
 - To see how a tool call is rendered, run interactive `claude` inside `tmux` and use `tmux capture-pane`.
   `-p` output does not show tool labels.
 - Publishing: the public repo is <https://github.com/jymchng/remote-subagent-plugin> (push with `gh`/`git`). The
@@ -19,8 +16,6 @@
   run the real binary). Pre-release checks: `staticcheck ./...`, `govulncheck ./...`.
 - Install a build into a throwaway home to try it: `HOME=/tmp/h RSAP_HOME=/tmp/h/.rsap bash scripts/install.sh
   --yes --name test --no-service`, then `rsap down` and delete `/tmp/h`.
-- Live scripts against the gateway: `tests/w1_e2e.sh`, `tests/w2_e2e.sh` (model `gpt-6-luna`). `tests/w3_e2e.sh` needs no gateway.
-- Do not leave `/tmp/rsap-*` directories behind: `/tmp` is a RAM disk shared with other projects and the spawn
-  guard fails tests when it is nearly full.
+- The development environment (gateway, model, machines, temporary files) is described in `PRIVATE_RULES.md`.
 - Releasing: bump `.claude-plugin/plugin.json`, merge, then `git tag -a vX.Y.Z` and push the tag. If the workflow
   fails, nothing is published; fix, merge and re-push the tag.

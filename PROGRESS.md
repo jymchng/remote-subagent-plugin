@@ -128,6 +128,6 @@ guarantee. Not done: certificate renewal; regenerated screenshots; wider messagi
 |---|---|
 | Requirements, decisions, wave plan | `prds/README.md`, `prds/DECISIONS.md`, `prds/WAVES.md` |
 | Wave results with every measurement | `prds/WAVE0.md`, `prds/WAVE1.md` |
-| End-to-end tests against real Claude | `tests/w1_e2e.sh`, `tests/w1_interactive.sh` (need `claude` and the gateway at `localhost:4000`) |
+| End-to-end tests against real Claude | `tests/w1_e2e.sh`, `tests/w1_interactive.sh` (need `claude` and a gateway) |
 | Spike code and evidence | `spikes/` |
 | Change history | `CHANGELOG.md` under `[Unreleased]` |

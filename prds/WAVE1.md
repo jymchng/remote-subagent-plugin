@@ -38,7 +38,7 @@ about them.
 
 ## Verified end to end against real Claude Code
 
-`tests/w1_e2e.sh` (needs `claude` and the gateway at `localhost:4000`) passed twice in a row on
+`tests/w1_e2e.sh` (needs `claude` and the test gateway) passed twice in a row on
 the final code. It checks, from the transcripts Claude Code itself wrote and not from the
 foreground model's paraphrase:
 
