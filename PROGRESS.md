@@ -5,6 +5,19 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
 
 ## Log
 
+### 2026-12-17 19:39 CET
+
+- **Landed on branch `wave3-mesh` (pushed, not merged):** automatic certificate renewal (`9025f3c`, `36888bd`); the
+  session limit and alias grants on disk (`6e0a127`); the two-level registry digest (`c015209`, whose message names
+  the session limit by mistake; tests in `d5cc99b`). Wave 3 has no open in-scope item left.
+- **In flight:** nothing.
+- **Tests:** the full `go test -race ./...` passed before the last two small changes (recording old serials at renewal,
+  lint fixes); their packages were re-run after them. `go vet`, gofmt, staticcheck, govulncheck with the release
+  toolchain, and the installer, launcher, README, personal-data and `tests/w3_e2e.sh` scripts pass. Run between two
+  separate machines: 61-day-old certificates renewed over the link with no restart, and a real Claude session was
+  started on the other machine and answered two messages.
+- **Blockers or decisions:** opening the pull request, and the version number for the merge.
+
 ### 2026-12-17 17:24 CET
 
 - **Landed on branch `wave3-mesh` (pushed, not merged):** `e872456`, the Wave 3 code, which until now existed only

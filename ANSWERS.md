@@ -2,6 +2,16 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-17 19:39 CET
+
+**Question:** the website part of the old transcript is done; continue with the rest of the unfinished work.
+
+**Answer:** Certificate renewal and the three Wave 3 gaps (registry digest, session limit, alias grants on disk) are
+built, tested and pushed to `wave3-mesh`. Renewal and messaging were also run between two separate machines. A mesh made
+with 2.0.0 stops linking 90 days after it was made unless its machines are upgraded first, so this should be released
+before 9 March 2027. Next: a pull request, then a release. Wave 4, the recorded messaging runs and the three missed
+performance targets are still open.
+
 ## 2026-12-17 17:25 CET
 
 **Question:** read the transcript of the earlier sessions and work out where progress stopped.

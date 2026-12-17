@@ -232,12 +232,6 @@ func (m *Mesh) watchRelayedRegistries(ctx context.Context) {
 	}
 }
 
-func (rr *relayedRegistries) snapshotSeen(machine string) regVersion {
-	rr.mu.Lock()
-	defer rr.mu.Unlock()
-	return rr.seen[machine]
-}
-
 func (rr *relayedRegistries) appliedCount() int {
 	rr.mu.Lock()
 	defer rr.mu.Unlock()

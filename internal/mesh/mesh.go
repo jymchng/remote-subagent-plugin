@@ -311,6 +311,7 @@ func (m *Mesh) Close() {
 	}
 	m.mu.Unlock()
 	m.gmu.Lock() // no goRun can Add after this point (closed is set)
+	//lint:ignore SA2001 taking the lock waits for a goRun that is already past its closed check
 	m.gmu.Unlock()
 	m.wg.Wait()
 }
