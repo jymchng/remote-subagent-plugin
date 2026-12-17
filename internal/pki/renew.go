@@ -108,8 +108,11 @@ func (m *Mesh) HandleRenew(body []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := m.recordIssued(machine, SerialHex(c.SerialNumber)); err != nil {
-		return nil, err
+	// The old serial too: version 2.0.0 issued certificates without recording them.
+	for _, n := range []*x509.Certificate{old, c} {
+		if err := m.recordIssued(machine, SerialHex(n.SerialNumber)); err != nil {
+			return nil, err
+		}
 	}
 	// `rsap mesh revoke` is another process. It stores its list and then re-reads the issued serials;
 	// this records the serial and then re-reads the list. One of the two always sees the other.

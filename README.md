@@ -102,6 +102,8 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
 - Three performance targets were missed, measured on a shared, heavily loaded host: spool appends (3.2 to 4.6k/s
   against 10k/s), control-message latency while the link is saturated (p99 about 100 ms against 20 ms), and link
   throughput (82k frames/s against 200k/s). Not re-measured on a quiet host. Details: [prds/WAVE2.md](prds/WAVE2.md).
+- Machine certificates last 90 days. Version 2.0.0 does not renew them, so a mesh made with it stops linking after 90
+  days; later versions renew after 60 while the founder (the machine that made the mesh) is reachable.
 - Claude Code drops cross-session messages sent faster than about one per second, so a sender must pace itself.
 - No independent security review yet.
 

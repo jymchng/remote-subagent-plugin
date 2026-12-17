@@ -2,6 +2,7 @@ package pki
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -102,6 +103,9 @@ func TestRenewalRefusals(t *testing.T) {
 func TestRevokeListsEveryCertificateStillValid(t *testing.T) {
 	m, c := newMesh(t, "alpha")
 	b := joinedIdentity(t, m, c, "beta")
+	if err := os.Remove(m.issuedPath()); err != nil { // as if beta had joined under 2.0.0, which kept no record
+		t.Fatal(err)
+	}
 	old := &Identity{MeshID: b.MeshID, Machine: "beta", key: b.key, leaf: newLeaf(b.cert()), ca: b.ca, Now: b.Now}
 	c.t = t0.Add(61 * day)
 	if err := renew(t, m, b); err != nil {

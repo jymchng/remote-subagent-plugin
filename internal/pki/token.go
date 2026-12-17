@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -207,7 +208,9 @@ func (m *Mesh) recordIssued(machine, serial string) error {
 	if err != nil {
 		return err
 	}
-	cur[machine] = append(cur[machine], serial)
+	if !slices.Contains(cur[machine], serial) {
+		cur[machine] = append(cur[machine], serial)
+	}
 	b, _ := json.Marshal(cur)
 	return writeFileAtomic(m.issuedPath(), b, 0o600)
 }

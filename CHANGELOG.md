@@ -5,6 +5,16 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added (certificates)
+- **Automatic certificate renewal (P04-R5).** Machine certificates last 90 days and nothing replaced them, so a mesh
+  stopped linking 90 days after it was made. The daemon now renews its own certificate after 60 days: the founder
+  signs for itself, the others ask it directly or through a neighbour. No restart. `rsap status` and `rsap mesh ls`
+  show the expiry and why a renewal failed. Every machine, the founder included, needs this version before its
+  certificate expires. One that expired needs a new join (`rsap mesh token` on the founder, then
+  `rsap mesh join <token> --replace`).
+- `rsap mesh revoke` lists every certificate issued to the machine, not only the newest: after a renewal the previous
+  one is still valid for a month.
+
 ### Added (website)
 - **A site in `website/`.** Next.js (App Router), Tailwind CSS v4 and shadcn/ui, with a few CPNUI
   components (`navigation-header`, `copy-button`, `agent-presence-indicator`) themed to the site.
@@ -41,7 +51,10 @@ All notable changes to RSAP are recorded here. Format:
 - **Signed relayed registry frames:** the origin signs each frame; a relayed frame is applied only if its certificate
   chains to the mesh CA, names the machine and is not revoked, so a relay cannot forge another machine's sessions.
 - **Registry persistence** (`~/.rsap/registry.db`: own entities, tombstones, clock; a corrupt file is moved aside)
-  and **digest anti-entropy** (one hash per machine on the heartbeat; a pull only when it differs).
+  and **digest anti-entropy**: a two-level Merkle tree per machine. The heartbeat carries the root; when it differs,
+  only the buckets that differ are sent, and the rebuilt frame must still carry the owner's signature.
+- **Session limit:** a spawn is refused with `registry_full` once the mesh holds 20,000 sessions (`RSAP_MAX_ENTITIES`).
+- Alias grants survive a daemon restart (`~/.rsap/alias-grants.json`).
 - **Inventory gossip.** `--machine auto` and `--tag` place on the gossiped inventory instead of one RPC per spawn.
   Machine tags come from `RSAP_TAGS` (comma-separated).
 - `@all` and `@machine:<name>` reach sessions on other machines; a line to `@rsap` returns the machine table.
@@ -58,8 +71,7 @@ All notable changes to RSAP are recorded here. Format:
   declared the machine dead.
 
 ### Not built
-- A Merkle tree (P07-R2 asks for a "Merkle-ish digest per machine"; one hash per machine is used), relay paths beyond
-  two (P06-R11 specifies one hop), replay protection beyond `(Epoch, Seq)`, `max_entities`. See `prds/WAVE3.md`.
+- Relay paths beyond two (P06-R11 specifies one hop) and replay protection beyond `(Epoch, Seq)`. See `prds/WAVE3.md`.
 
 ## [2.0.0] - 2026-12-09
 

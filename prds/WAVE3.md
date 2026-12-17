@@ -16,7 +16,10 @@ Any machine reaches any other. A joiner needs only one seed.
 | Relay of registry | A machine forwards another machine's registry frame tagged `(Epoch, Seq)`; applied only if strictly newer, which also stops loops; refused for ourselves, the sender, revoked, unknown or directly linked machines, and for machines that said `left` or are `dead`. **Signed:** the origin signs each frame with its mesh key and sends its certificate; a relayed frame is applied only if the certificate chains to the mesh CA, names the frame's machine, is not revoked (name or serial) and the signature verifies, so a relay cannot alter or invent another machine's sessions. | `internal/mesh/regrelay.go`, `internal/pki/sign.go` |
 | Relay of RPCs | Spawn, stop and inventory go through up to **two** relays when there is no direct link (the frame carries its path: no repeated machine, no third relay, hops must match the path); the relays cannot change the body; `rpc.NotSent` stays accurate (`relay_unreachable` vs `relay_ambiguous`). | `internal/mesh/relayrpc.go` |
 | Registry persistence (P07-R8) | `~/.rsap/registry.db` (atomic, 0600) holds the machine's own entities, tombstones and the clock high-water mark; loaded before reconcile; a corrupt or foreign file is moved aside and the daemon starts empty. | `internal/registry/persist.go` |
-| Digest anti-entropy (P07-R2) | The heartbeat carries one hash per machine (over ID, UpdatedAt, status, alias); only a differing hash triggers a pull of that machine's frame. A flat hash, not a tree: one digest per machine means a difference costs one pull either way. | `internal/registry/digest.go`, `internal/mesh/regsync.go` |
+| Digest anti-entropy (P07-R2) | A two-level Merkle tree per machine: 64 buckets by entity ID and a root. The heartbeat carries one root per machine (over ID, UpdatedAt, status, alias). When roots differ the asker sends the bucket hashes of the owner's signed frame it holds, and only the differing buckets come back; it rebuilds the frame and checks the owner's signature, falling back to the whole frame. | `internal/registry/digest.go`, `internal/mesh/regsync.go` |
+| Certificate renewal (P04-R5) | After 60 of 90 days the daemon asks the founder, directly or through one neighbour, for a new certificate for the same key. The request carries the current certificate and a CSR signed with its key, so a carrier needs no trust. `revoke` lists every serial issued. | `internal/pki/renew.go`, `internal/mesh/certrenew.go`, `internal/daemon/certrenew.go` |
+| Session limit (P07-R10) | `registry_full` before `claude` starts, at 20,000 sessions in the mesh (`RSAP_MAX_ENTITIES`), counting spawns in progress on that machine. | `internal/spawn/spawn.go` |
+| Alias grants on disk | Written to `alias-grants.json` before the reply, restored at start, dropped after two minutes. | `internal/mesh/aliasquorum.go` |
 | Revocation | `rsap mesh revoke\|unrevoke`, a CA-signed list of names and certificate serials gossiped mesh-wide. Links to a revoked machine are closed and refused, and its old certificate is rejected by serial even after the name rejoins. | `internal/pki/revoke.go`, `internal/mesh/revoke.go` |
 | `--replace` | `rsap mesh token --replace <machine>` lifts the name block for one token (only for a revoked machine); `rsap mesh join <token> --replace` moves the old identity aside. The old machine's sessions are `orphaned` in every registry until the new incarnation announces its own. | `internal/pki`, `internal/cli/mesh.go` |
 | Inventory gossip, `--machine auto` | The inventory record rides in gossip; placement uses the cache (fresh < 10 s, stale > 20 s) and makes no RPC while gossip is fresh. Tags: `RSAP_TAGS`. | `internal/daemon/meshspawn.go` |
@@ -24,15 +27,10 @@ Any machine reaches any other. A joiner needs only one seed.
 
 ## Not built, and why (each checked against the PRD text)
 
-- **A Merkle *tree* over a machine's entities.** P07-R2 asks for "a Merkle-ish digest per machine"; one hash per
-  machine is that. A tree pays off only when one machine holds many thousands of entities.
 - **Relay paths of more than two relays.** P06-R11 specifies one relay hop and "No multi-hop routing"; RSAP goes
   one step further (two relays for RPCs, one for messages), so deeper paths are out of scope.
 - **Replay protection for signed relayed frames beyond `(Epoch, Seq)`.** No PRD requires it (PRD-22 asks only that a
   replayed join token fail, which it does). A signed frame cannot be altered; an old one is dropped as older.
-- **`max_entities` (P07-R10).** Not enforced; it belongs with the hardening work (Wave 4).
-- **Persisted alias grants.** Reservation grants live in memory; a member that restarts forgets them, and the next
-  round re-asks.
 
 ## Evidence
 
