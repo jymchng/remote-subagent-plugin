@@ -2,6 +2,17 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-17 17:25 CET
+
+**Question:** read the transcript of the earlier sessions and work out where progress stopped.
+
+**Answer:** Work stopped while closing the last three Wave 3 gaps: a Merkle digest per machine (P07-R2), the
+`max_entities` cap (P07-R10) and alias grants that survive a restart. The agent doing them failed on an API billing
+error, and none of the three is in the code. The sessions then moved on to the website. Before that, Wave 3 had passed
+its live run and the full race-detector suite. Also open: machine certificates last 90 days and automatic renewal
+(P04-R5) is not built or mentioned in the README's limits; the three missed Wave 2 performance targets; the recorded
+messaging runs planned for 2.1.0; Wave 4. Suggested order: the three gaps, certificate renewal, then a pull request.
+
 ## 2026-12-17 17:24 CET
 
 **Question:** where does the repository stand; copy the working rules from another project's `AGENTS.md`; then go-ahead
