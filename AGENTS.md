@@ -150,6 +150,7 @@ Verified against Claude Code 2.1.337 to 2.1.339:
 - `bash tests/install_test.sh`, `tests/launcher_test.sh`, `tests/readme_test.sh` (runs the README's install, join,
   upgrade and uninstall commands against a local release of the checkout), `tests/pii_test.sh` (no names, emails,
   hostnames, home paths or keys in tracked files).
-- Live runs use Claude Code against a gateway at `$GATEWAY` (default `http://localhost:4000`) with model
-  `gpt-6-luna`: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`, `tests/w2_shortener.sh`.
+- **Always test against the gateway at `http://localhost:4000` with model `gpt-6-luna`** (owner instruction,
+  2026-12-17). Every test that needs a model uses these two, never another endpoint or model.
+- Live runs use Claude Code against that gateway (`$GATEWAY` and `$MODEL` default to it): `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`, `tests/w2_shortener.sh`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
