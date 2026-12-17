@@ -71,6 +71,10 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 
 These rules apply to every human or AI contributor, including subagents.
 
+**Read and obey [PRIVATE_RULES.md](PRIVATE_RULES.md) as well**, before you start work. It is ignored by Git, so it
+exists only in the owner's main checkout (a new worktree does not have it: read it there). Never commit it or quote
+it in a tracked file.
+
 ### Git and worktrees
 
 - Parallel work happens in **git worktrees**, one branch per implementer (for example `worktree-agent-<id>`). Two
@@ -150,13 +154,6 @@ Verified against Claude Code 2.1.337 to 2.1.339:
 - `bash tests/install_test.sh`, `tests/launcher_test.sh`, `tests/readme_test.sh` (runs the README's install, join,
   upgrade and uninstall commands against a local release of the checkout), `tests/pii_test.sh` (no names, emails,
   hostnames, home paths or keys in tracked files).
-- **Always test against the gateway at `http://localhost:4000` with model `gpt-6-luna`** (owner instruction,
-  2026-12-17). Every test that needs a model uses these two, never another endpoint or model.
-- Live runs use Claude Code against that gateway (`$GATEWAY` and `$MODEL` default to it): `tests/w1_e2e.sh`,
-  `tests/w1_interactive.sh`, `tests/w2_e2e.sh`, `tests/w2_shortener.sh`.
-- **Use GitHub Codespaces to test** (owner instruction, 2026-12-17); `gh` is already authenticated on this machine.
-  They are real separate machines, so use them for anything that spans machines. A Codespace cannot reach this
-  machine's gateway by itself: forward it with `gh codespace ssh -c <name> -- -R 4000:localhost:4000`, so that
-  `http://localhost:4000` works there too. Codespaces cost money: delete the ones you created when the test ends
-  (`gh codespace delete -c <name>`), and never touch one you did not create.
+- Live runs use Claude Code against a gateway at `$GATEWAY` (default `http://localhost:4000`) with model
+  `gpt-6-luna`: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`, `tests/w2_shortener.sh`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
