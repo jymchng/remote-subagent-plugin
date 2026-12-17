@@ -12,7 +12,9 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
   the session limit by mistake; tests in `d5cc99b`). Wave 3 has no open in-scope item left.
 - **In flight:** nothing.
 - **Tests:** the full `go test -race ./...` passed before the last two small changes (recording old serials at renewal,
-  lint fixes); their packages were re-run after them. `go vet`, gofmt, staticcheck, govulncheck with the release
+  lint fixes). Re-running the mesh package after them failed about once in five runs on a busy machine: two tests read
+  a state before a closing link had settled. Both tests are fixed (72 repeats under load, then four clean runs of the
+  package). `go vet`, gofmt, staticcheck, govulncheck with the release
   toolchain, and the installer, launcher, README, personal-data and `tests/w3_e2e.sh` scripts pass. Run between two
   separate machines: 61-day-old certificates renewed over the link with no restart, and a real Claude session was
   started on the other machine and answered two messages.

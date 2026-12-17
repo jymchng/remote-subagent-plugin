@@ -96,9 +96,9 @@ func TestNoPathIsNotSent(t *testing.T) {
 
 // A relay that has no link to the target says so, and the origin reports NOT sent (nothing went on).
 func TestRelayWithoutLinkToTargetIsNotSent(t *testing.T) {
-	a, _, g, _ := chainRPC(t)
+	a, b, g, _ := chainRPC(t)
 	g.stop()
-	eventually(t, 10*time.Second, "beta lost gamma", func() bool { return len(a.m.Peers()) == 1 })
+	eventually(t, 10*time.Second, "beta lost gamma", func() bool { return len(b.m.Peers()) == 1 })
 	_, _, err := a.m.Call(context.Background(), "gamma", meshproto.KindInventory, nil)
 	if err == nil || !rpc.IsNotSent(err) {
 		t.Fatalf("want NotSent, got %v", err)

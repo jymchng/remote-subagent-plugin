@@ -278,9 +278,11 @@ func TestPartitionQueuesAndResumes(t *testing.T) {
 
 	b.stop() // beta goes away
 	eventually(t, 10*time.Second, "alpha notices", func() bool { return len(a.m.Peers()) == 0 })
-	if e, _ := a.reg.Get(to); e == nil || e.Status != entity.StatusUnreachable {
-		t.Fatalf("beta's entity must stay, marked unreachable: %+v", e)
-	}
+	// the link drops out of Peers a moment before its sessions are marked
+	eventually(t, 5*time.Second, "beta's entity stays, marked unreachable", func() bool {
+		e, _ := a.reg.Get(to)
+		return e != nil && e.Status == entity.StatusUnreachable
+	})
 	for i := 0; i < 50; i++ {
 		if res, d := a.m.Send(to, from, line(fmt.Sprintf("p-%03d", i), fmt.Sprintf("part-%03d", i)), 0); res != ResultQueued {
 			t.Fatalf("send while away: %s %s", res, d)
