@@ -79,6 +79,12 @@ type Config struct {
 
 	MinVersion string // oldest supported Claude Code, default "2.1.332" (oldest recorded bg session)
 
+	// AliasQuorum, when set, runs after the alias is reserved locally and before claude is started:
+	// it asks the other members to hold the alias too (PRD-07 P07-R4, D18). A non-nil error refuses
+	// the spawn with alias_taken. AliasRelease undoes it when the spawn then fails.
+	AliasQuorum  func(ctx context.Context, alias string, id entity.ID) error
+	AliasRelease func(alias string, id entity.ID)
+
 	PollInterval time.Duration // transcript / file polling, default 150ms
 	AgentsTTL    time.Duration // `claude agents` cache, default 2s
 	StopTimeout  time.Duration // wait for a pid to be gone after `claude stop`, default 10s
@@ -335,6 +341,16 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 			s.reg.ReleaseAlias(req.Alias, pending)
 		}
 	}()
+	if s.cfg.AliasQuorum != nil && req.Alias != "" {
+		if qerr := s.cfg.AliasQuorum(ctx, req.Alias, pending); qerr != nil {
+			return res, newErr(CodeAliasTaken, "alias %q is already in use on another machine", req.Alias)
+		}
+		defer func() {
+			if err != nil && s.cfg.AliasRelease != nil {
+				s.cfg.AliasRelease(req.Alias, pending)
+			}
+		}()
+	}
 
 	if err := s.slots.acquire(ctx); err != nil {
 		return res, err

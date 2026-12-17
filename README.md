@@ -97,6 +97,8 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
 ## Known limits
 
 - Linux only (amd64, arm64); not tested on macOS or Windows.
+- Every machine links to every other, which suits a handful of machines. Messages, registry updates and spawn/stop
+  calls can go through up to two other machines when there is no direct link. Any mesh member is trusted.
 - Three performance targets were missed, measured on a shared, heavily loaded host: spool appends (3.2 to 4.6k/s
   against 10k/s), control-message latency while the link is saturated (p99 about 100 ms against 20 ms), and link
   throughput (82k frames/s against 200k/s). Not re-measured on a quiet host. Details: [prds/WAVE2.md](prds/WAVE2.md).

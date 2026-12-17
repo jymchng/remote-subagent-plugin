@@ -24,11 +24,12 @@ jobs:
         run: go test -race -count=1 ./...
       - name: shell tests (installer, launcher, README commands, no personal data)
         run: |
-          shellcheck -S warning scripts/*.sh tests/install_test.sh tests/launcher_test.sh tests/readme_test.sh tests/pii_test.sh
+          shellcheck -S warning scripts/*.sh tests/install_test.sh tests/launcher_test.sh tests/readme_test.sh tests/pii_test.sh tests/w3_e2e.sh
           bash tests/install_test.sh
           bash tests/launcher_test.sh
           bash tests/readme_test.sh
           bash tests/pii_test.sh
+          bash tests/w3_e2e.sh
       - name: staticcheck
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@latest

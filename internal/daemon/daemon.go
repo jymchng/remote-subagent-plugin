@@ -41,6 +41,8 @@ type Config struct {
 	SettingsFile string // passed to `claude --bg --settings`
 	WorkDir      string // default Home/work
 
+	Tags []string // operator tags of this machine; they ride in its inventory (`--tag`, `--machine auto`)
+
 	HookAddr string // loopback address for the PreToolUse hook, default 127.0.0.1:47318; "127.0.0.1:0" picks a port
 
 	Logger *slog.Logger
@@ -58,14 +60,15 @@ type Config struct {
 }
 
 // Paths derived from Home.
-func (c Config) AdminSocket() string { return filepath.Join(c.Home, "rsapd.sock") }
-func (c Config) PeersDir() string    { return filepath.Join(c.Home, "peers") }
-func (c Config) TokenFile() string   { return filepath.Join(c.Home, "hook.token") }
-func (c Config) PortFile() string    { return filepath.Join(c.Home, "hook.port") }
-func (c Config) PIDFile() string     { return filepath.Join(c.Home, "rsapd.pid") }
-func (c Config) MeshFile() string    { return filepath.Join(c.Home, "mesh.json") }
-func (c Config) SpoolDir() string    { return filepath.Join(c.Home, "spool") }
-func (c Config) DedupDir() string    { return filepath.Join(c.Home, "dedup") }
+func (c Config) AdminSocket() string  { return filepath.Join(c.Home, "rsapd.sock") }
+func (c Config) PeersDir() string     { return filepath.Join(c.Home, "peers") }
+func (c Config) TokenFile() string    { return filepath.Join(c.Home, "hook.token") }
+func (c Config) PortFile() string     { return filepath.Join(c.Home, "hook.port") }
+func (c Config) PIDFile() string      { return filepath.Join(c.Home, "rsapd.pid") }
+func (c Config) MeshFile() string     { return filepath.Join(c.Home, "mesh.json") }
+func (c Config) SpoolDir() string     { return filepath.Join(c.Home, "spool") }
+func (c Config) DedupDir() string     { return filepath.Join(c.Home, "dedup") }
+func (c Config) RegistryFile() string { return filepath.Join(c.Home, "registry.db") }
 
 // Daemon is a running instance. Create with New, start with Start, stop with Close.
 type Daemon struct {
@@ -93,6 +96,7 @@ type Daemon struct {
 	adminLn   net.Listener
 	token     []byte
 	cancel    context.CancelFunc
+	stopSave  func() // final registry save (P07-R8)
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	started   time.Time
@@ -121,10 +125,21 @@ func New(cfg Config) (*Daemon, error) {
 		return nil, err
 	}
 	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine)}
+	d.Registry.OnAliasRenamed = func(e entity.Entity, old string) { d.aliasRenamed(e, old) }
 
 	sc := spawn.Config{
 		Machine: cfg.Machine, Registry: d.Registry,
 		ClaudeBin: cfg.ClaudeBin, ClaudeHome: cfg.ClaudeHome, SettingsFile: cfg.SettingsFile, Cwd: cfg.WorkDir,
+	}
+	// P07-R4: a local spawn asks the other members to hold the alias before it starts the session.
+	// d.Mesh exists by the time a spawn runs; a machine outside a mesh skips the round.
+	sc.AliasQuorum = func(ctx context.Context, alias string, id entity.ID) error {
+		return d.aliasQuorum(ctx, alias, id)
+	}
+	sc.AliasRelease = func(alias string, id entity.ID) {
+		if d.Mesh != nil {
+			d.Mesh.ReleaseAliasGrants(alias, id)
+		}
 	}
 	if cfg.SpawnerConfig != nil {
 		cfg.SpawnerConfig(&sc)
@@ -136,7 +151,7 @@ func New(cfg Config) (*Daemon, error) {
 	d.Spawner = sp
 
 	d.Inventory = inventory.New(inventory.Config{
-		Name: cfg.Machine, WorkDir: cfg.WorkDir,
+		Name: cfg.Machine, WorkDir: cfg.WorkDir, Tags: cfg.Tags,
 		Sessions: d.sessionCounts,
 		Claude:   claudeVersion(cfg.ClaudeBin),
 	})
@@ -153,6 +168,9 @@ func New(cfg Config) (*Daemon, error) {
 		Registry: d.Registry, Machine: cfg.Machine,
 		PeerSocketFor: d.Peers.SocketFor,
 		Waker:         d.Spawner,
+		// @rsap: a session that sends to it gets the live machine table back (PRD-14 P14-R10)
+		Control:       func(ctx context.Context) string { return controlAdapter{d}.Machines(ctx) },
+		ControlSocket: filepath.Join(cfg.PeersDir(), "@rsap.sock"),
 	}
 	if err := d.openMesh(&rc); err != nil {
 		return nil, err
@@ -224,6 +242,12 @@ func (d *Daemon) Start(ctx context.Context) error {
 	if err := d.Peers.Start(ctx); err != nil {
 		return fmt.Errorf("daemon: peers: %w", err)
 	}
+	// P07-R8: restore this machine's own entities, tombstones and clock before reconciling with
+	// `claude agents`, which then marks what no longer exists. A bad file is moved aside, never fatal.
+	if err := d.Registry.Load(d.cfg.RegistryFile()); err != nil {
+		d.log.Warn("registry state not restored", "err", err)
+	}
+	d.stopSave = d.Registry.AutoSave(d.cfg.RegistryFile(), 500*time.Millisecond, func(err error) { d.log.Warn("registry save failed", "err", err) })
 	if _, err := d.Spawner.Reconcile(ctx); err != nil {
 		d.log.Warn("reconcile failed", "err", err)
 	}
@@ -274,6 +298,9 @@ func (d *Daemon) Token() []byte { return d.token }
 // Close stops everything. It is safe to call more than once.
 func (d *Daemon) Close() {
 	d.closeOnce.Do(func() {
+		if d.Mesh != nil {
+			d.Mesh.Leave() // before cancel: cancelling drops the links the announcement needs
+		}
 		if d.cancel != nil {
 			d.cancel()
 		}
@@ -288,6 +315,9 @@ func (d *Daemon) Close() {
 		d.wg.Wait()
 		if d.Mesh != nil {
 			d.Mesh.Close()
+		}
+		if d.stopSave != nil {
+			d.stopSave()
 		}
 		d.Peers.Close()
 		d.Router.Close()

@@ -1034,3 +1034,65 @@ func TestEnvelopeSenderIgnoresForeignFromPath(t *testing.T) {
 		t.Fatalf("from = %q: the sender must be the remote entity, not the local session whose path was claimed", m.From)
 	}
 }
+
+// P08-R10: @all and @machine:<name> reach entities on OTHER machines too: one mesh delivery per
+// remote entity (the line untouched), the sender is skipped, and the sender gets one aggregate.
+func TestBroadcastFansOutToOtherMachines(t *testing.T) {
+	var mu sync.Mutex
+	got := map[entity.ID]string{}
+	e := newEnv(t, func(c *Config) {
+		c.Remote = func(to, sender entity.Entity, line []byte, hops int) (Code, string) {
+			mu.Lock()
+			got[to.ID] = string(line)
+			mu.Unlock()
+			return Queued, ""
+		}
+	})
+	a := e.add(t, "aaaaaaaa", nil)
+	listen(t, e.add(t, "bbbbbbbb", nil).Socket) // same machine
+	for _, m := range []string{"m2", "m3"} {
+		rid, _ := entity.MakeID(m, "cccccccc")
+		e.reg.Put(entity.Entity{ID: rid, Machine: m, Role: entity.RoleBG, Status: entity.StatusIdle, Socket: "/" + m + "/s.sock"})
+	}
+	l := line("uds:"+a.Socket, "a", "hi all")
+	if r := e.send(t, "@machine:m2", l); r.Recipients != 1 || r.Result != Queued {
+		t.Fatalf("@machine:m2: %+v", r)
+	}
+	r := e.send(t, "@all", l)
+	if r.Recipients != 3 || r.Counts[Queued] != 2 || r.Counts[Delivered] != 1 {
+		t.Fatalf("@all: %+v", r)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, id := range []entity.ID{"m2/cccccccc", "m3/cccccccc"} {
+		if got[id] != string(l) {
+			t.Fatalf("%s: the line must reach the mesh untouched, got %q", id, got[id])
+		}
+	}
+}
+
+// PRD-14 P14-R10: a line sent to @rsap is answered with the machine table, as a message from the
+// @rsap socket to the sender; it is not forwarded to anyone else.
+func TestRsapReturnsMachineTable(t *testing.T) {
+	e := newEnv(t, func(c *Config) {
+		c.Control = func(context.Context) string { return "Machines: m1 m2" }
+		c.ControlSocket = "/peers/@rsap.sock"
+	})
+	a := e.add(t, "aaaaaaaa", nil)
+	sa := listen(t, a.Socket)
+	if r := e.send(t, "@rsap", line("uds:"+a.Socket, "a", "who is out there?")); r.Result != Delivered {
+		t.Fatalf("%+v", r)
+	}
+	m, err := wire.Parse(sa.next(t))
+	if err != nil || m.Body != "Machines: m1 m2" || m.From != "uds:/peers/@rsap.sock" {
+		t.Fatalf("%+v %v", m, err)
+	}
+}
+
+func TestRsapWithoutControlStaysUnknown(t *testing.T) {
+	e := newEnv(t, nil)
+	a := e.add(t, "aaaaaaaa", nil)
+	if r := e.send(t, "@rsap", line("uds:"+a.Socket, "a", "x")); r.Result != UnknownDestination {
+		t.Fatalf("%+v", r)
+	}
+}

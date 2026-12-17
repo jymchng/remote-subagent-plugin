@@ -4,6 +4,9 @@
     STRIP_UPSTREAM=https://openai-agt.wasmer.app python3 tools/stripproxy.py 4000
     ANTHROPIC_BASE_URL=http://127.0.0.1:4000 ANTHROPIC_API_KEY=... claude --model gpt-6-luna
 
+STRIP_API_KEY=<key> makes the proxy send that key upstream whatever the client sent, so the key stays out of
+every client's settings.
+
 The test gateway answers 400 "Unsupported parameters: context_management, output_config, thinking, stop_sequences" to
 what Claude Code sends, and "Message role must be user or assistant" to the system-role messages it puts
 inside `messages`. This proxy deletes those top-level fields, folds system-role messages into the top-level
@@ -80,6 +83,10 @@ class H(http.server.BaseHTTPRequestHandler):
             tok = hdr[lower["authorization"]]
             if tok.lower().startswith("bearer "):
                 hdr["x-api-key"] = tok[7:].strip()
+        if os.environ.get("STRIP_API_KEY"):  # the real key lives only in this process, not in any client config
+            for k in [k for k in hdr if k.lower() in ("x-api-key", "authorization")]:
+                del hdr[k]
+            hdr["x-api-key"] = os.environ["STRIP_API_KEY"]
         hdr["Content-Length"] = str(len(body))
         cls = http.client.HTTPSConnection if UPSTREAM.scheme == "https" else http.client.HTTPConnection
         kw = {"context": ssl.create_default_context()} if UPSTREAM.scheme == "https" else {}

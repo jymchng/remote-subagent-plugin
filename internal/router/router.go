@@ -27,12 +27,13 @@
 // Authenticating the writer (SO_PEERCRED uid/pid against the entity's pid) belongs to the
 // peers package, which owns the accept loop; it could refuse lines before they get here.
 //
-// Not in W1: the durable spool and therefore the `queued` result (see Queued), the
-// inter-machine relay (an entity on another machine is reported unreachable), and the
-// @rsap control entity (reported unknown_destination).
+// Not in the router itself: the durable spool and therefore the `queued` result (see Queued) and the
+// inter-machine relay; both live in package mesh, which the router reaches through Config.Remote.
+// The @rsap control entity answers only when Config.Control is set.
 package router
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -137,6 +138,12 @@ type Config struct {
 	// message is in the durable spool), or UnknownDestination / Busy. nil means such entities are
 	// Unreachable, as in W1.
 	Remote func(to, sender entity.Entity, line []byte, hops int) (Code, string)
+	// Control answers a line sent to @rsap (PRD-03 P03-R4a, PRD-14 P14-R10): it returns the live
+	// machine table, which the router sends back to the sender as a cross-session message from
+	// ControlSocket (the path of the @rsap peer socket, so a reply to it lands here again). nil
+	// keeps @rsap unknown_destination.
+	Control       func(ctx context.Context) string
+	ControlSocket string
 }
 
 // Stats is a snapshot of the router's counters. Counts are per delivery attempt (a
@@ -433,6 +440,10 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 		r.reject(done, base, code, detail)
 		return
 	}
+	if strings.TrimSpace(dest) == "@rsap" && r.cfg.Control != nil {
+		r.replyControl(ctx, sender, base, done)
+		return
+	}
 	targets, bcast, code, detail := r.resolve(dest, sender)
 	if code != "" {
 		r.reject(done, base, code, detail)
@@ -476,6 +487,26 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 		}
 		r.dispatch(ctx, e, out, base, false, col.child)
 	}
+}
+
+// replyControl answers a line sent to @rsap with the machine table, as a message to the sender.
+func (r *Router) replyControl(ctx context.Context, sender entity.Entity, base Result, done func(Result)) {
+	if r.isRemote(sender) {
+		r.reject(done, base, UnknownDestination, "@rsap answers local senders only")
+		return
+	}
+	if !r.rl.take(sender.ID, 1) {
+		r.reject(done, withTo(base, sender.ID), Busy, "sender rate limit")
+		return
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode("<cross-session-message from=\"uds:" + r.cfg.ControlSocket + "\" from-name=\"rsap\">" +
+		r.cfg.Control(ctx) + "</cross-session-message>")
+	out := []byte(`{"msgV":1,"msg_id":"` + wire.NewMsgID() + `","type":"user","priority":"next","from":"uds:` +
+		r.cfg.ControlSocket + `","message":{"role":"user","content":` + string(bytes.TrimSpace(buf.Bytes())) + "}}\n")
+	r.dispatch(ctx, sender, out, base, false, done)
 }
 
 func (r *Router) isRemote(e entity.Entity) bool { return e.Machine != "" && e.Machine != r.cfg.Machine }

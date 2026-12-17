@@ -1,0 +1,211 @@
+package pki
+
+import (
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"os"
+	"path/filepath"
+	"sort"
+)
+
+// RevocationList is the CA-signed list of revoked machine names AND certificate serials (PRD-04
+// P04-R7). Version only grows; a daemon keeps the list with the highest valid version. A name
+// blocks the machine from joining or being dialled until unrevoke; a serial blocks one certificate
+// for good, so after `--replace` (P04-R8) the OLD certificate stays rejected even though the name
+// is in use again. Serials are lowercase hex.
+type RevocationList struct {
+	Version  int64    `json:"version"` // unix nanoseconds when signed
+	Machines []string `json:"machines"`
+	Serials  []string `json:"serials,omitempty"`
+	Sig      []byte   `json:"sig,omitempty"`
+}
+
+var (
+	ErrBadRevocation = errors.New("pki: revocation list signature does not verify")
+	ErrNoSigner      = errors.New("pki: only the founder (holder of the CA key) can change the revocation list")
+)
+
+func (l RevocationList) digest(meshID string) [32]byte {
+	ms := append([]string(nil), l.Machines...)
+	sort.Strings(ms)
+	if len(l.Serials) == 0 { // a list without serials keeps its v1 digest
+		b, _ := json.Marshal(struct {
+			Mesh     string   `json:"mesh"`
+			Version  int64    `json:"version"`
+			Machines []string `json:"machines"`
+		}{meshID, l.Version, ms})
+		return sha256.Sum256(append([]byte("rsap-revoke/1\n"), b...))
+	}
+	ss := append([]string(nil), l.Serials...)
+	sort.Strings(ss)
+	b, _ := json.Marshal(struct {
+		Mesh     string   `json:"mesh"`
+		Version  int64    `json:"version"`
+		Machines []string `json:"machines"`
+		Serials  []string `json:"serials"`
+	}{meshID, l.Version, ms, ss})
+	return sha256.Sum256(append([]byte("rsap-revoke/2\n"), b...))
+}
+
+// Has reports whether machine is on the list.
+func (l RevocationList) Has(machine string) bool {
+	for _, m := range l.Machines {
+		if m == machine {
+			return true
+		}
+	}
+	return false
+}
+
+// HasSerial reports whether the certificate serial (lowercase hex) is on the list.
+func (l RevocationList) HasSerial(serial string) bool {
+	for _, x := range l.Serials {
+		if x == serial {
+			return true
+		}
+	}
+	return false
+}
+
+// SerialHex is the lowercase hex form of a certificate serial, as listed.
+func SerialHex(n *big.Int) string { return n.Text(16) }
+
+// VerifyRevocations checks l against the mesh CA of this identity.
+func (i *Identity) VerifyRevocations(l RevocationList) error {
+	pub, ok := i.ca.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return ErrBadRevocation
+	}
+	d := l.digest(i.MeshID)
+	if !ecdsa.VerifyASN1(pub, d[:], l.Sig) {
+		return ErrBadRevocation
+	}
+	return nil
+}
+
+func (i *Identity) revokedPath() string { return filepath.Join(pkiDir(i.dir), "revoked.json") }
+
+// LoadRevocations reads the stored list; a missing file is an empty list. A list that does not
+// verify is ignored (treated as empty) rather than trusted.
+func (i *Identity) LoadRevocations() RevocationList {
+	b, err := os.ReadFile(i.revokedPath())
+	if err != nil {
+		return RevocationList{}
+	}
+	var l RevocationList
+	if json.Unmarshal(b, &l) != nil || i.VerifyRevocations(l) != nil {
+		return RevocationList{}
+	}
+	return l
+}
+
+// StoreRevocations verifies l and writes it if it is newer than the stored one. It reports
+// whether the stored list changed.
+func (i *Identity) StoreRevocations(l RevocationList) (bool, error) {
+	if err := i.VerifyRevocations(l); err != nil {
+		return false, err
+	}
+	if cur := i.LoadRevocations(); cur.Version >= l.Version {
+		return false, nil
+	}
+	b, _ := json.Marshal(l)
+	return true, writeFileAtomic(i.revokedPath(), b, 0o644)
+}
+
+func (m *Mesh) sign(machines, serials []string) (RevocationList, error) {
+	cur := m.Self.LoadRevocations()
+	l := RevocationList{Version: m.now().UnixNano(), Machines: machines, Serials: serials}
+	if l.Version <= cur.Version {
+		l.Version = cur.Version + 1
+	}
+	d := l.digest(m.meshID)
+	sig, err := ecdsa.SignASN1(rand.Reader, m.caKey, d[:])
+	if err != nil {
+		return l, err
+	}
+	l.Sig = sig
+	return l, nil
+}
+
+// Revoke adds machine to the signed list and stores it. The founder itself cannot be revoked.
+func (m *Mesh) Revoke(machine string) (RevocationList, error) {
+	if !entityValid(machine) {
+		return RevocationList{}, ErrBadMachine
+	}
+	if machine == m.Self.Machine {
+		return RevocationList{}, fmt.Errorf("pki: %q is the founder and cannot be revoked", machine)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.Self.LoadRevocations()
+	serial := m.issuedSerial(machine)
+	if cur.Has(machine) && (serial == "" || cur.HasSerial(serial)) {
+		return cur, nil
+	}
+	machines, serials := cur.Machines, cur.Serials
+	if !cur.Has(machine) {
+		machines = append(append([]string(nil), machines...), machine)
+	}
+	if serial != "" && !cur.HasSerial(serial) {
+		serials = append(append([]string(nil), serials...), serial)
+	}
+	l, err := m.sign(machines, serials)
+	if err != nil {
+		return l, err
+	}
+	_, err = m.Self.StoreRevocations(l)
+	return l, err
+}
+
+// Unrevoke removes machine from the list so it may join (or be dialled) again.
+func (m *Mesh) Unrevoke(machine string) (RevocationList, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.Self.LoadRevocations()
+	if !cur.Has(machine) {
+		return cur, nil
+	}
+	var rest []string
+	for _, n := range cur.Machines {
+		if n != machine {
+			rest = append(rest, n)
+		}
+	}
+	l, err := m.sign(rest, cur.Serials) // serials stay: the old certificate is dead for good
+	if err != nil {
+		return l, err
+	}
+	_, err = m.Self.StoreRevocations(l)
+	return l, err
+}
+
+// Replace lifts the name block for `machine` so it can be joined again with a new certificate
+// (P04-R8). Its old certificate serial is on the list already (Revoke recorded it), so the old
+// certificate stays rejected. It is Unrevoke by another name that refuses a machine that was not
+// revoked, so `--replace` cannot be used to take over a live machine's name.
+func (m *Mesh) Replace(machine string) (RevocationList, error) {
+	m.mu.Lock()
+	cur := m.Self.LoadRevocations()
+	m.mu.Unlock()
+	if !cur.Has(machine) {
+		return cur, fmt.Errorf("pki: %q is not revoked; revoke it first (`rsap mesh revoke %s`)", machine, machine)
+	}
+	return m.Unrevoke(machine)
+}
+
+// issuedSerial is the serial of the newest certificate issued for machine (lowercase hex), or "".
+func (m *Mesh) issuedSerial(machine string) string {
+	if machine == m.Self.Machine {
+		return SerialHex(m.Self.Serial())
+	}
+	tf, err := m.readIssued()
+	if err != nil {
+		return ""
+	}
+	return tf[machine]
+}

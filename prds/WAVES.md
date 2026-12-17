@@ -67,6 +67,8 @@ The secure link and remote spawn, which matches the earlier version's capability
 
 ## Wave 3: The mesh
 
+Built. What was built, and what was left out and why: [WAVE3.md](WAVE3.md).
+
 Many-to-many.
 
 | Work | PRD |

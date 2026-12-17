@@ -70,9 +70,17 @@ func (m *Mesh) HandleJoin(req JoinRequest) (JoinResponse, error) {
 	if !tokenOK || !csrOK {
 		return reject, ErrJoinRejected
 	}
+	if m.Self.LoadRevocations().Has(req.Machine) { // P04-R7: a revoked name cannot rejoin until unrevoke
+		return reject, ErrJoinRejected
+	}
 	der, err := issueCert(m.Self.ca, m.caKey, pub, m.meshID, req.Machine, m.now())
 	if err != nil {
 		return reject, ErrJoinRejected
+	}
+	if leaf, perr := x509.ParseCertificate(der); perr == nil {
+		if err := m.recordIssued(req.Machine, SerialHex(leaf.SerialNumber)); err != nil {
+			return reject, ErrJoinRejected // without the record a later revoke could not name the serial
+		}
 	}
 	return JoinResponse{MeshID: m.meshID, CertPEM: encodeCert(der), CAPEM: encodeCert(m.Self.ca.Raw)}, nil
 }

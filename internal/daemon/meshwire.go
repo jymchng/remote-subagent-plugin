@@ -112,6 +112,22 @@ func (d *Daemon) buildMesh() error {
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",
 		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log,
 		Peers: peers, ListenAddr: listen,
+		Revocations: func() []byte {
+			l := d.Identity.LoadRevocations()
+			if l.Version == 0 {
+				return nil
+			}
+			b, _ := json.Marshal(l)
+			return b
+		},
+		StoreRevocations: func(raw []byte) (bool, error) {
+			var l pki.RevocationList
+			if err := json.Unmarshal(raw, &l); err != nil {
+				return false, err
+			}
+			return d.Identity.StoreRevocations(l)
+		},
+		SignFrame: d.Identity.SignFrame, VerifyFrame: d.Identity.VerifyFrame,
 		ClientTLS: d.Identity.ClientTLS, ServerTLS: d.Identity.ServerTLS(), PeerName: pki.PeerName,
 		Local: mesh.Local{
 			Deliver:   d.deliverLocal,

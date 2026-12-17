@@ -8,7 +8,11 @@
 // defined by internal/link. Switching bodies to protobuf later changes this package only.
 package meshproto
 
-import "github.com/jymchng/remote-subagent-plugin/internal/entity"
+import (
+	"encoding/json"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+)
 
 // Class is a traffic class on a link (PRD-06 P06-R3). Lower numbers are served first.
 type Class uint8
@@ -41,15 +45,24 @@ func (c Class) String() string {
 // Frame kinds. A request kind is answered by a frame with the same correlation id whose kind is
 // KindReply (success) or KindError.
 const (
-	KindHello     = "hello"     // ClassCtrl, both directions, first frame on a link
-	KindPing      = "ping"      // ClassCtrl, request/reply
-	KindRegistry  = "registry"  // ClassReg,  one-way: the sender's full set of its own entities
-	KindDeliver   = "deliver"   // ClassMsg,  request/reply: one message line for an entity on the receiver
-	KindSpawn     = "spawn"     // ClassRPC,  request/reply
-	KindStop      = "stop"      // ClassRPC,  request/reply
-	KindInventory = "inventory" // ClassRPC,  request/reply
-	KindReply     = "reply"
-	KindError     = "error"
+	KindHello         = "hello"          // ClassCtrl, both directions, first frame on a link
+	KindPing          = "ping"           // ClassCtrl, request/reply
+	KindGossip        = "gossip"         // ClassCtrl, one-way: the sender's address and the members it knows
+	KindProbe         = "probe"          // ClassCtrl, request/reply: SWIM direct probe (PRD-05 P05-R1)
+	KindProbeReq      = "probe_req"      // ClassCtrl, request/reply: probe Target on the asker's behalf (indirect probe)
+	KindSync          = "sync"           // ClassCtrl, request/reply: anti-entropy, both sides' member tables (P05-R9)
+	KindRegistry      = "registry"       // ClassReg,  one-way: the sender's full set of its own entities
+	KindRegDigest     = "regdigest"      // ClassReg, one-way: one hash per machine the sender holds entities for (anti-entropy)
+	KindRegPull       = "regpull"        // ClassReg, one-way: send me your current frames for these machines
+	KindRegistryRelay = "registry_relay" // ClassReg, one-way: another machine's registry frame, passed on by a common neighbour
+	KindDeliver       = "deliver"        // ClassMsg,  request/reply: one message line for an entity on the receiver
+	KindSpawn         = "spawn"          // ClassRPC,  request/reply
+	KindStop          = "stop"           // ClassRPC,  request/reply
+	KindInventory     = "inventory"      // ClassRPC,  request/reply
+	KindAliasReserve  = "alias_reserve"  // ClassReg,  request/reply: ask a member to hold an alias for an entity (PRD-07 P07-R4, D18)
+	KindRelayRPC      = "relay_rpc"      // ClassRPC,  request/reply: a spawn, stop or inventory request for a machine the sender has no link to
+	KindReply         = "reply"
+	KindError         = "error"
 )
 
 // ProtoMin and ProtoMax bound the protocol this build speaks (PRD-06 P06-R9).
@@ -73,8 +86,14 @@ type Hello struct {
 // W2 sends the full set on link up and after every change; deltas come with the mesh in W3.
 type Registry struct {
 	Machine  string          `json:"machine"`
-	Seq      uint64          `json:"seq"`      // increases with every send from one daemon run
-	Entities []entity.Entity `json:"entities"` // every entity the sender owns, Machine == sender
+	Seq      uint64          `json:"seq"`             // increases with every send from one daemon run
+	Epoch    int64           `json:"epoch,omitempty"` // unix nanos when the sender's daemon started; (Epoch, Seq) orders its frames across restarts
+	Inc      uint64          `json:"inc,omitempty"`   // the sender's entity incarnation (PRD-07 P07-R8); a lower one than already seen is a straggler
+	Entities []entity.Entity `json:"entities"`        // every entity the sender owns, Machine == sender
+	// Sig and Cert let a machine that receives this frame THROUGH a relay check it came from Machine:
+	// Sig is the origin's signature over the frame with Sig and Cert empty, Cert its mesh certificate.
+	Sig  []byte `json:"sig,omitempty"`
+	Cert []byte `json:"cert,omitempty"`
 }
 
 // Deliver asks the receiver to hand one Claude cross-session line to an entity it owns.
@@ -144,4 +163,111 @@ type InventoryReply struct {
 	Machine string `json:"machine"`
 	Line    string `json:"line"`
 	JSON    []byte `json:"json,omitempty"`
+}
+
+// Member states carried by gossip (PRD-05 P05-R4, the subset W3 uses).
+const (
+	MemberAlive = "alive"
+	MemberLeft  = "left" // graceful `rsap down`: its sessions stay as unreachable (D14)
+	// SWIM states (P05-R4). suspect: it did not answer a direct and k indirect probes. dead: it did
+	// not refute within the suspicion timeout.
+	MemberSuspect = "suspect"
+	MemberDead    = "dead"
+)
+
+// Member is one machine as the sender knows it. Addr is the host:port of its mesh listener.
+type Member struct {
+	Name  string `json:"name"`
+	Addr  string `json:"addr,omitempty"`
+	State string `json:"state,omitempty"` // "" means alive
+	Inc   uint64 `json:"inc,omitempty"`   // incarnation (P05-R4): the higher wins; a machine raises its own to refute
+}
+
+// Probe is the body of `probe` and `probe_req`. For `probe_req` Target is the machine to probe.
+// Suspect and Inc tell the probed machine that the prober holds it suspect (or dead) at Inc, so it
+// can refute by raising its incarnation.
+type Probe struct {
+	Target  string `json:"target,omitempty"`
+	Suspect bool   `json:"suspect,omitempty"`
+	Inc     uint64 `json:"inc,omitempty"`
+}
+
+// ProbeReply answers Probe. Inc is the probed machine's current incarnation.
+type ProbeReply struct {
+	OK  bool   `json:"ok"`
+	Inc uint64 `json:"inc,omitempty"`
+}
+
+// Gossip is sent on link up, whenever the sender learns a new member, and with the slow
+// heartbeat. Self is the sender's own entry; its Addr may carry an unspecified host ("0.0.0.0:7777"),
+// which the receiver completes with the address the link came from.
+type Gossip struct {
+	Self    Member   `json:"self"`
+	Members []Member `json:"members,omitempty"`
+	// Inv is the sender's own inventory record (PRD-15), refreshed with every heartbeat. Receivers
+	// stamp it with its arrival time, so a machine whose gossip stops goes stale (P13-R4).
+	Inv json.RawMessage `json:"inv,omitempty"`
+	// Revoked is the sender's CA-signed revocation list (pki.RevocationList as JSON), PRD-04 P04-R7.
+	Revoked json.RawMessage `json:"revoked,omitempty"`
+}
+
+// RelayRPC asks the receiver to forward one RPC request to Target over ITS direct link and return
+// the answer unchanged. Kind is one of KindSpawn, KindStop, KindInventory; Body is the request
+// body exactly as the origin would have sent it, and the relay never edits it. A relay does not
+// wrap again (it forwards over a direct link only), so Hops exists to refuse a frame that claims
+// to have crossed more machines than the mesh allows.
+type RelayRPC struct {
+	Origin string `json:"origin"`
+	Target string `json:"target"`
+	Kind   string `json:"kind"`
+	Body   []byte `json:"body,omitempty"`
+	// Hops is how many relays the request has already crossed; Path is every machine it has been
+	// through, origin first and the machine that sent it to the receiver last. A relay refuses a
+	// frame whose Path does not match the link, repeats a machine, or already holds the target.
+	Hops int      `json:"hops,omitempty"`
+	Path []string `json:"path,omitempty"`
+}
+
+// Error codes a relay answers with, so the origin knows whether anything left the relay.
+const (
+	// CodeRelayUnreachable: the relay has no live link to Target; NOTHING was sent onward.
+	CodeRelayUnreachable = "relay_unreachable"
+	// CodeRelayAmbiguous: the relay sent the request and lost the answer; it may have run.
+	CodeRelayAmbiguous = "relay_ambiguous"
+)
+
+// RelayedRegistry carries the registry frame of Reg.Machine through a machine that has a direct
+// link to it, to one that has not (PRD-07 P07-R2, W3). The receiver never trusts the wrapper for
+// ordering: it applies the frame only if (Reg.Epoch, Reg.Seq) is newer than what it has for that machine.
+type RelayedRegistry struct {
+	Reg  Registry `json:"reg"`
+	Hops int      `json:"hops,omitempty"`
+}
+
+// RegDigest is the slow-path registry heartbeat: Digests maps a machine name to the hash of the
+// entities the sender holds for it (registry.DigestOf). The sender's own entry covers its own entities.
+type RegDigest struct {
+	Machine string            `json:"machine"`
+	Digests map[string]string `json:"digests"`
+}
+
+// RegPull asks the receiver for its current registry frames for the named machines.
+type RegPull struct {
+	Machines []string `json:"machines"`
+}
+
+// AliasReserve asks a member to reserve Alias for entity ID (not stored yet) with a claim stamp from
+// the hybrid clock. The member grants unless it holds the alias for another entity with an earlier
+// claim, or has granted it to another claimant that has not yet confirmed or expired.
+type AliasReserve struct {
+	Alias  string    `json:"alias"`
+	ID     entity.ID `json:"id"`
+	Stamp  int64     `json:"stamp"`            // the claim's hybrid-clock stamp; the lowest (stamp, machine) wins
+	Cancel bool      `json:"cancel,omitempty"` // release a grant that was given earlier (the spawn failed or lost)
+}
+
+// AliasReserveReply answers AliasReserve. Holder names the entity that blocks the claim when Granted is false.
+type AliasReserveReply struct {
+	Granted bool      `json:"granted"`
+	Holder  entity.ID `json:"holder,omitempty"`
 }

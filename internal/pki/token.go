@@ -167,3 +167,33 @@ func (m *Mesh) consumeToken(secret []byte, commit bool) (bool, error) {
 	}
 	return hit >= 0, nil
 }
+
+// issued.json maps machine name -> serial (lowercase hex) of the newest certificate the founder
+// signed for it, so `revoke` can list the serial as well as the name (P04-R7).
+func (m *Mesh) issuedPath() string { return filepath.Join(pkiDir(m.dir), "issued.json") }
+
+func (m *Mesh) readIssued() (map[string]string, error) {
+	out := map[string]string{}
+	b, err := os.ReadFile(m.issuedPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, errors.New("pki: bad issued.json")
+	}
+	return out, nil
+}
+
+// recordIssued is called with m.mu held (HandleJoin).
+func (m *Mesh) recordIssued(machine, serial string) error {
+	cur, err := m.readIssued()
+	if err != nil {
+		return err
+	}
+	cur[machine] = serial
+	b, _ := json.Marshal(cur)
+	return writeFileAtomic(m.issuedPath(), b, 0o600)
+}

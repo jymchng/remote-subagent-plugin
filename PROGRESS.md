@@ -20,7 +20,7 @@ Decisions made with the user are recorded in `prds/DECISIONS.md` (D1 to D27).
 | W0 | Spikes and skeleton | Done (`prds/WAVE0.md`) |
 | W1 | One machine, `LocalClaudeSession` | Built; every exit criterion met (the hook/message latency targets were removed, 2026-12-09) |
 | W2 | Two machines: mTLS, link, spool, remote spawn | Built; exit criteria met with real Claude Code; **three performance targets missed** (`prds/WAVE2.md`) |
-| W3 | The mesh: gossip, replicated registry, any-to-any | Not started |
+| W3 | The mesh: gossip, SWIM, any-to-any, relay, revocation, persistence | Done; the exit run (four pairings, alias race) passed with real Claude sessions (`evidences/w3-claude-e2e.log`) |
 | W4 | Hardening: simulation, load tests, observability, security review | Not started |
 | W5 | Release and installer | Done for `v2.0.0-rc2`; the Python version was deleted, not migrated |
 
@@ -101,13 +101,12 @@ and `rsap spawn remote`. Verified against real Claude Code with two real daemons
 10k/s target), link CTRL latency under a saturated message class (p99 about 100 ms vs 20 ms), link throughput
 (82k one-way frames/s vs 200k/s). **Finding:** Claude Code drops cross-session messages that arrive faster
 than about 1/s (a plain session with no mesh kept 42 of 200), so delivery to the socket is all RSAP can
-guarantee. Not done: renewal, revocation, SWIM, relay, alias quorum (W3); regenerated screenshots.
+guarantee. Not done: certificate renewal; regenerated screenshots; wider messaging runs (2.1.0).
 
 ## What to do next
 
-1. **Wave 3** (`prds/WAVES.md`): SWIM membership, replicated registry, any-to-any routing, `--machine
-   auto` with gossiped inventory, `@rsap`/`@all`/`@machine`, revocation. Decide first what to do about
-   Wave 2's three missed performance targets (see `prds/WAVE2.md`).
+1. **Wave 4** (`prds/WAVES.md`): hardening. Decide first what to do about Wave 2's three missed
+   performance targets (see `prds/WAVE2.md`).
 2. Run the messaging rounds again with recordings (they were tested, not recorded).
 
 ## Where to look

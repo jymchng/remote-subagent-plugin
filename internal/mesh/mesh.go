@@ -1,10 +1,11 @@
-// Package mesh is the W2 two-machine layer: it keeps mTLS links to the peers named in a static
-// peer list (PRD-05 P05-R3, no gossip yet), exchanges registries over them, carries SendMessage
-// lines to entities on other machines through the durable spool (PRD-09), and runs the spawn,
-// stop and inventory RPCs (PRD-13).
+// Package mesh keeps the mTLS links between machines (PRD-05, PRD-06): it finds members by gossip
+// (gossip.go), exchanges registries, carries SendMessage lines to entities on other machines through
+// the durable spool (PRD-09), relays through a third machine when there is no direct link
+// (relay.go), enforces the signed revocation list (revoke.go), and runs the spawn, stop and
+// inventory RPCs (PRD-13).
 //
-// What it does NOT do (W3): SWIM membership, relay through a third machine, alias quorum,
-// revocation. With more than two machines it works as a full mesh of statically listed peers.
+// Failure detection is SWIM (swim.go); registries replicate directly and through relays
+// (regrelay.go). What is not built is listed in prds/WAVE3.md.
 package mesh
 
 import (
@@ -68,6 +69,36 @@ type Config struct {
 	// Peers are dialled and kept up (Maintain). Peers that dial US need no entry here.
 	Peers []Peer
 
+	// Advertise is the host:port other machines should dial to reach us. Empty: the listener's
+	// own address, with an unspecified host completed by whoever receives it from the link.
+	Advertise string
+
+	// Revocations returns the stored CA-signed revocation list as JSON (nil: none) and
+	// StoreRevocations verifies and stores a list received from a peer, reporting whether it
+	// was newer (P04-R7). RevokePoll is how often the stored list is re-read (default 1 s).
+	Revocations      func() []byte
+	StoreRevocations func(raw []byte) (changed bool, err error)
+	RevokePoll       time.Duration
+
+	// SignFrame signs a registry frame as this machine and VerifyFrame checks one that came through a
+	// relay (pki.Identity.SignFrame / VerifyFrame). A relayed registry frame is refused when
+	// VerifyFrame is nil: without it nobody could tell a relay from a liar.
+	SignFrame   func(payload []byte) (sig, cert []byte, err error)
+	VerifyFrame func(machine string, payload, sig, cert []byte) error
+
+	// NoGossipDial stops dialling machines learned by gossip (tests that need a partial mesh).
+	NoGossipDial bool
+
+	// SWIM failure detection (PRD-05 P05-R1, R6, R9, swim.go). Zero values take the PRD defaults:
+	// probe every 1 s, answer within 500 ms, 3 indirect probes (negative: none), suspicion 5 s
+	// times log2(members), dead machines kept 24 h, full table sync with a random peer every 30 s.
+	ProbeInterval    time.Duration
+	ProbeTimeout     time.Duration
+	ProbeIndirect    int
+	SuspicionTimeout time.Duration
+	DeadTTL          time.Duration
+	AntiEntropyEvery time.Duration
+
 	// ListenAddr, when set, accepts links from other machines ("host:port", ":0" picks a port).
 	ListenAddr string
 
@@ -85,8 +116,11 @@ type Config struct {
 	RetryMax     time.Duration // cap, default 30 s
 	DeliverWait  time.Duration // how long one Deliver call may take, default 30 s
 	ExpireEvery  time.Duration // spool expiry sweep, default 1 min
-	RegistryEach time.Duration // re-send the registry at least this often, default 5 s
-	Now          func() time.Time
+	RegistryEach time.Duration // registry digest heartbeat period, default 5 s
+	// FullRegistryResend also re-sends the whole registry on every heartbeat, as W2 did. Off by
+	// default: the heartbeat is a digest and a differing machine is pulled (regsync.go).
+	FullRegistryResend bool
+	Now                func() time.Time
 }
 
 // Mesh owns the links. Create with New, run with Start, stop with Close.
@@ -97,13 +131,30 @@ type Mesh struct {
 	mu    sync.RWMutex
 	peers map[string]*peerState // by machine name
 
+	rmu        sync.Mutex
+	revSet     map[string]bool
+	revVersion int64
+
+	kmu        sync.Mutex
+	known      map[string]*member // learned by gossip (gossip.go)
+	invs       map[string]PeerInv // inventory records gossiped by each machine
+	staticAddr map[string]bool    // addresses of Config.Peers, which Maintain already dials
+	ctx        context.Context
+
 	ln     *link.Listener
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 	closed atomic.Bool
+	gmu    sync.Mutex  // orders goRun's wg.Add before Close's wg.Wait
+	alias  aliasBook   // grants given to claimants of an alias (aliasquorum.go)
+	left   atomic.Bool // the leave announcement has been sent
 
-	regSeq atomic.Uint64
-	notify chan struct{} // wakes the sender loop (spool append, link up)
+	regSeq  atomic.Uint64
+	swim    swimState
+	regsync regSync // digest anti-entropy counters and the test drop switch (regsync.go)
+	epoch   int64   // unix nanos at New: orders our registry frames across daemon restarts
+	rr      relayedRegistries
+	notify  chan struct{} // wakes the sender loop (spool append, link up)
 
 	stats Stats
 }
@@ -151,7 +202,7 @@ func New(cfg Config) (*Mesh, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	m := &Mesh{cfg: cfg, log: cfg.Logger, peers: map[string]*peerState{}, notify: make(chan struct{}, 1)}
+	m := &Mesh{epoch: time.Now().UnixNano(), cfg: cfg, log: cfg.Logger, peers: map[string]*peerState{}, known: map[string]*member{}, invs: map[string]PeerInv{}, staticAddr: map[string]bool{}, notify: make(chan struct{}, 1)}
 	return m, nil
 }
 
@@ -168,6 +219,12 @@ func (m *Mesh) linkOptions() link.Options {
 // Start opens the listener (if configured) and starts dialling the listed peers.
 func (m *Mesh) Start(ctx context.Context) error {
 	ctx, m.cancel = context.WithCancel(ctx)
+	m.kmu.Lock()
+	m.ctx = ctx
+	for _, p := range m.cfg.Peers {
+		m.staticAddr[p.Addr] = true
+	}
+	m.kmu.Unlock()
 	if m.cfg.ListenAddr != "" {
 		if m.cfg.ServerTLS == nil {
 			return errors.New("mesh: ListenAddr set without ServerTLS")
@@ -196,6 +253,14 @@ func (m *Mesh) Start(ctx context.Context) error {
 	m.goRun(func() { m.senderLoop(ctx) })
 	m.goRun(func() { m.housekeeping(ctx) })
 	m.goRun(func() { m.watchRegistry(ctx) })
+	m.goRun(func() { m.swimLoop(ctx) })
+	m.goRun(func() { m.watchRelayedRegistries(ctx) })
+	if m.cfg.Revocations != nil {
+		if m.cfg.RevokePoll <= 0 {
+			m.cfg.RevokePoll = time.Second
+		}
+		m.goRun(func() { m.revokeWatch(ctx.Done()) })
+	}
 	return nil
 }
 
@@ -208,7 +273,13 @@ func (m *Mesh) ListenAddr() string {
 }
 
 func (m *Mesh) goRun(f func()) {
+	m.gmu.Lock()
+	if m.closed.Load() { // Close is (or will be) in wg.Wait: Add now would race with it
+		m.gmu.Unlock()
+		return
+	}
 	m.wg.Add(1)
+	m.gmu.Unlock()
 	go func() { defer m.wg.Done(); f() }()
 }
 
@@ -217,6 +288,7 @@ func (m *Mesh) Close() {
 	if !m.closed.CompareAndSwap(false, true) {
 		return
 	}
+	m.announceLeave()
 	if m.cancel != nil {
 		m.cancel()
 	}
@@ -230,6 +302,8 @@ func (m *Mesh) Close() {
 		}
 	}
 	m.mu.Unlock()
+	m.gmu.Lock() // no goRun can Add after this point (closed is set)
+	m.gmu.Unlock()
 	m.wg.Wait()
 }
 
@@ -252,11 +326,25 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 		c.Close()
 		return
 	}
+	if m.IsRevoked(peer) { // P04-R7: a revoked machine gets no link
+		m.log.Warn("refusing link from revoked machine", "peer", peer)
+		c.Close()
+		return
+	}
+	c.Handle(meshproto.KindGossip, m.handleGossip(peer, c))
+	c.Handle(meshproto.KindProbe, m.handleProbe(peer))
+	c.Handle(meshproto.KindProbeReq, m.handleProbeReq(peer))
+	c.Handle(meshproto.KindSync, m.handleSync(peer, c))
 	c.Handle(meshproto.KindRegistry, m.handleRegistry(peer))
+	c.Handle(meshproto.KindRegDigest, m.handleRegDigest(peer, c))
+	c.Handle(meshproto.KindRegPull, m.handleRegPull(peer, c))
+	c.Handle(meshproto.KindRegistryRelay, m.handleRelayedRegistry(peer))
 	c.Handle(meshproto.KindDeliver, m.handleDeliver(peer))
 	c.Handle(meshproto.KindInventory, m.handleRPC(meshproto.KindInventory))
 	c.Handle(meshproto.KindSpawn, m.handleRPC(meshproto.KindSpawn))
 	c.Handle(meshproto.KindStop, m.handleRPC(meshproto.KindStop))
+	c.Handle(meshproto.KindRelayRPC, m.handleRelayRPC(peer))
+	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))
 
 	m.mu.Lock()
 	ps := m.peers[peer]
@@ -286,7 +374,9 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 	m.stats.LinksUp.Add(1)
 	m.log.Info("link up", "peer", peer, "inbound", inbound)
 
+	m.sendGossip(c)
 	m.sendRegistry(c)
+	m.sendRelayedCache(c)
 	m.wake()
 	m.goRun(func() {
 		select {
@@ -318,6 +408,10 @@ func (m *Mesh) linkDown(peer string, c *link.Conn) {
 	m.stats.LinksDown.Add(1)
 	m.log.Info("link down", "peer", peer, "err", c.Err())
 	// D14: its sessions keep running; we mark them unreachable and keep spooling.
+	if m.IsRevoked(peer) {
+		m.cfg.Registry.MarkMachine(peer, entity.StatusOrphaned) // P04-R8: not merely away
+		return
+	}
 	m.cfg.Registry.MarkMachine(peer, entity.StatusUnreachable)
 }
 
@@ -377,7 +471,12 @@ func (m *Mesh) ownEntities() []entity.Entity {
 }
 
 func (m *Mesh) sendRegistry(c *link.Conn) {
-	body, err := json.Marshal(meshproto.Registry{Machine: m.cfg.Machine, Seq: m.regSeq.Add(1), Entities: m.ownEntities()})
+	if m.swim.frozen.Load() {
+		return // tests: a hung daemon announces nothing
+	}
+	reg := meshproto.Registry{Machine: m.cfg.Machine, Epoch: m.epoch, Seq: m.regSeq.Add(1), Inc: m.cfg.Registry.Incarnation(), Entities: m.ownEntities()}
+	m.signRegistry(&reg)
+	body, err := json.Marshal(reg)
 	if err != nil {
 		return
 	}
@@ -409,14 +508,24 @@ func (m *Mesh) handleRegistry(peer string) link.Handler {
 		if r.Machine != peer { // a machine announces only for itself (the link proves who it is)
 			return nil, coded("forbidden", "registry for "+r.Machine+" from "+peer)
 		}
+		if m.regsync.drop.Load() {
+			return nil, nil // tests: a lost frame
+		}
 		for i := range r.Entities {
 			r.Entities[i].Machine = peer
 			if r.Entities[i].Status == entity.StatusUnreachable {
 				r.Entities[i].Status = entity.StatusIdle // its own view of itself is never "unreachable"
 			}
 		}
-		if c := m.cfg.Registry.ReplaceMachine(peer, r.Entities); len(c) > 0 {
-			m.log.Warn("alias conflict in registry from peer", "peer", peer, "entities", c)
+		// Handlers of one class run concurrently, so a frame the peer sent earlier can be handled
+		// after a newer one. Claim the version and apply under one lock: an older frame must never
+		// overwrite a newer one (the relayed path has the same (Epoch, Seq) rule).
+		if !m.noteDirectRegistry(peer, r, func() {
+			if c := m.cfg.Registry.ReplaceMachineInc(peer, r.Inc, r.Entities); len(c) > 0 {
+				m.log.Warn("alias conflict in registry from peer", "peer", peer, "entities", c)
+			}
+		}) {
+			return nil, nil
 		}
 		m.wake() // a destination that was unknown may have just appeared
 		return nil, nil
@@ -451,7 +560,10 @@ func (m *Mesh) watchRegistry(ctx context.Context) {
 				m.broadcastRegistry()
 			}
 		case <-t.C:
-			m.broadcastRegistry()
+			if m.cfg.FullRegistryResend {
+				m.broadcastRegistry()
+			}
+			m.broadcastDigest()
 		}
 	}
 }

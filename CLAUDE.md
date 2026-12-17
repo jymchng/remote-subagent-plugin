@@ -19,7 +19,7 @@
   run the real binary). Pre-release checks: `staticcheck ./...`, `govulncheck ./...`.
 - Install a build into a throwaway home to try it: `HOME=/tmp/h RSAP_HOME=/tmp/h/.rsap bash scripts/install.sh
   --yes --name test --no-service`, then `rsap down` and delete `/tmp/h`.
-- Live scripts against the gateway: `tests/w1_e2e.sh`, `tests/w2_e2e.sh` (model `gpt-6-luna`).
+- Live scripts against the gateway: `tests/w1_e2e.sh`, `tests/w2_e2e.sh` (model `gpt-6-luna`). `tests/w3_e2e.sh` needs no gateway.
 - Do not leave `/tmp/rsap-*` directories behind: `/tmp` is a RAM disk shared with other projects and the spawn
   guard fails tests when it is nearly full.
 - Releasing: bump `.claude-plugin/plugin.json`, merge, then `git tag -a vX.Y.Z` and push the tag. If the workflow

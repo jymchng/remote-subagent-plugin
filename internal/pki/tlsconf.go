@@ -65,7 +65,10 @@ func (i *Identity) ServerTLS() *tls.Config {
 	roots := i.pool()
 	c.VerifyConnection = func(cs tls.ConnectionState) error {
 		_, err := verifyMeshPeer(cs.PeerCertificates, roots, i.MeshID, "", x509.ExtKeyUsageClientAuth, i.now())
-		return err
+		if err != nil {
+			return err
+		}
+		return i.refuseRevokedSerial(cs)
 	}
 	return c
 }
@@ -83,7 +86,10 @@ func (i *Identity) ClientTLS(expectPeer string) *tls.Config {
 	roots := i.pool()
 	c.VerifyConnection = func(cs tls.ConnectionState) error {
 		_, err := verifyMeshPeer(cs.PeerCertificates, roots, i.MeshID, expectPeer, x509.ExtKeyUsageServerAuth, i.now())
-		return err
+		if err != nil {
+			return err
+		}
+		return i.refuseRevokedSerial(cs)
 	}
 	return c
 }
@@ -154,4 +160,20 @@ func JoinClientTLS(token Token) *tls.Config {
 			return err
 		},
 	}
+}
+
+// ErrCertRevoked is returned when a peer presents a certificate whose serial is on the signed
+// revocation list (P04-R7). It is checked on every handshake, so a replaced machine's OLD
+// certificate stays rejected after its name was joined again (P04-R8).
+var ErrCertRevoked = errors.New("pki: peer certificate is revoked")
+
+func (i *Identity) refuseRevokedSerial(cs tls.ConnectionState) error {
+	if len(cs.PeerCertificates) == 0 {
+		return nil
+	}
+	l := i.LoadRevocations()
+	if len(l.Serials) > 0 && l.HasSerial(SerialHex(cs.PeerCertificates[0].SerialNumber)) {
+		return ErrCertRevoked
+	}
+	return nil
 }
