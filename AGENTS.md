@@ -67,6 +67,58 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 - No personal data in the repository: no real names, email addresses, hostnames, home paths or API keys in code,
   tests, fixtures, docs or commit identities (use the GitHub handle and a `users.noreply.github.com` address).
 
+## Working rules (from the project owner)
+
+These rules apply to every human or AI contributor, including subagents.
+
+### Git and worktrees
+
+- Parallel work happens in **git worktrees**, one branch per implementer (for example `worktree-agent-<id>`). Two
+  implementers never own the same file at the same time.
+- Every agent and subagent **always commits and pushes often**: commit every logical step, work in progress
+  included, and push right after each commit, at least every ~15 minutes of work. Never leave work uncommitted or
+  unpushed while continuing. Implementers push their worktree branch: `git push -u origin HEAD` after the first
+  commit, then `git push` after every commit. Never force-push.
+- Implementers never push to or merge into `main`. The integration owner reviews each branch, merges it into
+  `main`, runs the full checks, and **commits and pushes `main` to the remote regularly**.
+- For every merge into `main`, the integration owner must:
+  1. Increment `version` in `.claude-plugin/plugin.json` to the next appropriate semantic version, and ensure the
+     corresponding `v<version>` tag does not exist.
+  2. Run the acceptance checks, commit the version increment on `main`, and push `main` to the remote.
+  3. Tag the resulting commit as `v<version>` and push that tag to `origin`. Never move or force-push an existing tag.
+  4. Check that `.github/workflows/release.yml` succeeds and publishes the GitHub release; investigate and report
+     any failure. The tag push triggers builds for Linux and macOS on amd64 and arm64.
+
+### Progress log
+
+- `PROGRESS.md` is the running progress log. Update it periodically (at least at every merge or milestone), commit
+  it, and push it to the remote.
+- Each entry gives the date and time, what landed (branches, commits), what is in flight, test results, and
+  blockers or decisions.
+
+### Answers to the owner
+
+- Every answer to the owner goes both in the chat and in `ANSWERS.md` at the repository root. Add a new entry at
+  the top with the date and time, the owner's question (quoted or briefly restated), and the answer as given in the
+  chat. Commit it and push it with the next push of `main`.
+- This applies to the integration owner, who talks to the owner. Subagents report to the integration owner, not to
+  `ANSWERS.md`.
+
+### Implementation agents
+
+- Implementation subagents run on the **Fable** model; when Fable is rate-limited they are relaunched on
+  **Opus 5.5**, taking over the stopped agent's worktree and branch. Research and review agents are not bound by
+  this rule.
+- Every implementation brief includes the git rules above and the acceptance checks below.
+
+### Acceptance checks
+
+- `gofmt -l .` prints nothing; `go vet ./...`, `go build ./...` and `go test ./...` pass.
+- Implementers test only what they changed: the packages of the files they changed, plus the end-to-end scripts of
+  their feature. They never run the full `go test ./...`, and they cancel any such long run. The integration owner
+  runs the full suite once when merging into `main`.
+- Implementers finish the job: a final report has no "left undone" list except explicit owner decisions.
+
 ## Facts about `claude --bg` that the code relies on
 
 Verified against Claude Code 2.1.337 to 2.1.339:
