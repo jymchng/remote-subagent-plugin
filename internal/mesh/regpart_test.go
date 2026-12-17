@@ -1,11 +1,14 @@
 package mesh
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 )
 
 func fill(n *node, count int) {
@@ -23,6 +26,7 @@ func TestRepairSendsOnlyTheDifferentBuckets(t *testing.T) {
 	eventually(t, 20*time.Second, "beta has all 300", func() bool { return b.reg.Snapshot().Len() == 300 && agree() })
 	time.Sleep(500 * time.Millisecond) // the last broadcast is in, so beta holds the newest frame
 
+	p0, e0 := b.m.regsync.parts.Load(), b.m.regsync.partEnt.Load()
 	b.m.regsync.drop.Store(true)
 	changed, _ := entity.MakeID("alpha", "00000007")
 	gone, _ := entity.MakeID("alpha", "00000008")
@@ -31,8 +35,9 @@ func TestRepairSendsOnlyTheDifferentBuckets(t *testing.T) {
 	}
 	a.reg.Remove(gone)
 	a.reg.Put(ent("alpha", "0000ffff", "new"))
-	time.Sleep(120 * time.Millisecond) // the broadcast (50 ms after the change) is lost
-	p0, e0 := b.m.regsync.parts.Load(), b.m.regsync.partEnt.Load()
+	// The broadcast is lost, however late it comes, because every frame is lost until a partial one has
+	// been put together and verified; the next heartbeat repeats the repair once the link is healthy.
+	eventually(t, 10*time.Second, "a partial frame verified", func() bool { return b.m.regsync.parts.Load() > p0 })
 	b.m.regsync.drop.Store(false)
 
 	eventually(t, 10*time.Second, "repaired", func() bool {
@@ -42,9 +47,6 @@ func TestRepairSendsOnlyTheDifferentBuckets(t *testing.T) {
 		return ok && e.Status == entity.StatusBusy && !still && added && agree()
 	})
 	parts, ents := b.m.regsync.parts.Load()-p0, b.m.regsync.partEnt.Load()-e0
-	if parts == 0 {
-		t.Fatal("repaired with a complete frame, not with the buckets that differ")
-	}
 	if ents > 60*parts {
 		t.Fatalf("%d entities in %d partial frames: not a small difference", ents, parts)
 	}
@@ -82,5 +84,41 @@ func TestPartThatDoesNotVerifyFallsBackToTheCompleteFrame(t *testing.T) {
 	})
 	if b.reg.Snapshot().Len() != 100 {
 		t.Fatal("a frame that does not verify changed the registry")
+	}
+}
+
+// A neighbour that answers with a doctored slice of another machine's frame must not be believed; the
+// honest slice must be.
+func TestDoctoredPartFromARelayIsRefused(t *testing.T) {
+	a, _, g := chainKnowingGamma(t)
+	for i := 0; i < 40; i++ {
+		_ = g.reg.Put(ent("gamma", fmt.Sprintf("%08x", i), fmt.Sprintf("g%d", i)))
+	}
+	eventually(t, 10*time.Second, "alpha holds gamma's sessions", func() bool { return a.reg.DigestFor("gamma") == g.reg.DigestFor("gamma") })
+	r := g.m.ownFrame()
+	victim := r.Entities[3]
+	bucket := registry.BucketOf(victim.ID)
+	slice := func(alias string) []byte {
+		p := r
+		p.Entities = nil
+		for _, e := range r.Entities {
+			if registry.BucketOf(e.ID) == bucket {
+				if e.ID == victim.ID {
+					e.Alias = alias
+				}
+				p.Entities = append(p.Entities, e)
+			}
+		}
+		return mustJSON(meshproto.RegistryPart{Reg: p, Buckets: []int{bucket}})
+	}
+	h := a.m.handleRegistryPart("beta", a.m.connTo("beta"))
+	before := a.m.regsync.parts.Load()
+	_, _ = h(context.Background(), slice("hijacked"))
+	if _, ok := a.reg.ByAlias("hijacked"); ok || a.m.regsync.parts.Load() != before {
+		t.Fatal("a doctored slice was applied")
+	}
+	_, _ = h(context.Background(), slice(victim.Alias))
+	if a.m.regsync.parts.Load() == before {
+		t.Fatal("the honest slice was refused")
 	}
 }
