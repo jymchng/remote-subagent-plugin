@@ -346,6 +346,7 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 	c.Handle(meshproto.KindRegistry, m.handleRegistry(peer))
 	c.Handle(meshproto.KindRegDigest, m.handleRegDigest(peer, c))
 	c.Handle(meshproto.KindRegPull, m.handleRegPull(peer, c))
+	c.Handle(meshproto.KindRegistryPart, m.handleRegistryPart(peer, c))
 	c.Handle(meshproto.KindRegistryRelay, m.handleRelayedRegistry(peer))
 	c.Handle(meshproto.KindDeliver, m.handleDeliver(peer))
 	c.Handle(meshproto.KindInventory, m.handleRPC(meshproto.KindInventory))
@@ -479,12 +480,21 @@ func (m *Mesh) ownEntities() []entity.Entity {
 	return out
 }
 
+// ownFrame is a new signed registry frame of this machine.
+func (m *Mesh) ownFrame() meshproto.Registry {
+	reg := meshproto.Registry{Machine: m.cfg.Machine, Epoch: m.epoch, Seq: m.regSeq.Add(1), Inc: m.cfg.Registry.Incarnation(), Entities: m.ownEntities()}
+	m.signRegistry(&reg)
+	return reg
+}
+
 func (m *Mesh) sendRegistry(c *link.Conn) {
 	if m.swim.frozen.Load() {
 		return // tests: a hung daemon announces nothing
 	}
-	reg := meshproto.Registry{Machine: m.cfg.Machine, Epoch: m.epoch, Seq: m.regSeq.Add(1), Inc: m.cfg.Registry.Incarnation(), Entities: m.ownEntities()}
-	m.signRegistry(&reg)
+	m.sendFrame(c, m.ownFrame())
+}
+
+func (m *Mesh) sendFrame(c *link.Conn, reg meshproto.Registry) {
 	body, err := json.Marshal(reg)
 	if err != nil {
 		return

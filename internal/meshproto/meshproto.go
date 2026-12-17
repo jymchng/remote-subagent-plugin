@@ -54,6 +54,7 @@ const (
 	KindRegistry      = "registry"       // ClassReg,  one-way: the sender's full set of its own entities
 	KindRegDigest     = "regdigest"      // ClassReg, one-way: one hash per machine the sender holds entities for (anti-entropy)
 	KindRegPull       = "regpull"        // ClassReg, one-way: send me your current frames for these machines
+	KindRegistryPart  = "registry_part"  // ClassReg, one-way: the buckets of a registry frame that differ from the copy the receiver holds
 	KindRegistryRelay = "registry_relay" // ClassReg, one-way: another machine's registry frame, passed on by a common neighbour
 	KindDeliver       = "deliver"        // ClassMsg,  request/reply: one message line for an entity on the receiver
 	KindSpawn         = "spawn"          // ClassRPC,  request/reply
@@ -262,6 +263,16 @@ type RegDigest struct {
 // RegPull asks the receiver for its current registry frames for the named machines.
 type RegPull struct {
 	Machines []string `json:"machines"`
+	// Have holds, for a machine whose frame the sender already has, the bucket hashes of that frame
+	// (registry.FrameBuckets), so the answer can leave out what is the same (PRD-07 P07-R2).
+	Have map[string][]string `json:"have,omitempty"`
+}
+
+// RegistryPart is a registry frame that carries only the entities in Buckets. The receiver completes
+// it from the older frame it holds; Reg.Sig covers the COMPLETE frame, so a wrong result is noticed.
+type RegistryPart struct {
+	Reg     Registry `json:"reg"`
+	Buckets []int    `json:"buckets"`
 }
 
 // AliasReserve asks a member to reserve Alias for entity ID (not stored yet) with a claim stamp from
