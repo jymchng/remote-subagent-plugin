@@ -117,7 +117,7 @@ func (d *Daemon) buildMesh() error {
 	cfg := mesh.Config{
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",
 		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log,
-		Peers: peers, ListenAddr: listen,
+		Peers: peers, ListenAddr: listen, GrantsFile: d.cfg.GrantsFile(),
 		Revocations: func() []byte {
 			l := d.Identity.LoadRevocations()
 			if l.Version == 0 {

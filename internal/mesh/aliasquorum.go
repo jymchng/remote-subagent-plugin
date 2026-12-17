@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"sync"
 	"time"
 
@@ -20,6 +21,9 @@ import (
 //   - its registry holds the alias for another entity (a live session or a local reservation), or
 //   - it has granted the alias to another claimant whose grant has not expired or been cancelled
 //     and whose claim (stamp, machine) is earlier than this one.
+//
+// Grants are kept in GrantsFile, written before the reply is sent: a member that restarts in the
+// middle of somebody's spawn must not hand the alias to a second claimant.
 //
 // Grants expire after GrantTTL if the claimant never confirms: a spawner that dies mid-round must
 // not hold an alias forever. The claimant confirms simply by registering the session (the alias is
@@ -61,12 +65,18 @@ func (m *Mesh) grantAlias(machine string, q meshproto.AliasReserve) meshproto.Al
 	if m.alias.grants == nil {
 		m.alias.grants = map[string]grant{}
 	}
+	for a, g := range m.alias.grants {
+		if !now.Before(g.until) {
+			delete(m.alias.grants, a)
+		}
+	}
 	if g, ok := m.alias.grants[q.Alias]; ok && now.Before(g.until) && g.id != q.ID {
 		if !claimEarlier(q.Stamp, machine, g.stamp, g.machine) {
 			return meshproto.AliasReserveReply{Holder: g.id}
 		}
 	}
 	m.alias.grants[q.Alias] = grant{id: q.ID, stamp: q.Stamp, machine: machine, until: now.Add(GrantTTL)}
+	m.saveGrants()
 	return meshproto.AliasReserveReply{Granted: true}
 }
 
@@ -75,6 +85,62 @@ func (m *Mesh) cancelAlias(q meshproto.AliasReserve) {
 	defer m.alias.mu.Unlock()
 	if g, ok := m.alias.grants[q.Alias]; ok && g.id == q.ID {
 		delete(m.alias.grants, q.Alias)
+		m.saveGrants()
+	}
+}
+
+// savedGrant is a grant as stored in GrantsFile.
+type savedGrant struct {
+	Alias   string    `json:"alias"`
+	ID      entity.ID `json:"id"`
+	Stamp   int64     `json:"stamp"`
+	Machine string    `json:"machine"`
+	Until   time.Time `json:"until"`
+}
+
+// saveGrants writes the grants atomically. Called with m.alias.mu held. A failure is logged and the
+// grant stands in memory: refusing every spawn because a disk is full would be worse.
+func (m *Mesh) saveGrants() {
+	if m.cfg.GrantsFile == "" {
+		return
+	}
+	out := make([]savedGrant, 0, len(m.alias.grants))
+	for a, g := range m.alias.grants {
+		out = append(out, savedGrant{a, g.id, g.stamp, g.machine, g.until})
+	}
+	b, _ := json.Marshal(out)
+	tmp := m.cfg.GrantsFile + ".tmp"
+	err := os.WriteFile(tmp, b, 0o600)
+	if err == nil {
+		err = os.Rename(tmp, m.cfg.GrantsFile)
+	}
+	if err != nil {
+		m.log.Warn("alias grants not saved", "err", err)
+	}
+}
+
+// loadGrants restores the unexpired grants. An unreadable file is ignored: grants last two minutes.
+func (m *Mesh) loadGrants() {
+	if m.cfg.GrantsFile == "" {
+		return
+	}
+	b, err := os.ReadFile(m.cfg.GrantsFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	var in []savedGrant
+	if err == nil {
+		err = json.Unmarshal(b, &in)
+	}
+	if err != nil {
+		m.log.Warn("alias grants not restored", "err", err)
+		return
+	}
+	m.alias.grants = map[string]grant{}
+	for _, g := range in {
+		if m.cfg.Now().Before(g.Until) {
+			m.alias.grants[g.Alias] = grant{id: g.ID, stamp: g.Stamp, machine: g.Machine, until: g.Until}
+		}
 	}
 }
 

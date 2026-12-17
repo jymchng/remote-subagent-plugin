@@ -44,6 +44,8 @@ type Config struct {
 
 	Tags []string // operator tags of this machine; they ride in its inventory (`--tag`, `--machine auto`)
 
+	MaxEntities int // refuse spawns once the registry holds this many sessions; 0 = spawn.DefaultMaxEntities
+
 	HookAddr string // loopback address for the PreToolUse hook, default 127.0.0.1:47318; "127.0.0.1:0" picks a port
 
 	Logger *slog.Logger
@@ -70,6 +72,7 @@ func (c Config) PIDFile() string      { return filepath.Join(c.Home, "rsapd.pid"
 func (c Config) MeshFile() string     { return filepath.Join(c.Home, "mesh.json") }
 func (c Config) SpoolDir() string     { return filepath.Join(c.Home, "spool") }
 func (c Config) DedupDir() string     { return filepath.Join(c.Home, "dedup") }
+func (c Config) GrantsFile() string   { return filepath.Join(c.Home, "alias-grants.json") }
 func (c Config) RegistryFile() string { return filepath.Join(c.Home, "registry.db") }
 
 // Daemon is a running instance. Create with New, start with Start, stop with Close.
@@ -133,7 +136,7 @@ func New(cfg Config) (*Daemon, error) {
 
 	sc := spawn.Config{
 		Machine: cfg.Machine, Registry: d.Registry,
-		ClaudeBin: cfg.ClaudeBin, ClaudeHome: cfg.ClaudeHome, SettingsFile: cfg.SettingsFile, Cwd: cfg.WorkDir,
+		ClaudeBin: cfg.ClaudeBin, ClaudeHome: cfg.ClaudeHome, SettingsFile: cfg.SettingsFile, Cwd: cfg.WorkDir, MaxEntities: cfg.MaxEntities,
 	}
 	// P07-R4: a local spawn asks the other members to hold the alias before it starts the session.
 	// d.Mesh exists by the time a spawn runs; a machine outside a mesh skips the round.

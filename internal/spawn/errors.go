@@ -18,6 +18,7 @@ const (
 	CodeAgentUnknown       Code = "agent_unknown"
 	CodeNotTrusted         Code = "not_trusted"
 	CodeResourceExhausted  Code = "resource_exhausted"
+	CodeRegistryFull       Code = "registry_full" // the registry holds MaxEntities sessions (PRD-07 P07-R10)
 
 	// Codes added beyond P11-R10 for failures that list does not cover.
 	CodeBadRequest     Code = "bad_request"     // invalid alias, empty prompt, missing cwd

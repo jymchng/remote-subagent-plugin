@@ -176,6 +176,7 @@ func daemonConfig() daemon.Config {
 		SettingsFile: settingsFile(),
 		HookAddr:     os.Getenv("RSAP_HOOK_ADDR"),
 		Tags:         splitTags(os.Getenv("RSAP_TAGS")),
+		MaxEntities:  maxEntities(os.Getenv("RSAP_MAX_ENTITIES")),
 	}
 }
 
@@ -435,6 +436,15 @@ func cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitGeneric
 	}
 	return ExitOK
+}
+
+// maxEntities reads RSAP_MAX_ENTITIES; anything but a positive number means the default (0).
+func maxEntities(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // splitTags reads RSAP_TAGS, a comma-separated list such as "gpu,fast".

@@ -89,6 +89,10 @@ type Config struct {
 	// SignRenewal answers a certificate renewal request; set only on the signer (pki.Mesh.HandleRenew).
 	SignRenewal func(req []byte) ([]byte, error)
 
+	// GrantsFile keeps the alias grants given to other machines across a restart (aliasquorum.go).
+	// Empty: memory only.
+	GrantsFile string
+
 	// NoGossipDial stops dialling machines learned by gossip (tests that need a partial mesh).
 	NoGossipDial bool
 
@@ -206,6 +210,7 @@ func New(cfg Config) (*Mesh, error) {
 		cfg.Now = time.Now
 	}
 	m := &Mesh{epoch: time.Now().UnixNano(), cfg: cfg, log: cfg.Logger, peers: map[string]*peerState{}, known: map[string]*member{}, invs: map[string]PeerInv{}, staticAddr: map[string]bool{}, notify: make(chan struct{}, 1)}
+	m.loadGrants()
 	return m, nil
 }
 
