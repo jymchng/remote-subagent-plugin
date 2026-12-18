@@ -463,7 +463,6 @@ type meshReply struct {
 		Up   bool   `json:"up"`
 		Left bool   `json:"left"`
 	} `json:"machines"`
-	Queued int `json:"queued"`
 }
 
 // allUp reports whether every running machine sees every other running machine as up.
@@ -506,20 +505,6 @@ func (o *orch) waitMesh(limit time.Duration) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("mesh not fully linked after %v", limit)
-}
-
-func (o *orch) queued() int {
-	n := 0
-	for _, m := range o.ms {
-		if m.daemon == nil {
-			continue
-		}
-		var r meshReply
-		if adminCall(m.admin, map[string]string{"op": "mesh"}, &r) == nil {
-			n += r.Queued
-		}
-	}
-	return n
 }
 
 func (o *orch) waitEntities(want int, limit time.Duration) error {

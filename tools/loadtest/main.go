@@ -34,11 +34,9 @@ func newFlags(name string) *flag.FlagSet {
 func main() {
 	if filepath.Base(os.Args[0]) == "claude" {
 		if len(os.Args) > 1 && os.Args[1] == "loadtest-host" {
-			if err := runHost(os.Args[2:]); err != nil {
-				fmt.Fprintln(os.Stderr, "session host:", err)
-				os.Exit(1)
-			}
-			return
+			err := runHost(os.Args[2:]) // serves until its listener fails
+			fmt.Fprintln(os.Stderr, "session host:", err)
+			os.Exit(1)
 		}
 		os.Exit(runStub(os.Args[1:]))
 	}
