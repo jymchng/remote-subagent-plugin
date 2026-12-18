@@ -282,7 +282,9 @@ func (m *Mesh) probeTarget(ctx context.Context, name string) {
 	p := meshproto.Probe{Suspect: st == meshproto.MemberSuspect || st == meshproto.MemberDead, Inc: inc}
 	if _, blocked := m.swim.blocked.Load(name); !blocked {
 		if c := m.connTo(name); c != nil {
+			t0 := time.Now()
 			if r, ok := m.probeConn(ctx, c, p); ok {
+				m.noteRTT(name, time.Since(t0))
 				m.probeAnswered(name, r.Inc)
 				return
 			}

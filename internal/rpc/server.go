@@ -20,6 +20,7 @@ package rpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 )
@@ -106,7 +108,25 @@ func NewServer(cfg ServerConfig) *Server {
 
 // HandleSpawn starts a [REMOTE] background session. body is a JSON meshproto.SpawnRequest; the
 // reply is a JSON meshproto.SpawnResponse.
-func (s *Server) HandleSpawn(ctx context.Context, body []byte) ([]byte, error) {
+func (s *Server) HandleSpawn(ctx context.Context, body []byte) (out []byte, err error) {
+	done := obs.SpawnStarted(string(entity.LabelRemote)) // PRD-18: counted on the machine that runs it
+	defer func() { done(errCode(err)) }()
+	return s.handleSpawn(ctx, body)
+}
+
+// errCode is the stable code of err for a metric label; "" for nil.
+func errCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	var ce interface{ ErrorCode() string }
+	if errors.As(err, &ce) && ce.ErrorCode() != "" {
+		return ce.ErrorCode()
+	}
+	return CodeInternal
+}
+
+func (s *Server) handleSpawn(ctx context.Context, body []byte) ([]byte, error) {
 	var req meshproto.SpawnRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, bad("malformed spawn request: %v", err)

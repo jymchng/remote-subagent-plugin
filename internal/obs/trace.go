@@ -95,7 +95,14 @@ func (t *Tracer) Emit(ev Event) {
 	if t == nil || !enabled.Load() {
 		return
 	}
-	now := time.Now()
+	t.EmitAt(time.Now(), ev)
+}
+
+// EmitAt records one event that happened at now (a time.Now() reading taken earlier).
+func (t *Tracer) EmitAt(now time.Time, ev Event) {
+	if t == nil || !enabled.Load() {
+		return
+	}
 	ev.TS, ev.MonoNS, ev.Machine = now, int64(now.Sub(t.start)), t.machine
 	t.mu.Lock()
 	t.ring[t.next] = ev

@@ -212,7 +212,9 @@ func (v *Vec[T]) With(vals ...string) *T {
 	return c
 }
 
-// each calls f for every child in a stable (sorted) order.
+// Each calls f for every child in a stable (sorted) order.
+func (v *Vec[T]) Each(f func(vals []string, c *T)) { v.each(f) }
+
 func (v *Vec[T]) each(f func(vals []string, c *T)) {
 	v.mu.RLock()
 	keys := append([]string(nil), v.order...)

@@ -12,6 +12,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/link"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
 	"github.com/jymchng/remote-subagent-plugin/internal/wire"
 )
@@ -50,16 +51,39 @@ func (m *Mesh) Send(to, from entity.ID, line []byte, hops int) (result, detail s
 	if msgID == "" {
 		msgID = wire.NewMsgID() // the line is not edited to carry it (P08-R12); the spool and dedup use it
 	}
+	// P18-R5: the message's trace starts here, at ingress to the mesh. It is recorded before the
+	// append so a sender worker that picks the message up at once finds it.
+	trace := ""
+	if m.cfg.Tracer != nil {
+		trace = obs.NewTraceID()
+		m.traces.set(msgID, trace)
+		m.emit(obs.Event{Name: obs.SpanIngress, TraceID: trace, MsgID: msgID, Entity: string(to), Peer: owner, Bytes: len(line)})
+	}
+	t0 := time.Now()
 	_, err := m.cfg.Spool.Append(spool.Message{MsgID: msgID, Dest: to, From: from, Line: line, Hops: hops})
+	spoolAppend.Since(t0)
 	switch {
 	case err == nil:
 	case errors.Is(err, spool.ErrQueueFull), errors.Is(err, spool.ErrDiskLow):
+		m.traceFail(msgID, trace, to, ResultQueueFull)
 		return ResultQueueFull, err.Error()
 	default:
+		m.traceFail(msgID, trace, to, "spool_error")
 		return ResultUnreachable, "spool: " + err.Error()
+	}
+	if trace != "" {
+		m.emit(obs.Event{Name: obs.SpanSpooled, TraceID: trace, MsgID: msgID, Entity: string(to), Peer: owner})
 	}
 	m.wake()
 	return ResultQueued, ""
+}
+
+func (m *Mesh) traceFail(msgID, trace string, to entity.ID, result string) {
+	if trace == "" {
+		return
+	}
+	m.traces.done(msgID)
+	m.emit(obs.Event{Name: obs.SpanSpooled, TraceID: trace, MsgID: msgID, Entity: string(to), Result: result})
 }
 
 // senderLoop drains the spool toward every peer. One goroutine per destination machine keeps a
@@ -177,52 +201,89 @@ func (m *Mesh) pendingFor(machine string, limit int) []spool.Message {
 // deliverOne sends one message and waits for the owner's answer. It returns true when the
 // message is finished with (delivered, or permanently undeliverable) and has left the spool.
 func (m *Mesh) deliverOne(ctx context.Context, c *link.Conn, msg spool.Message) bool {
-	body, err := json.Marshal(meshproto.Deliver{
+	trace := ""
+	if m.cfg.Tracer != nil {
+		trace = m.traces.get(msg.MsgID)
+	}
+	body, err := json.Marshal(deliverFrame{Deliver: meshproto.Deliver{
 		MsgID: msg.MsgID, Seq: msg.Seq, From: msg.From, To: msg.Dest, Hops: msg.Hops,
 		Line: msg.Line, Origin: m.cfg.Machine,
-	})
+	}, Trace: trace})
 	if err != nil {
 		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID) // cannot ever be sent
+		m.traces.done(msg.MsgID)
 		return true
+	}
+	peer := c.Peer().Machine
+	ev := obs.Event{TraceID: trace, MsgID: msg.MsgID, Entity: string(msg.Dest), Peer: peer}
+	if trace != "" {
+		ev.Name, ev.Bytes = obs.SpanLinkSent, len(msg.Line)
+		m.emit(ev)
+		ev.Bytes = 0
 	}
 	cctx, cancel := context.WithTimeout(ctx, m.cfg.DeliverWait)
 	defer cancel()
 	kind, reply, err := c.Call(cctx, meshproto.ClassMsg, meshproto.KindDeliver, body)
 	if err != nil {
+		m.traceRetry(ev, "link_error")
 		return false // link trouble: the message stays queued and is retried (at-least-once)
 	}
 	if kind == meshproto.KindError {
 		var eb meshproto.ErrorBody
 		_ = json.Unmarshal(reply, &eb)
-		m.log.Warn("deliver refused", "to", msg.Dest, "code", eb.Code, "msg", eb.Message)
+		m.log.Warn("deliver refused", "to", msg.Dest, "msg_id", msg.MsgID, "code", eb.Code, "err", eb.Message)
+		m.traceRetry(ev, "refused")
 		return false
 	}
 	var dr meshproto.DeliverReply
 	if err := json.Unmarshal(reply, &dr); err != nil {
+		m.traceRetry(ev, "bad_reply")
 		return false
 	}
 	switch dr.Result {
 	case ResultDelivered:
 		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
 		m.stats.Delivered.Add(1)
+		ev.Result = ResultDelivered
 		if dr.Dup {
 			m.stats.Duplicates.Add(1)
+			ev.Result = "duplicate"
 		}
+		m.traceAcked(ev)
 		return true
 	case ResultUnknownDestination:
 		// the entity is gone for good on the owner: drop, do not retry forever
 		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
 		m.log.Warn("message dropped: unknown destination", "to", msg.Dest, "msg_id", msg.MsgID)
+		ev.Result = ResultUnknownDestination
+		m.traceAcked(ev)
 		return true
 	default: // unreachable, busy, ...: transient, retry later
+		m.traceRetry(ev, dr.Result)
 		return false
+	}
+}
+
+func (m *Mesh) traceAcked(ev obs.Event) {
+	m.traces.done(ev.MsgID)
+	if ev.TraceID != "" {
+		ev.Name = obs.SpanAcked
+		m.emit(ev)
+	}
+}
+
+// traceRetry records an attempt that did not finish the message; it stays queued.
+func (m *Mesh) traceRetry(ev obs.Event, result string) {
+	if ev.TraceID != "" {
+		ev.Name, ev.Result = "retry", result
+		m.emit(ev)
 	}
 }
 
 // handleDeliver runs on the machine that owns the destination, or on a relay (relay.go).
 func (m *Mesh) handleDeliver(peer string) link.Handler {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
-		var d meshproto.Deliver
+		var d deliverFrame
 		if err := json.Unmarshal(body, &d); err != nil {
 			return nil, coded("bad_request", "deliver: "+err.Error())
 		}
@@ -239,7 +300,14 @@ func (m *Mesh) handleDeliver(peer string) link.Handler {
 		if machineOf(d.To) != m.cfg.Machine {
 			return m.relay(ctx, peer, d)
 		}
+		ev := obs.Event{TraceID: d.Trace, MsgID: d.MsgID, Entity: string(d.To), Peer: origin}
+		if m.cfg.Tracer != nil {
+			ev.Name, ev.Bytes = obs.SpanOwnerRecv, len(d.Line)
+			m.emit(ev)
+			ev.Bytes = 0
+		}
 		if _, ok := m.cfg.Registry.Get(d.To); !ok {
+			m.traceDelivered(ev, ResultUnknownDestination)
 			return reply(meshproto.DeliverReply{Result: ResultUnknownDestination})
 		}
 		// Duplicate filter (PRD-09 P09-R4), keyed by the origin so a path change does not
@@ -249,15 +317,24 @@ func (m *Mesh) handleDeliver(peer string) link.Handler {
 			return nil, coded("internal", "dedup: "+err.Error())
 		}
 		if st == spool.DedupDelivered {
+			m.traceDelivered(ev, "duplicate")
 			return reply(meshproto.DeliverReply{Result: ResultDelivered, Dup: true})
 		}
-		res, detail := m.cfg.Local.Deliver(ctx, d.To, d.Line, DeliverEnv{Hops: d.Hops, From: d.From, Origin: origin})
+		res, detail := m.cfg.Local.Deliver(ctx, d.To, d.Line, DeliverEnv{Hops: d.Hops, From: d.From, Origin: origin, Trace: d.Trace, MsgID: d.MsgID})
+		m.traceDelivered(ev, res)
 		if res == ResultDelivered {
 			if err := m.cfg.Dedup.Done(origin, d.MsgID); err != nil {
 				m.log.Warn("dedup done failed", "err", err)
 			}
 		}
 		return reply(meshproto.DeliverReply{Result: res, Detail: detail})
+	}
+}
+
+func (m *Mesh) traceDelivered(ev obs.Event, result string) {
+	if m.cfg.Tracer != nil {
+		ev.Name, ev.Result = obs.SpanDelivered, result
+		m.emit(ev)
 	}
 }
 
@@ -344,6 +421,9 @@ func (m *Mesh) Machines() []MachineInfo {
 	for i := range out {
 		if !out[i].Self {
 			out[i].Queued = m.queuedFor(out[i].Name)
+			if out[i].Up {
+				out[i].RTTMicros = m.RTT(out[i].Name).Microseconds()
+			}
 			out[i].Left = !out[i].Up && m.stateOf(out[i].Name) == meshproto.MemberLeft
 			out[i].Health = m.swimStateOf(out[i].Name)
 			if out[i].Health == meshproto.MemberLeft {
@@ -375,4 +455,6 @@ type MachineInfo struct {
 	Health  string    `json:"health,omitempty"` // "suspect" or "dead" (SWIM, P05-R4); "" when alive
 	Since   time.Time `json:"since,omitempty"`
 	Queued  int       `json:"queued"` // messages waiting in the spool for this machine
+	// RTTMicros is the last direct SWIM probe round trip in microseconds (0: not measured yet).
+	RTTMicros int64 `json:"rtt_us,omitempty"`
 }

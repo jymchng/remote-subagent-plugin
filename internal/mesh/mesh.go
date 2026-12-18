@@ -24,6 +24,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/link"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
@@ -53,6 +54,8 @@ type DeliverEnv struct {
 	Hops   int
 	From   entity.ID // sender, as the origin machine knows it
 	Origin string
+	Trace  string // trace ID the origin gave the message ("" from an older origin)
+	MsgID  string
 }
 
 // Config configures a Mesh.
@@ -128,6 +131,9 @@ type Config struct {
 	// default: the heartbeat is a digest and a differing machine is pulled (regsync.go).
 	FullRegistryResend bool
 	Now                func() time.Time
+
+	// Tracer records the span events of messages that cross machines (PRD-18 P18-R5); nil: none.
+	Tracer *obs.Tracer
 }
 
 // Mesh owns the links. Create with New, run with Start, stop with Close.
@@ -164,6 +170,10 @@ type Mesh struct {
 	notify  chan struct{} // wakes the sender loop (spool append, link up)
 
 	stats Stats
+
+	rtt    sync.Map    // peer -> time.Duration of the last direct probe (obs.go)
+	lnDown atomic.Bool // the listener was closed or stopped accepting
+	traces msgTraces   // msg_id -> trace ID of queued messages (obs.go)
 }
 
 // Stats are counters for status output and tests.
@@ -320,6 +330,9 @@ func (m *Mesh) acceptLoop(ctx context.Context) {
 	for {
 		c, err := m.ln.Accept(ctx)
 		if err != nil {
+			if ctx.Err() == nil {
+				m.lnDown.Store(true) // the listener died while the mesh runs: healthz reports it
+			}
 			return
 		}
 		m.linkUp(ctx, c, true)
@@ -356,6 +369,7 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 	c.Handle(meshproto.KindRelayRPC, m.handleRelayRPC(peer))
 	c.Handle(meshproto.KindCertRenew, m.handleCertRenew(peer))
 	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))
+	c.Handle(KindTrace, m.handleTrace())
 
 	m.mu.Lock()
 	ps := m.peers[peer]
@@ -598,6 +612,7 @@ func (m *Mesh) housekeeping(ctx context.Context) {
 		case <-t.C:
 			for _, dead := range m.cfg.Spool.Expire(m.cfg.Now()) {
 				m.log.Warn("message expired in spool", "msg_id", dead.MsgID, "to", dead.Dest)
+				m.traces.done(dead.MsgID)
 			}
 			m.cfg.Dedup.Prune(m.cfg.Now())
 		}

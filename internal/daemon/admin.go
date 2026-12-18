@@ -51,17 +51,21 @@ func listenAdmin(path string) (net.Listener, error) {
 // Wire types of the admin protocol: one JSON request line, one JSON reply line.
 
 type Status struct {
-	Running       bool   `json:"running"`
-	Machine       string `json:"machine"`
-	PID           int    `json:"pid"`
-	UptimeSeconds int64  `json:"uptime_seconds"`
-	HookURL       string `json:"hook_url"`
-	Sessions      int    `json:"sessions"`
-	Spawned       int    `json:"spawned"`
-	Claude        string `json:"claude,omitempty"` // "" when `claude` was not found
-	Inventory     string `json:"inventory,omitempty"`
-	CertExpires   string `json:"cert_expires,omitempty"`     // only in a mesh
-	CertError     string `json:"cert_renew_error,omitempty"` // why the last renewal attempt failed
+	Running       bool    `json:"running"`
+	Machine       string  `json:"machine"`
+	PID           int     `json:"pid"`
+	UptimeSeconds int64   `json:"uptime_seconds"`
+	HookURL       string  `json:"hook_url"`
+	Sessions      int     `json:"sessions"`
+	Spawned       int     `json:"spawned"`
+	Claude        string  `json:"claude,omitempty"` // "" when `claude` was not found
+	Inventory     string  `json:"inventory,omitempty"`
+	CertExpires   string  `json:"cert_expires,omitempty"`     // only in a mesh
+	CertError     string  `json:"cert_renew_error,omitempty"` // why the last renewal attempt failed
+	Alerts        []Alert `json:"alerts,omitempty"`           // PRD-18 P18-R9
+	Health        *Health `json:"health,omitempty"`
+	LogLevel      string  `json:"log_level,omitempty"`
+	MetricsAddr   string  `json:"metrics_addr,omitempty"` // "" when the metrics endpoint is off
 }
 
 type Listed struct {
@@ -106,6 +110,12 @@ type adminRequest struct {
 
 	// stop
 	DryRun bool `json:"dry_run"` // resolve and check only
+
+	// observability: log-level, trace, pprof
+	Level   string  `json:"level"`
+	ID      string  `json:"id"`
+	Profile string  `json:"profile"`
+	Seconds float64 `json:"seconds"`
 }
 
 // serveAdmin accepts requests from the `rsap` CLI and from `rsap hook <event>` (PRD-14
@@ -152,6 +162,29 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.meshStatus())
 	case "stop":
 		reply(c, d.stop(ctx, req.To, req.DryRun))
+	case "metrics":
+		reply(c, map[string]string{"text": string(d.MetricsText())})
+	case "health":
+		reply(c, d.Health())
+	case "log-level":
+		lvl, err := d.SetLogLevel(req.Level)
+		r := map[string]string{"level": lvl}
+		if err != nil {
+			r["error"] = err.Error()
+		}
+		reply(c, r)
+	case "trace":
+		reply(c, d.CollectTrace(ctx, req.ID))
+	case "top":
+		reply(c, d.Top())
+	case "pprof":
+		// P18-R10: profiles are served here, on the 0600 admin socket, and never over TCP.
+		b, err := d.Profile(ctx, req.Profile, req.Seconds)
+		r := PprofReply{Data: b}
+		if err != nil {
+			r.Error = err.Error()
+		}
+		reply(c, r)
 	default:
 		reply(c, map[string]string{"error": "unknown op"})
 	}
@@ -181,7 +214,10 @@ func (d *Daemon) status() Status {
 	}
 	v, _ := claudeVersion(d.cfg.ClaudeBin)()
 	certEnds, certErr := d.certStatus()
+	h := d.Health()
+	lvl, _ := d.SetLogLevel("")
 	return Status{
+		Alerts: d.Alerts(v), Health: &h, LogLevel: lvl, MetricsAddr: d.MetricsAddr(),
 		CertExpires: certEnds, CertError: certErr,
 		Running: true, Machine: d.cfg.Machine, PID: os.Getpid(),
 		UptimeSeconds: int64(time.Since(d.started).Seconds()),
@@ -254,6 +290,12 @@ func (d *Daemon) resolve(addr string) (string, bool) {
 		return string(e.ID), true
 	}
 	return "", false
+}
+
+// PprofReply answers the "pprof" op: Data is the profile in pprof's protobuf format.
+type PprofReply struct {
+	Data  []byte `json:"data,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // SpawnReply answers the "spawn" op (`rsap spawn local`). Code is a stable error code
