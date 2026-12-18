@@ -19,7 +19,7 @@ func TestAuditRecordsSpawnAndStopWithActorNotPrompt(t *testing.T) {
 	w := newWorld(t, nil, func(c *Config) { c.Audit = audit.Open(logPath) })
 	const secret = "PROMPT-PAYLOAD-must-not-be-audited"
 	ctx := audit.WithActor(context.Background(), audit.Actor{Machine: "beta", Entity: "beta/0123abcd"})
-	res, err := w.sp.Spawn(ctx, Request{Alias: "worker", Prompt: secret, Model: "gpt-6-luna", Mode: "plan", Wait: 3 * time.Second})
+	res, err := w.sp.Spawn(ctx, Request{Alias: "worker", Prompt: secret, Model: "claude-sonnet-5-5", Mode: "plan", Wait: 3 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestAuditRecordsSpawnAndStopWithActorNotPrompt(t *testing.T) {
 	}
 	sp, bad, st := evs[0], evs[1], evs[2]
 	if sp.Op != audit.OpSpawn || sp.Result != audit.ResultOK || sp.ActorMachine != "beta" || sp.ActorEntity != "beta/0123abcd" ||
-		sp.Target != string(res.ID) || sp.Alias != "worker" || sp.Mode != "plan" || sp.Model != "gpt-6-luna" || sp.Machine != "mach1" {
+		sp.Target != string(res.ID) || sp.Alias != "worker" || sp.Mode != "plan" || sp.Model != "claude-sonnet-5-5" || sp.Machine != "mach1" {
 		t.Fatalf("spawn record %+v", sp)
 	}
 	// without a context actor, the parent entity names the actor and its machine
@@ -71,7 +71,7 @@ func fuzzSpawner(t testing.TB) *Spawner {
 // element that does not start with "-", and the prompt is last (after "--" when it starts with "-").
 func FuzzSpawnArgsNeverInjectAFlag(f *testing.F) {
 	for _, s := range [][5]string{
-		{"builder", "gpt-6-luna", "Explore", "auto", "do X"},
+		{"builder", "claude-sonnet-5-5", "Explore", "auto", "do X"},
 		{"", "--dangerously-skip-permissions", "", "", "hi"},
 		{"a", "", "--settings=/etc/passwd", "bypassPermissions", "-p"},
 		{"x", "m", "a", "-x", "--"},
