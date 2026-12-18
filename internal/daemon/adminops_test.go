@@ -96,6 +96,17 @@ func TestAliasOpOwnerOnlyAndMeshWide(t *testing.T) {
 	if r := b.aliasOp(ctx, adminRequest{Sub: "set", To: "@worker", Alias: "Bad Name"}); r.Code != "bad_alias" {
 		t.Fatalf("invalid alias: %+v", r)
 	}
+	// An alias alpha is reserving for a spawn in flight is in no registry yet: only the mesh-wide
+	// reservation (the members' grants) knows it, and a majority refuses.
+	if err := a.Registry.ReserveAlias("pending", "alpha/00000005"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.aliasQuorum(ctx, "pending", "alpha/00000005"); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.aliasOp(ctx, adminRequest{Sub: "set", To: "@worker", Alias: "pending"}); r.Code != "alias_taken" {
+		t.Fatalf("an alias reserved mesh-wide by another machine: %+v", r)
+	}
 	r := b.aliasOp(ctx, adminRequest{Sub: "set", To: "@worker", Alias: "@builder"})
 	if r.Code != "" || r.Alias != "builder" || r.OldAlias != "worker" {
 		t.Fatalf("set: %+v", r)

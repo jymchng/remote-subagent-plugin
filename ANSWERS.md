@@ -2,6 +2,16 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-18 22:00 CET
+
+**Question (from the decisions):** build the PRD-16 commands that do not exist yet.
+
+**Answer:** Built: `rsap machines [--detail]`, `rsap resolve`, `rsap alias set|rm|ls`, `rsap resume`, `rsap tail`,
+`rsap spool ls|stats|purge`, `rsap config show`, `rsap completion bash|zsh|fish`, and confirmation for `rsap mesh
+revoke` and `rsap spool purge` (on a terminal; `--yes` otherwise, so scripts that revoke must add it). An alias is
+changed only on the session's own machine and is reserved across the mesh like a spawn's. `config show` reports the
+environment settings and `mesh.json`; the `config.toml` of P16-R4 does not exist yet. Next: the S6 throughput work.
+
 ## 2026-12-18 20:10 CET
 
 **Question (decisions):** release 2.3.0 now; accept the 3 h soak; build the PRD-16 commands that do not exist yet,

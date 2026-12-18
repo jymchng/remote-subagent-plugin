@@ -55,7 +55,10 @@ call, so Claude Code labels it an error. No local subagent runs.
 |---|---|
 | `rsap mesh ls` · `rsap ls` | machines · every session in the mesh |
 | `rsap spawn local\|remote "<prompt>"` | start a session (`--machine NAME\|auto`, `--model`, `--name`, …) |
-| `rsap send <address> "<text>"` · `rsap stop <address>` | message · stop a session |
+| `rsap send <address> "<text>"` · `rsap stop\|resume <address>` | message · stop or restart a session |
+| `rsap machines --detail` · `rsap tail [<address>]` | each machine's resources · messages as they happen |
+| `rsap alias set\|rm\|ls` · `rsap resolve` · `rsap spool ls\|purge` | rename · look up an address · queued messages |
+| `rsap config show` · `rsap completion bash\|zsh\|fish` | settings and their source · shell completion |
 | `rsap status` · `rsap doctor` | health · self-checks (`--wire`, `--fix`) |
 | `rsap upgrade` | update to the latest release (checksum and signature checked; the daemon restarts) |
 | `rsap uninstall` | remove binary, service, plugin (`--purge` also deletes `~/.rsap`, the mesh identity) |

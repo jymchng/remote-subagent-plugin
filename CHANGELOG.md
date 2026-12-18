@@ -5,6 +5,19 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added
+- The PRD-16 commands that were missing. `rsap machines [--detail]`: RAM, disk, load and sessions of every machine
+  (CPUs, CPU use, OS, Claude version and round-trip time with `--detail`). `rsap resolve <addr>`: where an address
+  leads. `rsap alias set|rm|ls`: rename a session; only its own machine renames it, and the new alias is reserved
+  across the mesh like a spawn's. `rsap resume <addr> [message]`: start a stopped session again. `rsap tail
+  [<addr>]`: message and spawn events as they happen (`-n`, `--json`). `rsap spool ls|stats|purge`: messages
+  waiting for other machines; purge counts first and asks. `rsap config show`: every setting, its value and its
+  source. `rsap completion bash|zsh|fish` (P16-R9). Alias changes and purges are written to the audit trail.
+
+### Changed
+- `rsap mesh revoke` and `rsap spool purge` ask for confirmation on a terminal and need `--yes` otherwise, like
+  `rsap stop` (P16-R10). Scripts that revoke must add `--yes`.
+
 ## [2.3.1] - 2026-12-18
 
 Wave 5: release and cutover. Tested with Claude Code 2.1.332 to 2.1.352. (2.3.0 was tagged but not published.)
