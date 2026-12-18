@@ -74,10 +74,15 @@ jobs:
               if [ -d "$dir/$p" ]; then (cd "$dir" && go test -c -o "$B/$side-$n.test" "$p"); fi
             done
           done
+          # A test binary runs in its package directory, as `go test` runs it (TestMain may
+          # build helpers from relative paths).
           for i in $(seq "$ROUNDS"); do
             for side in base head; do
-              for t in "$B"/$side-*.test; do
-                "$t" -test.run '^$' -test.bench "$BENCH" -test.benchmem -test.benchtime=200ms >> "$B/$side.txt"
+              dir=.; [ "$side" = base ] && dir="$B/base"
+              for p in $PKGS; do
+                t="$B/$side-$(basename "$p").test"
+                [ -x "$t" ] || continue
+                (cd "$dir/$p" && "$t" -test.run '^$' -test.bench "$BENCH" -test.benchmem -test.benchtime=200ms) >> "$B/$side.txt"
               done
             done
           done
@@ -88,12 +93,14 @@ jobs:
         run: |
           set -euo pipefail
           B="$RUNNER_TEMP/bench"
+          cd internal/link
           for i in $(seq "$ROUNDS"); do
             "$B/head-link.test" -test.run '^$' -test.bench '^BenchmarkFrameEncode$' -test.benchmem -test.benchtime=200ms >> "$B/clean.txt"
             RSAP_BENCH_INJECT=FrameEncode=20 "$B/head-link.test" -test.run '^$' -test.bench '^BenchmarkFrameEncode$' -test.benchmem -test.benchtime=200ms >> "$B/injected.txt"
           done
           benchstat "$B/clean.txt" "$B/injected.txt"
           benchstat -format csv "$B/clean.txt" "$B/injected.txt" > "$B/self.csv"
+          cd ../..
           if go run ./tools/loadtest benchgate -threshold 10 "$B/self.csv"; then
             echo "the gate passed an injected 20% regression: it is broken" >&2
             exit 1

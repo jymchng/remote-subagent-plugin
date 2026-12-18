@@ -26,7 +26,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -129,7 +128,7 @@ func (h *host) newSession() (*session, error) {
 	tidc := make(chan int)
 	go func() {
 		runtime.LockOSThread() // never unlocked: the thread ends with the goroutine
-		tidc <- syscall.Gettid()
+		tidc <- gettid()
 		<-s.quit
 	}()
 	s.tid = <-tidc
