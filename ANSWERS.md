@@ -2,6 +2,35 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-18 20:10 CET
+
+**Question (decisions):** release 2.3.0 now; accept the 3 h soak; build the PRD-16 commands that do not exist yet,
+next; widen the tested Claude Code range to 2.1.352 after `rsap doctor --wire`.
+
+**Answer:** `rsap doctor --wire` passed every wire check against this machine's Claude Code (session files of
+2.1.351, binary 2.1.353); the tested range is now 2.1.332 to 2.1.352 (`discover.TestedMax`, with tests that fail on the
+old bound), AGENTS.md and PRD-16 say so. The soak criterion is recorded as accepted at 3 h. 2.3.0 is released from
+`dev` through `main` with tag `v2.3.0` (details in the next entry of `PROGRESS.md`). The PRD-16 commands come next.
+
+## 2026-12-18 19:40 CET
+
+**Questions:** continue with the next wave; remember to take screenshots; where did the LLM endpoint come from;
+replace the website screenshots with the new ones. Decision asked mid-wave: two Codespaces at most, so stop the soak
+(the owner chose to stop it).
+
+**Answer:** Wave 5 (release and cutover) is done; its exit is met. The release now runs the benchmark gate against the
+previous release and takes its notes from `CHANGELOG.md`; a new workflow runs the README install on clean Linux and
+macOS runners (2 s and 5 s to a green status). It found that re-running the installer failed on a running daemon
+(fixed, #28). On two Codespaces, both installed with the README commands, Claude Code 2.1.352 started sessions in both
+directions, a `SendMessage` round trip was recorded, and a session on the other machine built the URL shortener (3
+tests, 95% coverage, checked by me with `pytest --cov`). The run found that a remote session's reply was refused by
+Claude Code's auto-mode check because the session was never told it would be messaged (fixed, #29, verified live).
+Eleven screenshots replace the old five in `evidences/`, the README and the website, whose renders were regenerated.
+The endpoint: the gateway `http://localhost:4000` with model `gpt-6-luna`, as `PRIVATE_RULES.md` prescribes; the
+Codespaces reached it through an ssh reverse tunnel (`-R 4000:localhost:4000`), and its settings lived only in their
+`~/.claude/settings.json`; both are deleted. The soak was stopped at 3.0 h: flat after warm-up and nothing lost, but
+too short for the 12 h rule, so the 24 h soak is still owed. Not released yet.
+
 ## 2026-12-18 17:00 CET
 
 **Question:** finish the work left in the previous session's transcript, and ask the owner questions. The owner
@@ -11,8 +40,9 @@ is 2x, not 3x.
 
 **Answer:** Re-graded at 2x: S6 (6,082 msg/s against 50,000), S10's idle CPU (2.9% against 2%) and S3's p99 on the
 Codespace (41 ms against 20; 7.2 ms on the CI runner) miss; S4, S5 (25 machines), S7 to S9, S11 and S12 are met.
-`docs/PERFORMANCE.md` and `prds/WAVES.md` say so. Releasing 2.2.0: version bumped, the CHANGELOG lists the three
-misses as known gaps, then `dev` into `main` by pull request and tag `v2.2.0`. The 24 h soak keeps running on the
+`docs/PERFORMANCE.md` and `prds/WAVES.md` say so. Released 2.2.0: #25 (version, CHANGELOG with the three misses as
+known gaps) into `dev`, #26 `dev` into `main`, tag `v2.2.0` on the merge; CI passed on both and the release workflow
+published 8 assets, now the latest stable release. The 24 h soak keeps running on the
 Codespace (started 14:48 UTC on `04597ec`, the code being released); after 1.2 h summed RSS is 1,008 MiB with one
 daemon's live heap nearly flat (47 to 55 MB), which looks like warm-up. Its verdict, by the 12 h rule, goes here and
 in `PROGRESS.md` when it ends, and the Codespace is then deleted.

@@ -6,10 +6,12 @@ import (
 )
 
 // Tested Claude Code range (PRD-10 P10-R8). Layout facts were verified on 2.1.336; the
-// recorded fixtures cover 2.1.332 to 2.1.339. Outside it the scanner warns and carries on.
+// recorded fixtures cover 2.1.332 to 2.1.339 and 2.1.352, whose session files the golden test
+// parses. 2.1.352 also ran the Wave 5 two-machine run end to end, and `rsap doctor --wire` passed
+// against 2.1.351 session files. Outside the range the scanner warns and carries on.
 const (
 	TestedMin = "2.1.332"
-	TestedMax = "2.1.339"
+	TestedMax = "2.1.352"
 )
 
 // parseVersion extracts major.minor.patch from strings such as "2.1.336" or

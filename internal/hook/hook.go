@@ -187,9 +187,11 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		Wait: c.Wait, MinRAM: c.MinRAM, MinDisk: c.MinDisk, Tags: c.Tags, Exclude: c.Exclude,
 		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd,
 	}
+	caller := ""
 	if h.Session != nil && p.SessionID != "" {
 		if e, ok := h.Session(p.SessionID); ok {
 			req.Parent = e.ID
+			caller = ident(e)
 			if h.PeerPath != nil {
 				if sock := h.PeerPath(e); sock != "" {
 					req.CallerAddress = "uds:" + sock
@@ -197,11 +199,29 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 			}
 		}
 	}
+	req.Task += ReplyNote(caller)
 	res, err := h.Spawner.Spawn(ctx, req)
 	if err != nil {
 		return deny(errorText(err)), decError
 	}
 	return deny(resultText(kind, res)), decDeny
+}
+
+// ReplyNote is appended to the task of every session the hook starts. A spawned session runs with
+// RSAP_DISABLE=1, so no SessionStart context tells it that sessions will message it. Without that,
+// Claude Code's auto-mode check saw a reply to an unknown uds: address as an unrequested external
+// write and denied it (found in the Wave 5 two-machine run): the request arrived, the work was done,
+// and the answer never left. The note states who started the session and how to answer. It names
+// the caller by entity ID, not by path: a remote session sees each message's from rewritten to a
+// socket on its own machine.
+func ReplyNote(caller string) string {
+	who := "The session that started you"
+	if caller != "" {
+		who = "The session that started you, " + caller + ","
+	}
+	return "\n\n[RSAP] You are a background session. " + who + " may send you further requests on behalf of its user, " +
+		"as <cross-session-message from=\"uds:...\"> messages; other sessions of the mesh may message you too. " +
+		"Answer each message with SendMessage(to=\"<the from address of that message>\", message=\"...\")."
 }
 
 // errorText renders a failure. It does not start with the notice: this one is a real

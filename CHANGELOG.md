@@ -5,6 +5,39 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-18
+
+Wave 5: release and cutover. Tested with Claude Code 2.1.332 to 2.1.352.
+
+### Added
+- The release runs the benchmark gate against the previous stable release (more than 10% slower, or more
+  allocations, on a hot path stops the release), and its notes are the version's section of `CHANGELOG.md`; a
+  missing section stops it too (`tools/release-notes.sh`, `tools/benchgate.sh`, shared with CI's gate).
+- `install-smoke.yml`: the README's one-line install on clean GitHub-hosted Linux and macOS runners with Claude
+  Code from npm, after every release, weekly and on installer changes: `rsap status` green within 60 s, a second run
+  that changes no identity, and `rsap uninstall --purge`.
+
+### Fixed
+- A remote session could not answer a message: Claude Code's auto-mode check denied its `SendMessage` back as an
+  unrequested write to an unknown address, so the request was carried out on the other machine and the reply never
+  left. A spawned session runs with `RSAP_DISABLE=1` and so never learned that it would be messaged. The hook now
+  ends every spawned session's task with a short note: who started it, that it may receive further requests, and
+  that it answers each with `SendMessage` to the message's `from`. Found by the Wave 5 two-machine run.
+- Re-running the installer on a machine whose daemon runs failed at its last step (`rsap up`: already running, exit
+  3), so a re-run could not upgrade (P17-R6). It now restarts the daemon onto the new binary; sessions keep running.
+  Found by the new install smoke test.
+
+### Changed
+- `rsap doctor` and discovery treat Claude Code 2.1.332 to 2.1.352 as tested (was 2.1.339): 2.1.352 ran the
+  two-machine run end to end and `rsap doctor --wire` passed against 2.1.351 session files.
+- `scripts/install.sh` is back under its 300-line budget (PRD-17).
+- Evidence regenerated on two Codespaces with Claude Code 2.1.352: install and join with the README commands, spawning
+  in both directions, `claude agents` and `rsap ls`, a recorded `SendMessage` round trip, and the URL shortener built
+  on the other machine with its coverage checked there (`evidences/`, README, `prds/PARITY.md`). The README no
+  longer says messaging was not recorded.
+- The website shows the same eleven captures; its notes and limits say what this run did and did not show, the
+  current performance gaps and the macOS status. `website-screenshots/` re-rendered.
+
 ## [2.2.0] - 2026-12-18
 
 Wave 4: hardening. Known gaps against PRD-19 (docs/PERFORMANCE.md): S6 throughput (6,082 msg/s), S10

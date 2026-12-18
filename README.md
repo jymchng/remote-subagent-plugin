@@ -64,25 +64,29 @@ Plugin only, from a checkout: `claude --plugin-dir /path/to/remote-subagent-plug
 
 ## Evidence
 
-Run on **two GitHub Codespaces** (separate hostnames, linked through tunnels because Codespaces cannot reach each
-other), Claude Code 2.1.339, model `gpt-6-luna`. Each machine's foreground `claude` started three
-`RemoteClaudeSession` sessions on the other.
+Run on **two GitHub Codespaces** (separate machines; their mesh ports linked through tunnels, because Codespaces
+cannot reach each other), Claude Code 2.1.352, model `gpt-6-luna` through a gateway, auto mode. Both machines were
+installed with the commands above (release 2.2.0); rows 9 to 11 ran with the fix that tells a started session how to
+answer messages (2.3.0).
 
 | | |
 |---|---|
-| alpha starts three sessions on beta | ![](evidences/01-alpha-spawns-three-remote-sessions-on-beta.png) |
-| beta starts three sessions on alpha | ![](evidences/02-beta-spawns-three-remote-sessions-on-alpha.png) |
-| alpha's `claude agents` and `rsap ls` | ![](evidences/03-alpha-claude-agents-and-rsap-ls.png) |
-| beta's `claude agents` and `rsap ls` | ![](evidences/04-beta-claude-agents-and-rsap-ls.png) |
-| `rsap mesh ls` on both machines; a file a remote session wrote on beta | ![](evidences/05-mesh-and-remote-file.png) |
+| alpha: the one-line install creates the mesh and prints the next machine's command | ![](evidences/01-alpha-one-line-install-creates-the-mesh.png) |
+| beta: that command joins the mesh | ![](evidences/02-beta-joins-with-the-printed-command.png) |
+| alpha starts three sessions on beta; each replies with beta's hostname | ![](evidences/03-alpha-starts-three-remote-sessions-on-beta.png) |
+| beta starts three sessions on alpha | ![](evidences/04-beta-starts-three-remote-sessions-on-alpha.png) |
+| alpha's `claude agents`: the sessions beta started there | ![](evidences/05-alpha-claude-agents.png) |
+| beta's `claude agents`: the sessions alpha started there | ![](evidences/06-beta-claude-agents.png) |
+| `rsap ls`: every session of both machines | ![](evidences/07-rsap-ls-every-session-in-the-mesh.png) |
+| `SendMessage` from alpha to a session on beta, which writes a file there and replies | ![](evidences/08-sendmessage-round-trip-alpha-to-beta.png) |
+| a session started with a plain task answers a later message | ![](evidences/09-plain-remote-session-answers-a-message.png) |
+| a session on beta builds the FastAPI URL shortener and reports by message | ![](evidences/10-remote-session-builds-the-url-shortener.png) |
+| on beta, `pytest --cov` run by the tester, not the model: 3 passed, 95% | ![](evidences/11-beta-pytest-coverage-and-mesh.png) |
 
-> **Messaging between sessions was tested but not recorded.** `SendMessage` in both directions, replies across the
-> mesh, and a remote session writing a file at a foreground session's request were all exercised in that run and
-> read from terminal captures; only the spawning, the session lists and the mesh state were saved as screenshots.
-> Recorded runs of the messaging are planned for a later release. Caveats of that run: the gateway rejected fields Claude Code
-> sends, so a small shim (`tools/stripproxy.py`) sat in front of it, and a reply sometimes needed several attempts (up
-> to five) because Claude Code's auto-mode safety check, which calls the same model, failed until the shim stripped
-> `stop_sequences`. Details: [prds/PARITY.md](prds/PARITY.md).
+> Before the 2.3.0 fix, a session's reply to a message was sometimes refused by Claude Code's auto-mode check (the
+> request was carried out, the answer never sent); rows 9 to 11 show the fixed behaviour.
+> The install, a second run and `rsap uninstall` are also checked on clean Linux and macOS machines after every
+> release (`install-smoke.yml`).
 
 ## How it works
 
@@ -96,7 +100,8 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
 
 ## Known limits
 
-- Linux only (amd64, arm64); not tested on macOS or Windows.
+- Linux (amd64, arm64). On macOS the install, daemon and uninstall are tested in CI, sessions across machines
+  are not; Windows is not supported.
 - Every machine links to every other, which suits a handful of machines. Messages, registry updates and spawn/stop
   calls can go through up to two other machines when there is no direct link. Any mesh member is trusted.
 - Performance, measured on a 4-vCPU Codespace: delivery between two machines is one message at a time, so

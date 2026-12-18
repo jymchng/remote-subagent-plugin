@@ -3,7 +3,7 @@ import { Reveal } from "@/components/reveal";
 import { limits } from "@/lib/site-data";
 import { ArrowUpRight, KeyRound, TriangleAlert } from "lucide-react";
 
-// 0 Linux, 1 every-to-every, 2 flat trust (shown in the card), 3 perf, 4 messaging not recorded,
+// 0 Linux, 1 every-to-every, 2 flat trust (shown in the card), 3 perf, 4 two machines shown,
 // 5 pacing, 6 no review.
 const cards = [limits[0], limits[1], limits[3], limits[4]];
 const footnotes = [

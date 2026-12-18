@@ -46,55 +46,109 @@ export const commands = [
 export const evidence = [
   {
     id: "01",
-    src: "/evidences/01-alpha-spawns-three-remote-sessions-on-beta.webp",
-    title: "Three sessions, one prompt",
+    src: "/evidences/01-alpha-one-line-install-creates-the-mesh.webp",
+    title: "One command creates the mesh",
     caption:
-      "Alpha's foreground session started three RemoteClaudeSession tools on beta in one turn. Each reply names the machine, alias, id and uds: address.",
-    width: 1938,
-    height: 1764,
+      "The README's install on a fresh Codespace: rsap 2.2.0 downloaded and checksum-verified, the mesh created, the Claude Code plugin and the service installed, the daemon started, and the command for the next machine printed.",
+    width: 1952,
+    height: 999,
   },
   {
     id: "02",
-    src: "/evidences/02-beta-spawns-three-remote-sessions-on-alpha.webp",
-    title: "The same, in reverse",
+    src: "/evidences/02-beta-joins-with-the-printed-command.webp",
+    title: "The printed command joins it",
     caption:
-      "Beta's foreground session started three sessions on alpha. The mesh does not have a client or a server machine; every member can do this.",
-    width: 1938,
-    height: 1878,
-  },
-  {
-    id: "03",
-    src: "/evidences/03-alpha-claude-agents-and-rsap-ls.webp",
-    title: "Agents hub and mesh-wide list",
-    caption:
-      "claude agents on alpha lists local background sessions; rsap ls lists every session on both machines with the address to message.",
-    width: 1673,
+      "On a second Codespace, the command alpha printed joins the mesh with its one-time token. The link to alpha is up as soon as the daemon starts.",
+    width: 1598,
     height: 801,
   },
   {
-    id: "04",
-    src: "/evidences/04-beta-claude-agents-and-rsap-ls.webp",
-    title: "Seen from beta",
+    id: "03",
+    src: "/evidences/03-alpha-starts-three-remote-sessions-on-beta.webp",
+    title: "Three sessions, one prompt",
     caption:
-      "The same two commands on beta. Sessions are owned by the machine they run on and are visible from anywhere in the mesh.",
-    width: 1673,
-    height: 830,
+      "Alpha's foreground session started three RemoteClaudeSession sessions on beta in one turn. Each replied with beta's hostname; each reply names the alias, id and uds: address.",
+    width: 2078,
+    height: 1424,
+  },
+  {
+    id: "04",
+    src: "/evidences/04-beta-starts-three-remote-sessions-on-alpha.webp",
+    title: "The same, in reverse",
+    caption:
+      "Beta's foreground session started three sessions on alpha. The mesh has no client or server machine; every member can do this.",
+    width: 2078,
+    height: 1395,
   },
   {
     id: "05",
-    src: "/evidences/05-mesh-and-remote-file.webp",
-    title: "Mesh state and a remote write",
+    src: "/evidences/05-alpha-claude-agents.webp",
+    title: "Claude Code's own agent list, on alpha",
     caption:
-      "rsap mesh ls on both machines, then a file written on beta by a session that alpha started. The work happened where the session lived.",
-    width: 1686,
-    height: 630,
+      "claude agents on alpha shows the three [REMOTE] sessions that beta started there, each finished with alpha's hostname.",
+    width: 2078,
+    height: 687,
+  },
+  {
+    id: "06",
+    src: "/evidences/06-beta-claude-agents.webp",
+    title: "And on beta",
+    caption:
+      "The three sessions alpha started on beta. Sessions run on the machine they were placed on, as ordinary background sessions.",
+    width: 2078,
+    height: 687,
+  },
+  {
+    id: "07",
+    src: "/evidences/07-rsap-ls-every-session-in-the-mesh.webp",
+    title: "Every session, mesh-wide",
+    caption:
+      "rsap ls lists the sessions of both machines with the address to message each one.",
+    width: 1560,
+    height: 375,
+  },
+  {
+    id: "08",
+    src: "/evidences/08-sendmessage-round-trip-alpha-to-beta.webp",
+    title: "A message round trip across machines",
+    caption:
+      "Alpha sends a session on beta a request with SendMessage; the session writes a file on beta and its replies arrive back in alpha's terminal.",
+    width: 2078,
+    height: 1368,
+  },
+  {
+    id: "09",
+    src: "/evidences/09-plain-remote-session-answers-a-message.webp",
+    title: "Any started session answers messages",
+    caption:
+      "A session started with a plain task answers a later request. Before 2.3.0, Claude Code's auto-mode check could refuse such a reply; the run found it and the fix shows here.",
+    width: 2078,
+    height: 1395,
+  },
+  {
+    id: "10",
+    src: "/evidences/10-remote-session-builds-the-url-shortener.webp",
+    title: "A real task on the other machine",
+    caption:
+      "A session on beta builds a FastAPI URL shortener with tests, and reports its result when alpha asks by message.",
+    width: 2078,
+    height: 1395,
+  },
+  {
+    id: "11",
+    src: "/evidences/11-beta-pytest-coverage-and-mesh.webp",
+    title: "Checked where the work was done",
+    caption:
+      "On beta, the tester (not the model) runs pytest --cov on that code: 3 passed, 95% coverage. The mesh link is still up.",
+    width: 1598,
+    height: 546,
   },
 ];
 
 export const limits = [
   {
-    title: "Linux only",
-    body: "amd64 and arm64. macOS and Windows are untested, and no claim is made for them.",
+    title: "Linux first",
+    body: "amd64 and arm64. On macOS the install, the daemon and uninstall are tested in CI; sessions across machines are not. Windows is not supported.",
   },
   {
     title: "Every machine links to every other",
@@ -105,12 +159,12 @@ export const limits = [
     body: "Any machine in a mesh can make any other machine run claude with an arbitrary prompt in auto permission mode. That is remote code execution by design. Add only machines you trust equally.",
   },
   {
-    title: "Some performance targets were missed",
-    body: "On a shared, heavily loaded host: spool appends 3.2 to 4.6k/s against a 10k/s target, control-message p99 about 100 ms against 20 ms, link throughput 82k frames/s against 200k/s. Not re-measured on a quiet host.",
+    title: "Some performance targets are missed",
+    body: "On a 4-vCPU machine: about 6,000 messages/s across the mesh against a 100,000 target, 2.9% idle CPU with 10,000 sessions against 1%, and a 41 ms p99 between machines against 10 ms. Every message was delivered. Details in docs/PERFORMANCE.md.",
   },
   {
-    title: "Messaging between sessions is tested but not recorded",
-    body: "SendMessage in both directions, replies across the mesh and a remote session writing a file were exercised in the two-Codespace run and read from terminal captures. Only spawning, session lists and mesh state were saved as screenshots.",
+    title: "Shown on two machines, not on fifty",
+    body: "The recorded run used two Codespaces linked through tunnels. Larger meshes (up to 25 daemons) were measured with the load test on one host, not with real Claude Code sessions.",
   },
   {
     title: "Pace your sends",

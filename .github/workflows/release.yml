@@ -3,12 +3,13 @@ name: release
 # A tag vX.Y.Z builds the four binaries, signs the checksums and publishes a GitHub Release.
 # Decisions: D23 (static binary, linux/darwin x amd64/arm64), D28 (this repository), D29 (cosign
 # keyless). PRD-17 P17-R2, R9, R10. Cross-compiling happens HERE, on the runners; it is not done
-# on developer machines.
+# on developer machines. Order (P17-R2): tests and the benchmark gate, then the builds, then the
+# signed release, whose notes are the tag's section of CHANGELOG.md.
 #
-# NOT YET RUN: this workflow has never executed on GitHub. Every action is pinned to a commit
-# SHA (P17-R10) with its tag in a trailing comment; the SHAs were resolved through the GitHub API
-# on 2026-12-09 and are the v4/v5/v3/v0 lines, not the newest majors (checkout v7, setup-go v7,
-# upload-artifact v7, download-artifact v8, cosign-installer v4 exist). Upgrade deliberately.
+# Every action is pinned to a commit SHA (P17-R10) with its tag in a trailing comment; the SHAs
+# were resolved through the GitHub API on 2026-12-09 and are the v4/v5/v3/v0 lines, not the newest
+# majors (checkout v7, setup-go v7, upload-artifact v7, download-artifact v8, cosign-installer v4
+# exist). Upgrade deliberately.
 
 on:
   push:
@@ -37,6 +38,8 @@ jobs:
             echo "::error::tag v$tag does not match .claude-plugin/plugin.json version $ver"
             exit 1
           fi
+      - name: release notes from CHANGELOG.md (a missing section fails the release)
+        run: bash tools/release-notes.sh "$GITHUB_REF_NAME"
       - name: vet
         run: go vet ./...
       - name: test (race)
@@ -46,8 +49,34 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
+  # The benchmark gate of ci.yml (P19-R6), against the previous stable release instead of a pull
+  # request's base: a tag that is more than 10% slower, or allocates more, on a hot path than the
+  # last release does not ship.
+  bench-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce
+      - name: benchmarks, previous stable release against this tag
+        run: |
+          set -euo pipefail
+          prev=$(git tag --list 'v[0-9]*' | grep -ve '-' | grep -vx "$GITHUB_REF_NAME" \
+            | { cat; echo "$GITHUB_REF_NAME"; } | sort -V | grep -B1 -x "$GITHUB_REF_NAME" | head -1)
+          if [ -z "$prev" ] || [ "$prev" = "$GITHUB_REF_NAME" ]; then
+            echo "no earlier stable release: nothing to compare"
+            exit 0
+          fi
+          echo "comparing $GITHUB_REF_NAME with $prev"
+          bash tools/benchgate.sh "$prev"
+
   build:
-    needs: verify
+    needs: [verify, bench-gate]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
@@ -133,5 +162,6 @@ jobs:
           # a tag with a suffix (v2.0.0-rc1) is a pre-release
           pre=""
           case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          bash tools/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $pre
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $pre

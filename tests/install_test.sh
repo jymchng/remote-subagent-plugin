@@ -161,6 +161,7 @@ run --yes --version v1.2.4 --prefix "$PFX" --name a
 [ "$(grep -c '^mesh init' "$FAKE_LOG")" = 1 ] && ok "idempotent: mesh init ran exactly once" || bad "mesh init count" "$(log)"
 contains "$OUT" "leaving it alone" && ok "idempotent: says it kept the mesh identity" || bad "keep message" "$OUT"
 contains "$OUT" "re-run with --host" && ok "idempotent: CA holder without --host is told to give it" || bad "host hint" "$OUT"
+[ "$(tail -n +2 "$FAKE_LOG" | grep -c '^restart$')" = 1 ] && ok "idempotent: a running daemon is restarted onto the new binary" || bad "no restart" "$(log)"
 rm -f "$REL"/rsap_1.2.4_* ; build_release 1.2.3
 
 # 9. join with a token ------------------------------------------------------------------------
