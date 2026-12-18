@@ -41,7 +41,7 @@ What RSAP must do. (Requirements about the retired Python version were removed w
     evidence. It has a centered title and badges. Every command in it is tested (`tests/readme_test.sh`).
 17. **Screenshots** of the flow are kept in `evidences/` and shown in the README; every image in `evidences/` is
     shown, and every image the README shows exists. Anything tested but not recorded is **said so** in the README.
-18. Test with Claude Code against a gateway at `localhost:4000` with model `gpt-6-luna`.
+18. Test with real Claude Code against a gateway (the environment is in `PRIVATE_RULES.md`).
 19. **No personal data** in the repository: no real names, email addresses, hostnames, home paths or keys. The
     author is the GitHub handle `jymchng`; commits use a `users.noreply.github.com` address.
 20. Keep `CHANGELOG.md`, `REQUIREMENTS.md`, `AGENTS.md`, `CLAUDE.md` and `README.md` up to date with the code.

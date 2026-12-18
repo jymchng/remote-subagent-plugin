@@ -60,6 +60,8 @@ type Status struct {
 	Spawned       int    `json:"spawned"`
 	Claude        string `json:"claude,omitempty"` // "" when `claude` was not found
 	Inventory     string `json:"inventory,omitempty"`
+	CertExpires   string `json:"cert_expires,omitempty"`     // only in a mesh
+	CertError     string `json:"cert_renew_error,omitempty"` // why the last renewal attempt failed
 }
 
 type Listed struct {
@@ -178,7 +180,9 @@ func (d *Daemon) status() Status {
 		}
 	}
 	v, _ := claudeVersion(d.cfg.ClaudeBin)()
+	certEnds, certErr := d.certStatus()
 	return Status{
+		CertExpires: certEnds, CertError: certErr,
 		Running: true, Machine: d.cfg.Machine, PID: os.Getpid(),
 		UptimeSeconds: int64(time.Since(d.started).Seconds()),
 		HookURL:       d.HookURL(), Sessions: len(all), Spawned: spawned, Claude: v,

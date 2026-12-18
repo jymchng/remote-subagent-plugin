@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -46,6 +47,21 @@ func (c *invCache) get(machine string) (invEntry, bool) {
 	return e, ok
 }
 
+// invFor returns the freshest inventory we hold for a machine: the record it gossiped (PRD-15),
+// or the last one fetched over RPC, whichever arrived later.
+func (d *Daemon) invFor(machine string) (invEntry, bool) {
+	best, ok := d.inv.get(machine)
+	if d.Mesh != nil {
+		if pi, have := d.Mesh.PeerInventory(machine); have {
+			var rec inventory.Record
+			if json.Unmarshal(pi.JSON, &rec) == nil && (!ok || pi.At.After(best.At)) {
+				best, ok = invEntry{rec, pi.At}, true
+			}
+		}
+	}
+	return best, ok
+}
+
 // refreshInventory fetches every live peer's inventory once, concurrently.
 func (d *Daemon) refreshInventory(ctx context.Context) {
 	if d.Mesh == nil {
@@ -54,6 +70,9 @@ func (d *Daemon) refreshInventory(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, m := range d.Mesh.Peers() {
 		m := m
+		if e, ok := d.invFor(m); ok && time.Since(e.At) < rpc.StaleAfter/2 {
+			continue // its gossip keeps this fresh: no RPC (PRD-15)
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -102,7 +121,7 @@ func (d *Daemon) candidates() []rpc.Candidate {
 		if mi.Self {
 			continue
 		}
-		e, have := d.inv.get(mi.Name)
+		e, have := d.invFor(mi.Name)
 		c := rpc.Candidate{Machine: mi.Name, Alive: live[mi.Name]}
 		if have {
 			c = candidateFrom(mi.Name, e.Rec, e.At, live[mi.Name])
@@ -134,7 +153,7 @@ func (d *Daemon) machineTable() []hook.MachineInfo {
 	add(d.cfg.Machine, d.Inventory.Current())
 	if d.Mesh != nil {
 		for _, m := range d.Mesh.Peers() {
-			if e, ok := d.inv.get(m); ok {
+			if e, ok := d.invFor(m); ok {
 				add(m, e.Rec)
 			} else {
 				out = append(out, hook.MachineInfo{Name: m})
@@ -189,6 +208,10 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 			return hook.SpawnResult{}, &codedErr{"alias_taken", fmt.Sprintf("alias %q is already in use", r.Alias)}
 		}
 	}
+	// P07-R4: the alias round runs on the machine that starts the session (its spawner asks every
+	// other member, this one included, before it execs claude), so a refusal comes back here as an
+	// alias_taken reply. Running a second round from this side would make this machine refuse the
+	// owner's own claim.
 	cwd := r.Cwd // only an absolute path that exists ON THE REMOTE is accepted there; a local-only cwd is dropped
 	if cwd != "" && !strings.HasPrefix(cwd, "/") {
 		cwd = ""
@@ -243,7 +266,7 @@ func (d *Daemon) ensureInventory(ctx context.Context, machine string) {
 		if machine != "" && m != machine {
 			continue
 		}
-		if e, ok := d.inv.get(m); !ok || time.Since(e.At) > rpc.StaleAfter/2 {
+		if e, ok := d.invFor(m); !ok || time.Since(e.At) > rpc.StaleAfter/2 {
 			want = append(want, m)
 		}
 	}
@@ -266,4 +289,37 @@ func (d *Daemon) ensureInventory(ctx context.Context, machine string) {
 		}()
 	}
 	wg.Wait()
+}
+
+// aliasQuorum is the synchronous alias reservation round (PRD-07 P07-R4, D18). It returns an
+// alias_taken error when a majority of the alive members refused; unreachable members never refuse,
+// so a partition falls back to the local reservation and the deterministic rule settles it later.
+func (d *Daemon) aliasQuorum(ctx context.Context, alias string, id entity.ID) error {
+	if d.Mesh == nil || alias == "" {
+		return nil
+	}
+	asked, granted, err := d.Mesh.ReserveAliasQuorum(ctx, alias, id)
+	if err != nil {
+		return &codedErr{"alias_taken", fmt.Sprintf("alias %q is already in use (refused by %d of %d members)", alias, asked-granted, asked)}
+	}
+	return nil
+}
+
+// aliasRenamed tells the session that lost an alias race what happened (PRD-07 P07-R4): a short
+// cross-session message from @rsap, through the router like any other line.
+func (d *Daemon) aliasRenamed(e entity.Entity, old string) {
+	text := fmt.Sprintf("Your alias %q was also claimed by a session on another machine that claimed it first. "+
+		"This session is now %q; use that name to address it. Nothing else changed.", old, e.Alias)
+	from := "uds:" + filepath.Join(d.cfg.PeersDir(), "@rsap.sock")
+	body, _ := json.Marshal(map[string]any{
+		"msgV": 1, "type": "user", "priority": "next", "from": from,
+		"message": map[string]any{"role": "user", "content": fmt.Sprintf(
+			`&lt;cross-session-message from=%q from-name="rsap">%s&lt;/cross-session-message>`, from, escapeBody(text))},
+	})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		res := d.Router.Handle(ctx, string(e.ID), body)
+		d.log.Info("told a session its alias was renamed", "id", e.ID, "old", old, "new", e.Alias, "result", string(res))
+	}()
 }

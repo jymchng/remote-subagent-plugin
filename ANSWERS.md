@@ -1,0 +1,36 @@
+# Answers to the owner
+
+Newest first. See "Answers to the owner" in `AGENTS.md`.
+
+## 2026-12-17 19:39 CET
+
+**Question:** the website part of the old transcript is done; continue with the rest of the unfinished work.
+
+**Answer:** Certificate renewal and the three Wave 3 gaps (registry digest, session limit, alias grants on disk) are
+built, tested and pushed to `wave3-mesh`. Renewal and messaging were also run between two separate machines. A mesh made
+with 2.0.0 stops linking 90 days after it was made unless its machines are upgraded first, so this should be released
+before 9 March 2027. Next: a pull request, then a release. Wave 4, the recorded messaging runs and the three missed
+performance targets are still open.
+
+## 2026-12-17 17:25 CET
+
+**Question:** read the transcript of the earlier sessions and work out where progress stopped.
+
+**Answer:** Work stopped while closing the last three Wave 3 gaps: a Merkle digest per machine (P07-R2), the
+`max_entities` cap (P07-R10) and alias grants that survive a restart. The agent doing them failed on an API billing
+error, and none of the three is in the code. The sessions then moved on to the website. Before that, Wave 3 had passed
+its live run and the full race-detector suite. Also open: machine certificates last 90 days and automatic renewal
+(P04-R5) is not built or mentioned in the README's limits; the three missed Wave 2 performance targets; the recorded
+messaging runs planned for 2.1.0; Wave 4. Suggested order: the three gaps, certificate renewal, then a pull request.
+
+## 2026-12-17 17:24 CET
+
+**Question:** where does the repository stand; copy the working rules from another project's `AGENTS.md`; then go-ahead
+to apply them and push the uncommitted Wave 3 work to a new branch.
+
+**Answer:** The Wave 3 code and the rules are committed and pushed to `wave3-mesh`; `main` is unchanged. `v2.0.0` is the
+latest release and does not contain Wave 3. Vet, formatting, the personal-data check and the tests of the four core
+packages pass; the full suite has not been run. One hard-coded home path was removed from `tests/w3_claude_e2e.sh`. The
+recorded Wave 3 run that the docs cite is not in the repository, because Git ignores `*.log` and the log contains home
+paths. Next: open a pull request so CI runs the full checks, then merge and release under a new version. Wave 4
+(hardening) has not started.

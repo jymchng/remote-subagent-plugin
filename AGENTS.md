@@ -29,7 +29,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `router`, `peers` | sharded delivery; one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
 | `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `@x /kill` |
-| `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA, one-time join tokens and the signed revocation list, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery, gossip membership and SWIM (`mesh/gossip.go`, `mesh/swim.go`), relay through other machines (`mesh/relay.go`, `regrelay.go`, `relayrpc.go`), digest anti-entropy (`mesh/regsync.go`) |
+| `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA, one-time join tokens and the signed revocation list, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery, gossip membership and SWIM (`mesh/gossip.go`, `mesh/swim.go`), relay through other machines (`mesh/relay.go`, `regrelay.go`, `relayrpc.go`), digest anti-entropy (`mesh/regsync.go`), certificate renewal (`pki/renew.go`, `mesh/certrenew.go`) |
 | `daemon` | wires everything; the admin socket opens last, so `rsap up` means ready |
 | `cli` | every `rsap` command; `MachineName()` is `RSAP_MACHINE`, else the mesh identity's name, else the hostname |
 
@@ -67,6 +67,69 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 - No personal data in the repository: no real names, email addresses, hostnames, home paths or API keys in code,
   tests, fixtures, docs or commit identities (use the GitHub handle and a `users.noreply.github.com` address).
 
+## Working rules (from the project owner)
+
+These rules apply to every human or AI contributor, including subagents.
+
+**Read and obey [PRIVATE_RULES.md](PRIVATE_RULES.md) as well**, before you start work. It is ignored by Git, so it
+exists only in the owner's main checkout (a new worktree does not have it: read it there). Never commit it or quote
+it in a tracked file.
+
+### Git and worktrees
+
+- Parallel work happens in **git worktrees**, one branch per implementer (for example `worktree-agent-<id>`). Two
+  implementers never own the same file at the same time.
+- Every agent and subagent **always commits and pushes often**: commit every logical step, work in progress
+  included, and push right after each commit, at least every ~15 minutes of work. Never leave work uncommitted or
+  unpushed while continuing. Implementers push their worktree branch: `git push -u origin HEAD` after the first
+  commit, then `git push` after every commit. Never force-push.
+- **Branches: feature → `dev` → `main` → tag** (owner instruction, 2026-12-18). Feature branches (one per
+  implementer, or per piece of work) are merged into `dev` through a pull request. When `dev` is ready to release,
+  it is merged into `main` through a pull request, and the merge commit on `main` is tagged as the release. Nothing
+  is committed straight to `main`, and `main` only ever receives `dev`. New feature branches start from `dev`.
+- Implementers never push to or merge into `dev` or `main`. The integration owner reviews each feature branch,
+  merges it into `dev` once its CI passes, and **pushes `dev` to the remote regularly**.
+- For every release (a merge of `dev` into `main`), the integration owner must:
+  1. On `dev`, increment `version` in `.claude-plugin/plugin.json` to the next appropriate semantic version, move
+     `CHANGELOG.md`'s `[Unreleased]` entries under that version, and ensure the `v<version>` tag does not exist.
+  2. Open a pull request from `dev` into `main`, wait for its CI (the full suite) to pass, and merge it.
+  3. Tag the merge commit on `main` as `v<version>` and push that tag to `origin`. Never move or force-push an
+     existing tag.
+  4. Check that `.github/workflows/release.yml` succeeds and publishes the GitHub release; investigate and report
+     any failure. The tag push triggers builds for Linux and macOS on amd64 and arm64.
+
+### Progress log
+
+- `PROGRESS.md` is the running progress log. Update it periodically (at least at every merge or milestone), commit
+  it, and push it to the remote.
+- Each entry gives the date and time, what landed (branches, commits), what is in flight, test results, and
+  blockers or decisions.
+
+### Answers to the owner
+
+- Every answer to the owner goes both in the chat and in `ANSWERS.md` at the repository root. Add a new entry at
+  the top with the date and time, the owner's question (quoted or briefly restated), and the answer as given in the
+  chat. Commit it and push it with the next push of `dev`.
+- This applies to the integration owner, who talks to the owner. Subagents report to the integration owner, not to
+  `ANSWERS.md`.
+
+### Implementation agents
+
+- Implementation subagents run on the **Fable** model; when Fable is rate-limited they are relaunched on
+  **Opus 5.5**, taking over the stopped agent's worktree and branch. Research and review agents are not bound by
+  this rule.
+- Every implementation brief includes the git rules above and the acceptance checks below.
+
+### Acceptance checks
+
+- **The full test suite runs in CI, never on this machine** (owner instruction, 2026-12-18). Nobody, the
+  integration owner included, runs the full `go test ./...` or `go test -race ./...` locally; cancel any such run.
+  The full suite (vet, race tests, shell tests, staticcheck, govulncheck, cross-builds) runs in GitHub Actions on
+  every pull request and every push to `dev` and `main`. A merge waits for that CI run to pass.
+- Locally: `gofmt -l .` prints nothing, `go vet ./...` and `go build ./...` pass, and `go test` passes for the
+  packages of the files changed, plus the end-to-end scripts of the feature.
+- Implementers finish the job: a final report has no "left undone" list except explicit owner decisions.
+
 ## Facts about `claude --bg` that the code relies on
 
 Verified against Claude Code 2.1.337 to 2.1.339:
@@ -93,11 +156,11 @@ Verified against Claude Code 2.1.337 to 2.1.339:
 
 ## Testing
 
-- `go vet ./... && go test -race ./...` (about 5 minutes; `internal/cli` and `internal/daemon` run the real binary),
-  `staticcheck ./...`, `govulncheck ./...`.
+- The full suite runs in CI only (see Acceptance checks): `go vet ./... && go test -race ./...`, `staticcheck ./...`,
+  `govulncheck ./...`, and the shell tests below. Locally, test only the packages you changed.
 - `bash tests/install_test.sh`, `tests/launcher_test.sh`, `tests/readme_test.sh` (runs the README's install, join,
   upgrade and uninstall commands against a local release of the checkout), `tests/pii_test.sh` (no names, emails,
   hostnames, home paths or keys in tracked files).
-- Live runs use Claude Code against a gateway at `$GATEWAY` (default `http://localhost:4000`) with model
-  `gpt-6-luna`: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`, `tests/w2_shortener.sh`.
+- Live runs with real Claude Code: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`,
+  `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`. Where and with what to run them is in `PRIVATE_RULES.md`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).

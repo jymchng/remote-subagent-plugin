@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -13,7 +12,6 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/link"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
-	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
 	"github.com/jymchng/remote-subagent-plugin/internal/wire"
 )
@@ -121,6 +119,13 @@ func (m *Mesh) machineWorker(ctx context.Context, machine string) {
 			return
 		}
 		c := m.connTo(machine)
+		if c == nil {
+			progressed := m.relayPending(ctx, machine, msgs)
+			if progressed {
+				backoff = m.cfg.RetryMin
+				continue
+			}
+		}
 		if c == nil { // D14: the machine is away; hold, no retry traffic, resume on link up
 			select {
 			case <-ctx.Done():
@@ -214,36 +219,41 @@ func (m *Mesh) deliverOne(ctx context.Context, c *link.Conn, msg spool.Message) 
 	}
 }
 
-// handleDeliver runs on the machine that owns the destination.
+// handleDeliver runs on the machine that owns the destination, or on a relay (relay.go).
 func (m *Mesh) handleDeliver(peer string) link.Handler {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
 		var d meshproto.Deliver
 		if err := json.Unmarshal(body, &d); err != nil {
 			return nil, coded("bad_request", "deliver: "+err.Error())
 		}
+		origin := d.Origin
+		if origin == "" {
+			origin = peer
+		}
+		if machineOf(d.From) != origin { // a machine can only send as one of its own entities
+			return nil, coded("forbidden", "deliver from "+string(d.From)+" claims origin "+origin)
+		}
+		if origin != peer && !m.knownMachine(origin) { // relayed: the relay speaks for a machine we know
+			return nil, coded("forbidden", "deliver relayed by "+peer+" for unknown origin "+origin)
+		}
 		if machineOf(d.To) != m.cfg.Machine {
-			return reply(meshproto.DeliverReply{Result: ResultUnknownDestination, Detail: "not owned here"})
-		}
-		if d.Origin != "" && d.Origin != peer {
-			return nil, coded("forbidden", "deliver claims origin "+d.Origin+" on a link from "+peer)
-		}
-		if machineOf(d.From) != peer { // a machine can only send as one of its own entities
-			return nil, coded("forbidden", "deliver from "+string(d.From)+" on a link from "+peer)
+			return m.relay(ctx, peer, d)
 		}
 		if _, ok := m.cfg.Registry.Get(d.To); !ok {
 			return reply(meshproto.DeliverReply{Result: ResultUnknownDestination})
 		}
-		// Duplicate filter (PRD-09 P09-R4): record before delivering, confirm after.
-		st, err := m.cfg.Dedup.Begin(peer, d.MsgID)
+		// Duplicate filter (PRD-09 P09-R4), keyed by the origin so a path change does not
+		// defeat it: record before delivering, confirm after.
+		st, err := m.cfg.Dedup.Begin(origin, d.MsgID)
 		if err != nil {
 			return nil, coded("internal", "dedup: "+err.Error())
 		}
 		if st == spool.DedupDelivered {
 			return reply(meshproto.DeliverReply{Result: ResultDelivered, Dup: true})
 		}
-		res, detail := m.cfg.Local.Deliver(ctx, d.To, d.Line, DeliverEnv{Hops: d.Hops, From: d.From, Origin: peer})
+		res, detail := m.cfg.Local.Deliver(ctx, d.To, d.Line, DeliverEnv{Hops: d.Hops, From: d.From, Origin: origin})
 		if res == ResultDelivered {
-			if err := m.cfg.Dedup.Done(peer, d.MsgID); err != nil {
+			if err := m.cfg.Dedup.Done(origin, d.MsgID); err != nil {
 				m.log.Warn("dedup done failed", "err", err)
 			}
 		}
@@ -262,18 +272,7 @@ func reply(v any) ([]byte, error) {
 // authenticated by the link (the peer is a mesh member) and nothing else (D15).
 func (m *Mesh) handleRPC(kind string) link.Handler {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
-		srv := m.cfg.Local.Server
-		if srv == nil {
-			return nil, coded("unsupported", "this machine does not serve "+kind)
-		}
-		switch kind {
-		case meshproto.KindSpawn:
-			return srv.HandleSpawn(ctx, body)
-		case meshproto.KindStop:
-			return srv.HandleStop(ctx, body)
-		default:
-			return srv.HandleInventory(ctx, body)
-		}
+		return m.serveRPC(ctx, kind, body)
 	}
 }
 
@@ -282,7 +281,7 @@ func (m *Mesh) handleRPC(kind string) link.Handler {
 func (m *Mesh) Call(ctx context.Context, machine, kind string, body []byte) (string, []byte, error) {
 	c := m.connTo(machine)
 	if c == nil {
-		return "", nil, rpc.NotSent(fmt.Errorf("no live link to %q", machine))
+		return m.callViaRelay(ctx, machine, kind, body) // P06-R11: through a third machine, if one has a link
 	}
 	rk, reply, err := c.Call(ctx, meshproto.ClassRPC, kind, body)
 	// link.Conn.Call returns an error FRAME as both a reply and a *link.RemoteError. rpc.Call's contract
@@ -336,12 +335,20 @@ func (m *Mesh) Machines() []MachineInfo {
 	for _, n := range names {
 		add(n)
 	}
+	for _, n := range m.knownNames() {
+		add(n)
+	}
 	for _, e := range m.cfg.Registry.Snapshot().All() {
 		add(e.Machine)
 	}
 	for i := range out {
 		if !out[i].Self {
 			out[i].Queued = m.queuedFor(out[i].Name)
+			out[i].Left = !out[i].Up && m.stateOf(out[i].Name) == meshproto.MemberLeft
+			out[i].Health = m.swimStateOf(out[i].Name)
+			if out[i].Health == meshproto.MemberLeft {
+				out[i].Health = ""
+			}
 		}
 	}
 	return out
@@ -364,6 +371,8 @@ type MachineInfo struct {
 	Self    bool      `json:"self,omitempty"`
 	Up      bool      `json:"up"`
 	Inbound bool      `json:"inbound,omitempty"`
+	Left    bool      `json:"left,omitempty"`   // it announced a graceful leave (rsap down)
+	Health  string    `json:"health,omitempty"` // "suspect" or "dead" (SWIM, P05-R4); "" when alive
 	Since   time.Time `json:"since,omitempty"`
 	Queued  int       `json:"queued"` // messages waiting in the spool for this machine
 }

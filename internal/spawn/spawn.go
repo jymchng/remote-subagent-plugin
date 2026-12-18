@@ -57,6 +57,9 @@ type Result struct {
 	Label      entity.Label
 }
 
+// DefaultMaxEntities is how many sessions the registry may hold before spawns are refused (P07-R10).
+const DefaultMaxEntities = 20000
+
 // Config configures a Spawner. Zero values get the documented defaults.
 type Config struct {
 	Machine  string             // required: this machine's name, the first half of every entity.ID
@@ -77,7 +80,17 @@ type Config struct {
 	MinFreeRAM  uint64
 	MinFreeDisk uint64
 
+	// MaxEntities refuses a spawn with registry_full once the registry (every machine's sessions) holds
+	// this many, counting spawns in progress here (PRD-07 P07-R10). Default 20,000.
+	MaxEntities int
+
 	MinVersion string // oldest supported Claude Code, default "2.1.332" (oldest recorded bg session)
+
+	// AliasQuorum, when set, runs after the alias is reserved locally and before claude is started:
+	// it asks the other members to hold the alias too (PRD-07 P07-R4, D18). A non-nil error refuses
+	// the spawn with alias_taken. AliasRelease undoes it when the spawn then fails.
+	AliasQuorum  func(ctx context.Context, alias string, id entity.ID) error
+	AliasRelease func(alias string, id entity.ID)
 
 	PollInterval time.Duration // transcript / file polling, default 150ms
 	AgentsTTL    time.Duration // `claude agents` cache, default 2s
@@ -103,6 +116,9 @@ func (c *Config) defaults() {
 	}
 	if c.Cwd == "" {
 		c.Cwd, _ = os.Getwd()
+	}
+	if c.MaxEntities <= 0 {
+		c.MaxEntities = DefaultMaxEntities
 	}
 	if c.MaxConcurrentSpawns <= 0 {
 		c.MaxConcurrentSpawns = 4
@@ -158,6 +174,9 @@ type Spawner struct {
 	// The registry cannot rebind a reservation to a new ID atomically, and the real ID is
 	// known only after claude has printed it.
 	aliasMu sync.Mutex
+	// starting counts spawns that passed the MaxEntities check and are not in the registry yet.
+	// Guarded by aliasMu.
+	starting int
 
 	verMu sync.Mutex
 	verOK bool
@@ -321,7 +340,14 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 	// Reserve the alias before exec so concurrent spawns of one alias cannot both run.
 	pending, _ := entity.MakeID(s.cfg.Machine, randHex(4))
 	s.aliasMu.Lock()
+	if n := s.reg.Snapshot().Len() + s.starting; n >= s.cfg.MaxEntities {
+		s.aliasMu.Unlock()
+		return res, newErr(CodeRegistryFull, "the mesh already has %d sessions (the limit is %d, RSAP_MAX_ENTITIES): stop some first", n, s.cfg.MaxEntities)
+	}
 	rerr := s.reg.ReserveAlias(req.Alias, pending)
+	if rerr == nil {
+		s.starting++
+	}
 	s.aliasMu.Unlock()
 	if rerr != nil {
 		if rerr == registry.ErrAliasTaken {
@@ -332,9 +358,22 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 	reserved := true
 	defer func() {
 		if reserved {
+			s.aliasMu.Lock()
+			s.starting--
 			s.reg.ReleaseAlias(req.Alias, pending)
+			s.aliasMu.Unlock()
 		}
 	}()
+	if s.cfg.AliasQuorum != nil && req.Alias != "" {
+		if qerr := s.cfg.AliasQuorum(ctx, req.Alias, pending); qerr != nil {
+			return res, newErr(CodeAliasTaken, "alias %q is already in use on another machine", req.Alias)
+		}
+		defer func() {
+			if err != nil && s.cfg.AliasRelease != nil {
+				s.cfg.AliasRelease(req.Alias, pending)
+			}
+		}()
+	}
 
 	if err := s.slots.acquire(ctx); err != nil {
 		return res, err
@@ -398,6 +437,7 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 	s.aliasMu.Lock()
 	s.reg.ReleaseAlias(req.Alias, pending)
 	perr := s.reg.Put(e)
+	s.starting-- // the entity itself counts from here on
 	s.aliasMu.Unlock()
 	reserved = false
 	if perr != nil {

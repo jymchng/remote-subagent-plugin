@@ -6,7 +6,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -146,25 +148,44 @@ func TestAdminSocketAnswersOnlyAfterEveryListenerIsUp(t *testing.T) {
 	}
 }
 
-// freeAddr returns a 127.0.0.1 address whose port was free a moment ago AND whose port+1 is also
-// free (the join listener uses the mesh port plus one).
+// Mesh test ports come from a band BELOW the kernel's ephemeral range (32768-60999). Every link
+// a daemon dials takes an ephemeral source port, so a port picked from that range and released
+// until the daemon binds it could be handed to somebody's outgoing connection in between (seen as
+// "join listener: address already in use"). Each test process starts at its own offset in the band
+// (test packages run as parallel processes) and never hands the same port out twice.
+var (
+	portMu    sync.Mutex
+	portNext  = 20000 + (os.Getpid()%2000)*5
+	portGiven = map[int]bool{}
+)
+
+// freeAddr returns a 127.0.0.1 address whose port AND port+1 (the join listener uses the mesh port
+// plus one) are free, outside the ephemeral range, and not given out before in this process.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	for i := 0; i < 50; i++ {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
+	portMu.Lock()
+	defer portMu.Unlock()
+	for i := 0; i < 5000; i++ {
+		p := portNext
+		portNext += 2
+		if portNext >= 32000 {
+			portNext = 20000
 		}
-		addr := l.Addr().String()
-		l.Close()
-		ja, err := JoinAddr(addr)
+		if portGiven[p] || portGiven[p+1] {
+			continue
+		}
+		l1, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
 		if err != nil {
 			continue
 		}
-		if l2, err := net.Listen("tcp", ja); err == nil {
-			l2.Close()
-			return addr
+		l2, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p+1)))
+		l1.Close()
+		if err != nil {
+			continue
 		}
+		l2.Close()
+		portGiven[p], portGiven[p+1] = true, true
+		return net.JoinHostPort("127.0.0.1", strconv.Itoa(p))
 	}
 	t.Fatal("no free port pair")
 	return ""

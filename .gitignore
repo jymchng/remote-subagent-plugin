@@ -6,3 +6,5 @@
 /spool.test
 __pycache__/
 /dist/
+/PRIVATE_RULES.md
+/*_UNFINISHED_WORK_*.txt

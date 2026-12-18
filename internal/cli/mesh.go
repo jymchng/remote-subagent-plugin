@@ -16,11 +16,11 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/pki"
 )
 
-// cmdMesh is `rsap mesh init|token|join|ls` (PRD-16, PRD-04). W2 subset: no revoke, signer or
+// cmdMesh is `rsap mesh init|token|join|ls|revoke|unrevoke` (PRD-16, PRD-04). No signer or
 // seeds commands yet.
 func cmdMesh(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: rsap mesh init|token|join|ls")
+		fmt.Fprintln(stderr, "usage: rsap mesh init|token|join|ls|revoke|unrevoke")
 		return ExitUsage
 	}
 	switch args[0] {
@@ -32,8 +32,10 @@ func cmdMesh(args []string, stdout, stderr io.Writer) int {
 		return meshJoin(args[1:], stdout, stderr)
 	case "ls":
 		return meshLs(args[1:], stdout, stderr)
+	case "revoke", "unrevoke":
+		return meshRevoke(args[0], args[1:], stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "rsap mesh: unknown subcommand %q (want init, token, join or ls)\n", args[0])
+	fmt.Fprintf(stderr, "rsap mesh: unknown subcommand %q (want init, token, join, ls, revoke or unrevoke)\n", args[0])
 	return ExitUsage
 }
 
@@ -81,6 +83,7 @@ func meshToken(args []string, stdout, stderr io.Writer) int {
 	ttl := fs.Duration("ttl", 15*time.Minute, "how long the token is valid")
 	uses := fs.Int("uses", 1, "how many machines may join with it")
 	host := fs.String("host", "", "address other machines use to reach this one (host or host:port); required")
+	replace := fs.String("replace", "", "lift the revocation of MACHINE so it can join again with a new certificate (its old one stays rejected)")
 	if _, err := parseInterspersed(fs, args); err != nil {
 		return ExitUsage
 	}
@@ -103,6 +106,13 @@ func meshToken(args []string, stdout, stderr io.Writer) int {
 	if _, _, err := net.SplitHostPort(h); err != nil {
 		h = net.JoinHostPort(strings.Trim(h, "[]"), port)
 	}
+	if *replace != "" { // P04-R8: the revoked machine may come back, with a new certificate
+		if _, err := m.Replace(*replace); err != nil {
+			fmt.Fprintln(stderr, "rsap mesh token --replace:", err)
+			return ExitGeneric
+		}
+		*uses = 1
+	}
 	tok, err := m.NewToken(*ttl, *uses, []string{h})
 	if err != nil {
 		fmt.Fprintln(stderr, "rsap mesh token:", err)
@@ -119,12 +129,13 @@ func meshJoin(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "this machine's name (default: the hostname)")
 	listen := fs.String("listen", "0.0.0.0:7777", "host:port this machine accepts mesh links on")
+	replace := fs.Bool("replace", false, "take a new identity although this machine holds one (after the founder ran `rsap mesh token --replace`); the old one is kept aside")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return ExitUsage
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(stderr, "usage: rsap mesh join <token> [--name MACHINE] [--listen HOST:PORT]")
+		fmt.Fprintln(stderr, "usage: rsap mesh join <token> [--name MACHINE] [--listen HOST:PORT] [--replace]")
 		return ExitUsage
 	}
 	tok, err := pki.ParseToken(pos[0])
@@ -141,8 +152,20 @@ func meshJoin(args []string, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 	if _, err := pki.Load(Home()); err == nil {
-		fmt.Fprintf(stderr, "rsap mesh join: %s already holds a mesh identity; refusing to overwrite it\n", Home())
-		return ExitGeneric
+		if !*replace {
+			fmt.Fprintf(stderr, "rsap mesh join: %s already holds a mesh identity; refusing to overwrite it (--replace keeps the old one aside)\n", Home())
+			return ExitGeneric
+		}
+		if running() {
+			fmt.Fprintln(stderr, "rsap mesh join --replace: stop the daemon first (`rsap down`)")
+			return ExitGeneric
+		}
+		aside := filepath.Join(Home(), fmt.Sprintf("pki.replaced-%d", time.Now().Unix()))
+		if err := os.Rename(filepath.Join(Home(), "pki"), aside); err != nil {
+			fmt.Fprintln(stderr, "rsap mesh join --replace:", err)
+			return ExitGeneric
+		}
+		fmt.Fprintf(stdout, "old identity kept in %s\n", aside)
 	}
 	var id *pki.Identity
 	var last error
@@ -206,11 +229,20 @@ func meshLs(args []string, stdout, stderr io.Writer) int {
 		return ExitOK
 	}
 	fmt.Fprintf(stdout, "mesh %s, this machine %s, listening on %s, certificate expires %s\n", r.MeshID, r.Machine, r.Listen, r.CertEnds)
+	if r.CertErr != "" {
+		fmt.Fprintf(stdout, "WARNING: the certificate was not renewed: %s\n", r.CertErr)
+	}
 	fmt.Fprintf(stdout, "%-20s %-6s %-9s %s\n", "MACHINE", "LINK", "QUEUED", "SINCE")
 	for _, m := range r.Machines {
 		state := "down"
 		if m.Up {
 			state = "up"
+		}
+		if m.Health != "" { // suspect or dead (SWIM)
+			state = m.Health
+		}
+		if m.Left {
+			state = "left"
 		}
 		if m.Self {
 			state = "self"
@@ -290,5 +322,34 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 	if !r.OK {
 		return ExitGeneric
 	}
+	return ExitOK
+}
+
+// meshRevoke is `rsap mesh revoke|unrevoke <machine>`, run on the founder (PRD-04 P04-R7). The
+// signed list is written under RSAP_HOME; the running daemon notices it within a second and
+// gossips it, and every daemon then drops its links to the machine and refuses new ones.
+func meshRevoke(verb string, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("mesh "+verb, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	pos, err := parseInterspersed(fs, args)
+	if err != nil || len(pos) != 1 {
+		fmt.Fprintf(stderr, "usage: rsap mesh %s <machine>\n", verb)
+		return ExitUsage
+	}
+	m, err := pki.LoadMesh(Home())
+	if err != nil {
+		fmt.Fprintf(stderr, "rsap mesh %s: this machine does not hold the mesh CA key (run it on the founder): %v\n", verb, err)
+		return ExitNotFound
+	}
+	if verb == "revoke" {
+		_, err = m.Revoke(pos[0])
+	} else {
+		_, err = m.Unrevoke(pos[0])
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "rsap mesh %s: %v\n", verb, err)
+		return ExitGeneric
+	}
+	fmt.Fprintf(stdout, "%sd %s\n", verb, pos[0])
 	return ExitOK
 }
