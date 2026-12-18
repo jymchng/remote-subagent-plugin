@@ -50,6 +50,8 @@ const (
 	OpAliasGrant  = "alias_grant"  // this machine answered another's alias reservation
 	OpAliasCancel = "alias_cancel" // a reservation this machine granted was cancelled
 	OpAliasRename = "alias_rename" // a session's alias was changed to settle a clash
+	OpAliasSet    = "alias_set"    // an operator set or removed a session's alias (`rsap alias`)
+	OpSpoolPurge  = "spool_purge"  // an operator dropped queued messages (`rsap spool purge`)
 )
 
 // Results.
