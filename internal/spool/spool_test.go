@@ -837,3 +837,30 @@ func TestThroughput(t *testing.T) {
 func sortDurations(d []time.Duration) {
 	sort.Slice(d, func(i, j int) bool { return d[i] < d[j] })
 }
+
+// AckMany removes every named message in one commit; unknown ids and repeats are not errors.
+func TestAckMany(t *testing.T) {
+	s := open(t, tmpDir(t), opts())
+	defer s.Close()
+	for _, id := range []string{"a", "b", "c"} {
+		s.Append(msg(id, fA, dA))
+	}
+	s.Append(msg("d", fA, dB))
+	refs := []AckRef{{dA, "a"}, {dA, "c"}, {dB, "d"}, {dA, "never"}, {dA, "a"}}
+	if err := s.AckMany(refs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AckMany(nil); err != nil {
+		t.Fatal(err)
+	}
+	st := s.Stats()
+	if st.Acks != 3 || st.TotalDepth != 1 || st.Dests[dA].Depth != 1 {
+		t.Fatalf("%+v", st)
+	}
+	if p := s.Pending(dA, 0); len(p) != 1 || p[0].MsgID != "b" {
+		t.Fatalf("left: %+v", p)
+	}
+	if d := s.Dests(); len(d) != 1 || d[0] != dA {
+		t.Fatalf("dests %v", d)
+	}
+}

@@ -785,6 +785,25 @@ func (s *Spool) Ack(dest entity.ID, msgID string) error {
 	return s.submit(&op{kind: opDelete, dels: []delKey{{dest, msgID}}}).err
 }
 
+// AckRef names one queued message for AckMany.
+type AckRef struct {
+	Dest  entity.ID
+	MsgID string
+}
+
+// AckMany deletes every message in refs with one trip through the commit loop: a delivered batch
+// costs one commit instead of one per message (S6). Unknown ids are not an error.
+func (s *Spool) AckMany(refs []AckRef) error {
+	if len(refs) == 0 {
+		return nil
+	}
+	dels := make([]delKey, len(refs))
+	for i, a := range refs {
+		dels[i] = delKey{a.Dest, a.MsgID}
+	}
+	return s.submit(&op{kind: opDelete, dels: dels}).err
+}
+
 // Purge drops everything queued for dest and returns how many messages it had.
 func (s *Spool) Purge(dest entity.ID) (int, error) {
 	r := s.submit(&op{kind: opPurge, dest: dest})
