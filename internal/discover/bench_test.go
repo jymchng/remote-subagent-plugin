@@ -126,3 +126,20 @@ func BenchmarkScan1000ColdReuse(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkTick1000Idle is what the 1 s tick costs with the watch active and nothing
+// changed: no directory read, a pid check per session every AliveEvery, a full check every
+// ProbeEvery (both staggered). Compare with BenchmarkScan1000PollDefaultProbe, the tick
+// before the watch.
+func BenchmarkTick1000Idle(b *testing.B) {
+	e := benchEnv(b, 1000)
+	e.sc.cfg.ProbeEvery, e.sc.cfg.AliveEvery = DefaultProbeEvery, DefaultAliveEvery
+	e.sc.ScanOnce(context.Background())
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		e.clock.Advance(time.Second)
+		if err := e.sc.scan(context.Background(), false, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

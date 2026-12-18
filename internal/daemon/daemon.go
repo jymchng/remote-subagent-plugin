@@ -284,24 +284,49 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.hookSrv = &hook.Server{Handler: d.Hook, Token: d.token, Health: d.healthJSON}
 
+	phases := make([]any, 0, 16)
+	mark := time.Now()
+	phase := func(name string) {
+		now := time.Now()
+		phases = append(phases, name+"_ms", now.Sub(mark).Milliseconds())
+		mark = now
+	}
+	phase("listeners")
 	if err := d.Peers.Start(ctx); err != nil {
 		return fmt.Errorf("daemon: peers: %w", err)
 	}
 	// P07-R8: restore this machine's own entities, tombstones and clock before reconciling with
 	// `claude agents`, which then marks what no longer exists. A bad file is moved aside, never fatal.
+	phase("peers")
 	if err := d.Registry.Load(d.cfg.RegistryFile()); err != nil {
 		d.log.Warn("registry state not restored", "err", err)
 	}
+	phase("registry_load")
 	d.stopSave = d.Registry.AutoSave(d.cfg.RegistryFile(), 500*time.Millisecond, func(err error) { d.log.Warn("registry save failed", "err", err) })
-	if _, err := d.Spawner.Reconcile(ctx); err != nil {
-		d.log.Warn("reconcile failed", "err", err)
-	}
-	if d.Scanner != nil {
-		if err := d.Scanner.ScanOnce(ctx); err != nil {
-			d.log.Warn("first scan failed", "err", err)
+	// Reconcile with `claude agents` and the first discovery scan read every session file and
+	// probe every session: at 5,000 sessions that is most of a second, and `claude agents`
+	// alone takes seconds on a busy machine. The restored registry already names every session,
+	// so they run beside the rest of the start, and ready waits for them at most
+	// initialSettle (S11: ready in under a second).
+	settled := make(chan struct{})
+	d.goRun(func() {
+		t0 := time.Now()
+		if _, err := d.Spawner.Reconcile(ctx); err != nil {
+			d.log.Warn("reconcile failed", "err", err)
 		}
-		d.goRun(func() { d.Scanner.Run(ctx) })
-	}
+		t1 := time.Now()
+		if d.Scanner != nil {
+			if err := d.Scanner.ScanOnce(ctx); err != nil {
+				d.log.Warn("first scan failed", "err", err)
+			}
+		}
+		d.log.Info("discovery settled", "reconcile_ms", t1.Sub(t0).Milliseconds(), "first_scan_ms", time.Since(t1).Milliseconds(),
+			"entities", d.Registry.Snapshot().Len())
+		close(settled)
+		if d.Scanner != nil {
+			d.Scanner.Run(ctx)
+		}
+	})
 	if d.Mesh != nil {
 		d.renewFounder() // before the listeners: a founder that was off for months starts with a valid certificate
 		if err := d.Mesh.Start(ctx); err != nil {
@@ -318,6 +343,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		}
 	}
 	d.goRun(func() { d.Inventory.Run(ctx) })
+	d.goRun(func() { d.sampleLookups(ctx) })
 	d.goRun(func() { d.auditLoop(ctx) })
 	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
 	if err := d.startMetrics(); err != nil {
@@ -326,6 +352,13 @@ func (d *Daemon) Start(ctx context.Context) error {
 	if err := d.startOTel(ctx); err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
+	phase("mesh")
+	select { // a small machine is fully discovered when it reports ready
+	case <-settled:
+	case <-time.After(initialSettle):
+	case <-ctx.Done():
+	}
+	phase("settle")
 	// Last: from here on `rsap up` reports the daemon as up, so everything else is listening.
 	aln, err := listenAdmin(d.cfg.AdminSocket())
 	if err != nil {
@@ -333,8 +366,28 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.adminLn = aln
 	d.goRun(func() { d.serveAdmin(ctx) })
+	phase("rest")
+	d.log.Info("daemon ready", append([]any{"start_ms", time.Since(d.started).Milliseconds(), "entities", d.Registry.Snapshot().Len()}, phases...)...)
 	return nil
 }
+
+// sampleLookups feeds rsap_registry_lookup_seconds from outside the message path.
+func (d *Daemon) sampleLookups(ctx context.Context) {
+	t := time.NewTicker(registry.SampleLookupsEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			d.Registry.SampleLookups(registry.SampleLookupsN)
+		}
+	}
+}
+
+// initialSettle is how long Start waits for reconcile and the first discovery scan before it
+// reports ready anyway; they then finish in the background.
+const initialSettle = 500 * time.Millisecond
 
 func (d *Daemon) goRun(f func()) {
 	d.wg.Add(1)

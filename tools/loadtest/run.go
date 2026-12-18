@@ -766,7 +766,9 @@ func (o *orch) drive(hosts []*machine, rate, seconds float64, target string, dur
 // idle is S10: every daemon's RSS and CPU with the whole mesh's sessions registered and no load.
 func (o *orch) idle() error {
 	time.Sleep(5 * time.Second)
+	o.signalDaemons(syscall.SIGUSR1) // a CPU profile of the idle window alone
 	fp := o.sampleDaemons(20 * time.Second)
+	o.signalDaemons(syscall.SIGUSR1)
 	o.result("idle", map[string]any{"entities_per_registry": o.cfg.Machines * o.cfg.Sessions, "footprint": fp})
 	return nil
 }
@@ -775,6 +777,7 @@ func (o *orch) idle() error {
 func (o *orch) startup() error {
 	m := o.ms[len(o.ms)-1]
 	var ds []float64
+	var phases []string
 	for i := 0; i < 3; i++ {
 		o.stopDaemon(m)
 		d, err := o.startDaemon(m)
@@ -782,9 +785,10 @@ func (o *orch) startup() error {
 			return err
 		}
 		ds = append(ds, d.Seconds())
+		phases = append(phases, lastReadyLine(filepath.Join(m.rsapHome, "daemon.log")))
 	}
 	sort.Float64s(ds)
-	o.result("startup", map[string]any{"machine": m.name, "start_to_ready_seconds": ds})
+	o.result("startup", map[string]any{"machine": m.name, "start_to_ready_seconds": ds, "phases": phases})
 	return o.waitMesh(60 * time.Second)
 }
 
@@ -1067,5 +1071,25 @@ func soakVerdict(ss []soakSample) map[string]any {
 		"goroutines_early_max": ge, "goroutines_late_max": gl,
 		"sent": last.Sent, "received": last.Received,
 		"pass": ok,
+	}
+}
+
+// lastReadyLine is the daemon's last "daemon ready" log line: how long each start phase took.
+func lastReadyLine(path string) string {
+	b, _ := os.ReadFile(path)
+	lines := strings.Split(string(b), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.Contains(lines[i], "daemon ready") {
+			return lines[i]
+		}
+	}
+	return ""
+}
+
+func (o *orch) signalDaemons(sig syscall.Signal) {
+	for _, m := range o.ms {
+		if m.daemon != nil && m.daemon.Process != nil {
+			_ = m.daemon.Process.Signal(sig)
+		}
 	}
 }

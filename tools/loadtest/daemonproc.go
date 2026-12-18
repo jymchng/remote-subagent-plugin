@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"sync"
 	"syscall"
 	"time"
 
@@ -65,7 +66,7 @@ func runDaemon(args []string) error {
 		HookAddr:      "127.0.0.1:0",
 		MaxEntities:   *maxEnt,
 		DiscoverEvery: *discover,
-		Logger:        slog.New(slog.NewTextHandler(lf, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		Logger:        slog.New(readyAndWarn{slog.NewTextHandler(lf, &slog.HandlerOptions{Level: slog.LevelInfo})}),
 		MeshLink: func(c *mesh.Config) {
 			c.LinkOptions.Dialer = sh.Dial
 		},
@@ -79,6 +80,30 @@ func runDaemon(args []string) error {
 		return err
 	}
 	go serveDebug(filepath.Join(*home, "lt-debug.sock"))
+	var mu sync.Mutex // guards cpuFile once the rotation goroutine runs
+	if cpuFile != nil {
+		// SIGUSR1 starts the next CPU profile segment, so a scenario (idle) gets a profile of
+		// its own window: <machine>.cpu.pprof, then .cpu.idle.pprof, then .cpu.after-idle.pprof.
+		usr := make(chan os.Signal, 1)
+		signal.Notify(usr, syscall.SIGUSR1)
+		segs := []string{"idle", "after-idle"}
+		go func() {
+			for range usr {
+				mu.Lock()
+				if len(segs) > 0 {
+					f, err := os.Create(filepath.Join(*prof, *machine+".cpu."+segs[0]+".pprof"))
+					segs = segs[1:]
+					if err == nil {
+						pprof.StopCPUProfile()
+						cpuFile.Close()
+						cpuFile = f
+						_ = pprof.StartCPUProfile(f)
+					}
+				}
+				mu.Unlock()
+			}
+		}()
+	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
@@ -88,6 +113,8 @@ func runDaemon(args []string) error {
 	case <-done:
 	case <-time.After(10 * time.Second):
 	}
+	mu.Lock() // no rotation while the final profile is written
+	defer mu.Unlock()
 	if cpuFile != nil {
 		pprof.StopCPUProfile()
 		cpuFile.Close()
@@ -127,3 +154,20 @@ type debugInfo struct {
 	HeapInuse  uint64 `json:"heap_inuse"`
 	Sys        uint64 `json:"sys"`
 }
+
+// readyAndWarn passes warnings and errors, and the one "daemon ready" line with the start
+// phases (S11), but not the daemon's other informational lines.
+type readyAndWarn struct{ slog.Handler }
+
+func (h readyAndWarn) Handle(ctx context.Context, r slog.Record) error {
+	if r.Level < slog.LevelWarn && r.Message != "daemon ready" && r.Message != "discovery settled" {
+		return nil
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h readyAndWarn) WithAttrs(as []slog.Attr) slog.Handler {
+	return readyAndWarn{h.Handler.WithAttrs(as)}
+}
+
+func (h readyAndWarn) WithGroup(n string) slog.Handler { return readyAndWarn{h.Handler.WithGroup(n)} }
