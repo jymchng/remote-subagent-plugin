@@ -1,0 +1,13 @@
+{
+  "PID": 106685,
+  "SessionID": "104d4b3f-9bed-4373-a4cb-ad3cb287dcc7",
+  "Short": "104d4b3f",
+  "Cwd": "/home/user/work",
+  "ProcStart": "524780902",
+  "Kind": "bg",
+  "Socket": "/tmp/cc-socks-1002/106685.sock",
+  "Name": "golden capture",
+  "Status": "idle",
+  "Version": "2.1.352",
+  "StartedAt": 1797565277195
+}

@@ -1,0 +1,6 @@
+Starting background service…
+backgrounded · 104d4b3f · golden capture
+  claude agents             list sessions
+  claude attach 104d4b3f    open in this terminal
+  claude logs 104d4b3f      show recent output
+  claude stop 104d4b3f      stop this session
