@@ -5,6 +5,16 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
 
 ## Log
 
+### 2026-12-18 17:00 CET
+
+- **Decisions (owner):** release 2.2.0 now, without waiting for the soak; S6 is a known gap, redesigned after the
+  release; the margin on a target is 2x; a soak passes if its last 12 h are flat (RSS under 10% growth, nothing lost,
+  goroutines steady).
+- **Re-graded at 2x:** S6, S10's idle CPU and S3 on the Codespace miss; the rest are met (docs/PERFORMANCE.md).
+- **In flight:** release 2.2.0 (`w4-release-2.2.0` → `dev` → `main`, tag `v2.2.0`). The 24 h soak at 1.2 h: summed
+  RSS 1,008 MiB, all messages delivered, goroutines flat at about 13,500; m00's live heap 47 to 55 MB in 50 minutes.
+  A local job keeps the Codespace awake every 25 minutes.
+
 ### 2026-12-18 16:10 CET
 
 - **Landed in `dev`:** #20 (mesh: batches of up to 64 with one fsync, the lost wake-up fixed), #21 (inotify

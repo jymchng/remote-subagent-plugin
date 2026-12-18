@@ -24,20 +24,21 @@ host, a lower bound for latency"); it is not a substitute for real machines.
 
 Re-measured 2026-12-18 on `dev` at `04597ec` (after #20 to #23), Codespace column; the CI column
 is the nightly load job of #21 (run 50306884689) on a GitHub-hosted runner. The owner accepts a
-result within a 200% margin of its target (2026-12-18): an upper bound may be exceeded up to 3x
-(S3 p99 under 30 ms, idle CPU under 3%), a lower bound must reach a third (S5 at least 17
-machines, S6 at least 33,333 msg/s). Both verdicts are given.
+result within a margin of its target (2026-12-18), which the owner set at 2x: an upper bound may
+be exceeded up to 2x (S3 p99 under 20 ms, idle CPU under 2%), a lower bound must reach half (S5 at
+least 25 machines, S6 at least 50,000 msg/s). Both verdicts are given. Release 2.2.0 ships with
+the misses below as known gaps (owner decision, 2026-12-18).
 
-| ID | Objective | Target | Codespace, `04597ec` | CI runner | Before (`w4-perf`) | Strict | Within 200% |
+| ID | Objective | Target | Codespace, `04597ec` | CI runner | Before (`w4-perf`) | Strict | Within 2x |
 |---|---|---|---|---|---|---|---|
-| S3 | Cross-machine overhead over RTT (p99) | < 10 ms | p50 6.1 ms, **p99 41 ms** (5 machines, 50 msg/s); 1% loss: p99 219 ms (a lost segment costs Linux's 200 ms minimum RTO) | p50 1.6 ms, p99 7.2 ms | p99 786 ms | missed (met on CI) | **missed on the Codespace** (41 against 30 ms), met on CI |
+| S3 | Cross-machine overhead over RTT (p99) | < 10 ms | p50 6.1 ms, **p99 41 ms** (5 machines, 50 msg/s); 1% loss: p99 219 ms (a lost segment costs Linux's 200 ms minimum RTO) | p50 1.6 ms, p99 7.2 ms | p99 786 ms | missed (met on CI) | **missed on the Codespace** (41 against 20 ms), met on CI |
 | S4 | Sessions in the mesh | 10,000 | 10,000 (2 x 5,000), registered on both | - | same | met | met |
-| S5 | Machines in the mesh | 50 | 17 daemons on one 4-vCPU Codespace: full mesh of links in 1.5 s; 25: in 3.8 s; every session on every machine, all messages delivered | - | not shown | not shown (50) | **met** (25 shown) |
-| S6 | Aggregate throughput | 100,000 msg/s | 6,082 msg/s delivered at 20,000 offered (5 machines; a backlog builds); 1,985 of 2,000 offered | 1,986 of 2,000 offered | 1,588 msg/s | **missed** | **missed** (needs 33,333) |
+| S5 | Machines in the mesh | 50 | 17 daemons on one 4-vCPU Codespace: full mesh of links in 1.5 s; 25: in 3.8 s; every session on every machine, all messages delivered | - | not shown | not shown (50) | **met** (25 shown, the least the margin allows) |
+| S6 | Aggregate throughput | 100,000 msg/s | 6,082 msg/s delivered at 20,000 offered (5 machines; a backlog builds); 1,985 of 2,000 offered | 1,986 of 2,000 offered | 1,588 msg/s | **missed** | **missed** (needs 50,000) |
 | S7 | Registry lookup p99 | < 1 µs, 0 allocs | 79 ns, 0 allocs | 31 ns, 0 allocs | 78 ns | met | met |
 | S8 | Membership convergence | <= 5 s | 2.3 s (worst rejoin or heal) | 31.2 s (10 machines x 1,000 sessions, an overloaded runner, before #21's scale change) | 2.5 s | met | met |
 | S9 | Spool appends, 1,024 in flight | >= 10k/s; p99 <= 4 x fsync p99 | 205k appends/s; at 10k/s p99 5.2 ms against fsync p99 1.1 ms (4.7x) | 159k/s; p99 16.9 ms against 0.4 ms | 208k/s, 4.0x | missed by a hair (4.7x) | met |
-| S10 | Idle footprint, 10k entities | < 150 MiB, < 1% CPU | 118 MiB, **2.9% CPU** (5,000 of them local sessions); 1,000 entities: 51 MiB, 0.5% | 56 MiB, 0.5% (1,000) | 127 MiB, 12% | CPU missed | **met** (2.9% < 3%) |
+| S10 | Idle footprint, 10k entities | < 150 MiB, < 1% CPU | 118 MiB, **2.9% CPU** (5,000 of them local sessions); 1,000 entities: 51 MiB, 0.5% | 56 MiB, 0.5% (1,000) | 127 MiB, 12% | CPU missed | **CPU missed** (2.9% against 2%) |
 | S11 | Start to ready | < 1 s | 0.32 s worst of 3 with 10,000 entities; 0.13 s with 1,000 | 0.07 s (1,000) | 1.0 to 1.2 s at 10,000 | met | met |
 | S12 | Spawn overhead added by RSAP | < 100 ms | p50 22 ms, p99 81 ms at 20 spawns/s | p50 13 ms, p99 208 ms (shared runner) | p99 75 ms | met | met |
 

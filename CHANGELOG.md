@@ -5,7 +5,10 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
-Wave 4: hardening.
+## [2.2.0] - 2026-12-18
+
+Wave 4: hardening. Known gaps against PRD-19 (docs/PERFORMANCE.md): S6 throughput (6,082 msg/s), S10
+idle CPU at 10,000 entities (2.9%) and S3's p99 on a 4-vCPU Codespace (41 ms).
 
 ### Added (observability, PRD-18)
 - JSON log at `~/.rsap/log/rsapd.log` with rotation (50 MiB, 5 files) and the PRD's fields; message bodies,
