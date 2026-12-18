@@ -1,0 +1,881 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+type runConfig struct {
+	Machines  int
+	Sessions  int
+	Scenarios string
+	Seconds   float64
+	Rate      float64 // chatter: messages/s across the mesh
+	FaninRate float64
+	SpawnRate float64
+	Conns     int
+	Work      string
+	Out       string
+	BasePort  int
+	Shape     Shape
+	ChurnPer  int     // machines that leave and rejoin per minute
+	SplitFor  float64 // partition length, seconds
+}
+
+type machine struct {
+	idx                              int
+	name, dir, home, rsapHome, cHome string
+	listen                           string
+	admin, ctl                       string
+	daemon, host                     *exec.Cmd
+	daemonExit                       chan error
+}
+
+type orch struct {
+	cfg      runConfig
+	self     string // this binary
+	claude   string // the same binary, named claude
+	ms       []*machine
+	shapeF   string
+	results  map[string]any
+	resultMu sync.Mutex
+	tokMu    sync.Mutex
+}
+
+func runOrchestrator(args []string) error {
+	var c runConfig
+	fs := newFlags("run")
+	fs.IntVar(&c.Machines, "machines", 3, "daemons (machines) in the mesh")
+	fs.IntVar(&c.Sessions, "sessions", 20, "sessions per machine")
+	fs.StringVar(&c.Scenarios, "scenarios", "idle,startup,fanin,chatter,spawn,churn,partition", "comma-separated scenarios")
+	fs.Float64Var(&c.Seconds, "seconds", 20, "load duration per scenario")
+	fs.Float64Var(&c.Rate, "rate", 1000, "chatter: messages/s across the mesh")
+	fs.Float64Var(&c.FaninRate, "fanin-rate", 500, "fanin: messages/s into the one receiver")
+	fs.Float64Var(&c.SpawnRate, "spawn-rate", 20, "spawn: spawns/s across the mesh")
+	fs.IntVar(&c.Conns, "conns", 64, "concurrent writers per host")
+	fs.StringVar(&c.Work, "work", "", "work directory (wiped); default $TMPDIR/rsap-loadtest")
+	fs.StringVar(&c.Out, "out", "loadtest-out", "results directory")
+	fs.IntVar(&c.BasePort, "base-port", 31000, "first mesh port (two per machine)")
+	fs.DurationVar(&c.Shape.RTT, "rtt", 0, "shaped round-trip time between machines")
+	fs.DurationVar(&c.Shape.Jitter, "jitter", 0, "shaped jitter (each direction)")
+	fs.Float64Var(&c.Shape.Loss, "loss", 0, "shaped loss, 0..1 (a lost chunk is retransmitted one RTO later)")
+	fs.Int64Var(&c.Shape.Bandwidth, "bandwidth", 0, "shaped bandwidth per link and direction, bytes/s (0 = unlimited)")
+	fs.IntVar(&c.ChurnPer, "churn", 5, "churn: machines that leave and rejoin per minute")
+	fs.Float64Var(&c.SplitFor, "split", 30, "partition: seconds the mesh stays split")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if c.Work == "" {
+		c.Work = filepath.Join(os.TempDir(), "rsap-loadtest")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	o := &orch{cfg: c, self: self, results: map[string]any{}}
+	defer o.stopAll()
+	if err := o.setup(); err != nil {
+		return err
+	}
+	o.result("host", hostInfo())
+	o.result("config", c)
+	for _, sc := range strings.Split(c.Scenarios, ",") {
+		sc = strings.TrimSpace(sc)
+		if sc == "" {
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "== scenario %s\n", sc)
+		var err error
+		switch sc {
+		case "idle":
+			err = o.idle()
+		case "startup":
+			err = o.startup()
+		case "fanin":
+			err = o.fanin()
+		case "chatter":
+			err = o.chatter()
+		case "spawn":
+			err = o.spawnStorm()
+		case "churn":
+			err = o.churn()
+		case "partition":
+			err = o.partition()
+		default:
+			err = fmt.Errorf("unknown scenario %q", sc)
+		}
+		if err != nil {
+			o.result(sc+".error", err.Error())
+			fmt.Fprintf(os.Stderr, "   %s: %v\n", sc, err)
+		}
+		o.save()
+	}
+	o.stopAll()
+	o.save()
+	return nil
+}
+
+func hostInfo() map[string]any {
+	m := map[string]any{"cpus": runtime.NumCPU(), "goos": runtime.GOOS, "goarch": runtime.GOARCH}
+	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
+		m["loadavg_at_start"] = strings.TrimSpace(string(b))
+	}
+	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
+		m["meminfo"] = strings.SplitN(string(b), "\n", 2)[0]
+	}
+	return m
+}
+
+func (o *orch) result(k string, v any) {
+	o.resultMu.Lock()
+	o.results[k] = v
+	o.resultMu.Unlock()
+	if s, ok := v.(string); ok {
+		fmt.Fprintf(os.Stderr, "   %s: %s\n", k, s)
+	} else if b, err := json.Marshal(v); err == nil && len(b) < 400 {
+		fmt.Fprintf(os.Stderr, "   %s: %s\n", k, b)
+	}
+}
+
+func (o *orch) save() {
+	o.resultMu.Lock()
+	b, _ := json.MarshalIndent(o.results, "", "  ")
+	o.resultMu.Unlock()
+	_ = os.MkdirAll(o.cfg.Out, 0o755)
+	_ = os.WriteFile(filepath.Join(o.cfg.Out, "results.json"), b, 0o644)
+}
+
+// --- setup ---------------------------------------------------------------------------------
+
+func (o *orch) env(m *machine, extra ...string) []string {
+	env := []string{}
+	for _, e := range os.Environ() {
+		if strings.HasPrefix(e, "HOME=") || strings.HasPrefix(e, "RSAP_") || strings.HasPrefix(e, "LOADTEST_") {
+			continue
+		}
+		env = append(env, e)
+	}
+	env = append(env, "HOME="+m.home, "RSAP_HOME="+m.rsapHome, "RSAP_MACHINE="+m.name,
+		"RSAP_CLAUDE="+o.claude, "RSAP_CLAUDE_HOME="+m.cHome, "RSAP_HOOK_ADDR=127.0.0.1:0", "LOADTEST_CTL="+m.ctl)
+	return append(env, extra...)
+}
+
+func (o *orch) rsap(m *machine, args ...string) (string, error) {
+	cmd := exec.Command(o.self, append([]string{"rsap"}, args...)...)
+	cmd.Env = o.env(m)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func (o *orch) setup() error {
+	c := o.cfg
+	_ = os.RemoveAll(c.Work)
+	if err := os.MkdirAll(filepath.Join(c.Work, "bin"), 0o755); err != nil {
+		return err
+	}
+	o.claude = filepath.Join(c.Work, "bin", "claude")
+	if err := copyFile(o.self, o.claude); err != nil {
+		return err
+	}
+	o.shapeF = filepath.Join(c.Work, "shape.json")
+	sh := c.Shape
+	sh.Addrs, sh.Group = map[string]string{}, map[string]int{}
+	for i := 0; i < c.Machines; i++ {
+		m := &machine{idx: i, name: fmt.Sprintf("m%02d", i)}
+		m.dir = filepath.Join(c.Work, m.name)
+		m.home = m.dir
+		m.rsapHome = filepath.Join(m.dir, ".rsap")
+		m.cHome = filepath.Join(m.dir, ".claude")
+		m.listen = fmt.Sprintf("127.0.0.1:%d", c.BasePort+2*i)
+		m.admin = filepath.Join(m.rsapHome, "rsapd.sock")
+		m.ctl = filepath.Join(m.dir, "ctl.sock")
+		for _, d := range []string{m.rsapHome, filepath.Join(m.cHome, "sessions")} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				return err
+			}
+		}
+		sh.Addrs[m.listen] = m.name
+		sh.Group[m.name] = i % 2
+		o.ms = append(o.ms, m)
+	}
+	if err := o.writeShape(sh); err != nil {
+		return err
+	}
+	t0 := time.Now()
+	f := o.ms[0]
+	if out, err := o.rsap(f, "mesh", "init", "--name", f.name, "--listen", f.listen); err != nil {
+		return fmt.Errorf("mesh init: %v\n%s", err, out)
+	}
+	if _, err := o.startDaemon(f); err != nil {
+		return err
+	}
+	// Join the others, a few at a time (each join is a TLS round trip to the founder).
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for _, m := range o.ms[1:] {
+		wg.Add(1)
+		go func(m *machine) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			err := o.join(m)
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+			}
+		}(m)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	o.result("setup.mesh_seconds", time.Since(t0).Seconds())
+	if err := o.waitMesh(120 * time.Second); err != nil {
+		return err
+	}
+	o.result("setup.links_seconds", time.Since(t0).Seconds())
+	// Session hosts.
+	t1 := time.Now()
+	for _, m := range o.ms {
+		if err := o.startHost(m); err != nil {
+			return err
+		}
+	}
+	want := o.cfg.Machines * o.cfg.Sessions
+	if err := o.waitEntities(want, 300*time.Second); err != nil {
+		return err
+	}
+	o.result("setup.sessions_converged_seconds", time.Since(t1).Seconds())
+	o.result("setup.sessions_total", want)
+	return nil
+}
+
+func (o *orch) writeShape(sh Shape) error {
+	b, _ := json.Marshal(sh)
+	tmp := o.shapeF + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, o.shapeF)
+}
+
+func (o *orch) readShape() Shape {
+	var sh Shape
+	b, _ := os.ReadFile(o.shapeF)
+	_ = json.Unmarshal(b, &sh)
+	return sh
+}
+
+func (o *orch) join(m *machine) error {
+	f := o.ms[0]
+	var tok string
+	o.tokMu.Lock() // `rsap mesh token` rewrites the founder's token store: one at a time
+	defer o.tokMu.Unlock()
+	for try := 0; try < 5 && tok == ""; try++ {
+		out, err := o.rsap(f, "mesh", "token", "--host", f.listen)
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "rsap1.") {
+				tok = strings.TrimSpace(l)
+			}
+		}
+		if tok == "" {
+			if try == 4 {
+				return fmt.Errorf("mesh token for %s: %v\n%s", m.name, err, out)
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	if out, err := o.rsap(m, "mesh", "join", tok, "--name", m.name, "--listen", m.listen); err != nil {
+		return fmt.Errorf("mesh join %s: %v\n%s", m.name, err, out)
+	}
+	_, err := o.startDaemon(m)
+	return err
+}
+
+// startDaemon starts the machine's daemon and returns how long it took to be ready (its admin
+// socket accepts a connection: `rsap up`'s definition, the admin socket opens last).
+func (o *orch) startDaemon(m *machine) (time.Duration, error) {
+	logf, err := os.OpenFile(filepath.Join(m.dir, "daemon.out"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return 0, err
+	}
+	cmd := exec.Command(o.self, "daemon", "-machine", m.name, "-home", m.rsapHome, "-claude-home", m.cHome,
+		"-claude", o.claude, "-shape", o.shapeF, "-profiles", filepath.Join(o.cfg.Out, "profiles"))
+	cmd.Env = o.env(m)
+	cmd.Stdout, cmd.Stderr = logf, logf
+	t0 := time.Now()
+	if err := cmd.Start(); err != nil {
+		logf.Close()
+		return 0, err
+	}
+	m.daemon = cmd
+	m.daemonExit = make(chan error, 1)
+	go func() { m.daemonExit <- cmd.Wait(); logf.Close() }()
+	for time.Since(t0) < 60*time.Second {
+		if c, err := net.DialTimeout("unix", m.admin, time.Second); err == nil {
+			c.Close()
+			return time.Since(t0), nil
+		}
+		select {
+		case err := <-m.daemonExit:
+			b, _ := os.ReadFile(filepath.Join(m.dir, "daemon.out"))
+			return 0, fmt.Errorf("daemon %s exited: %v\n%s", m.name, err, b)
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+	return 0, fmt.Errorf("daemon %s not ready after 60 s", m.name)
+}
+
+func (o *orch) stopDaemon(m *machine) {
+	if m.daemon == nil || m.daemon.Process == nil {
+		return
+	}
+	_ = m.daemon.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-m.daemonExit:
+	case <-time.After(20 * time.Second):
+		_ = m.daemon.Process.Kill()
+		<-m.daemonExit
+	}
+	m.daemon = nil
+}
+
+func (o *orch) startHost(m *machine) error {
+	logf, err := os.Create(filepath.Join(m.dir, "host.out"))
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(o.claude, "loadtest-host", "-machine", m.name, "-index", strconv.Itoa(m.idx),
+		"-sessions", strconv.Itoa(o.cfg.Sessions), "-claude-home", m.cHome,
+		"-sock-dir", filepath.Join(m.dir, "s"), "-ctl", m.ctl, "-admin", m.admin)
+	cmd.Env = o.env(m)
+	cmd.Stdout, cmd.Stderr = logf, logf
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	m.host = cmd
+	for i := 0; i < 600; i++ {
+		if c, err := net.DialTimeout("unix", m.ctl, time.Second); err == nil {
+			c.Close()
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("session host %s did not start", m.name)
+}
+
+func (o *orch) stopAll() {
+	for _, m := range o.ms {
+		o.stopDaemon(m)
+		if m.host != nil && m.host.Process != nil {
+			_ = m.host.Process.Kill()
+			_, _ = m.host.Process.Wait()
+			m.host = nil
+		}
+	}
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// --- observation ---------------------------------------------------------------------------
+
+type meshReply struct {
+	Machines []struct {
+		Name string `json:"name"`
+		Self bool   `json:"self"`
+		Up   bool   `json:"up"`
+		Left bool   `json:"left"`
+	} `json:"machines"`
+	Queued int `json:"queued"`
+}
+
+// allUp reports whether every running machine sees every other running machine as up.
+func (o *orch) allUp() bool {
+	running := map[string]bool{}
+	for _, m := range o.ms {
+		if m.daemon != nil {
+			running[m.name] = true
+		}
+	}
+	for _, m := range o.ms {
+		if m.daemon == nil {
+			continue
+		}
+		var r meshReply
+		if adminCall(m.admin, map[string]string{"op": "mesh"}, &r) != nil {
+			return false
+		}
+		up := map[string]bool{}
+		for _, x := range r.Machines {
+			if x.Up || x.Self {
+				up[x.Name] = true
+			}
+		}
+		for n := range running {
+			if n != m.name && !up[n] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (o *orch) waitMesh(limit time.Duration) error {
+	t0 := time.Now()
+	for time.Since(t0) < limit {
+		if o.allUp() {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("mesh not fully linked after %v", limit)
+}
+
+func (o *orch) queued() int {
+	n := 0
+	for _, m := range o.ms {
+		if m.daemon == nil {
+			continue
+		}
+		var r meshReply
+		if adminCall(m.admin, map[string]string{"op": "mesh"}, &r) == nil {
+			n += r.Queued
+		}
+	}
+	return n
+}
+
+func (o *orch) waitEntities(want int, limit time.Duration) error {
+	t0 := time.Now()
+	for time.Since(t0) < limit {
+		ok := true
+		for _, m := range o.ms {
+			var l listed
+			if adminCall(m.admin, map[string]string{"op": "ls"}, &l) != nil || len(l.Entities) < want {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return nil
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return fmt.Errorf("registries did not reach %d sessions in %v", want, limit)
+}
+
+func ctl(m *machine, r ctlReq) (ctlResp, error) {
+	c, err := net.DialTimeout("unix", m.ctl, 5*time.Second)
+	if err != nil {
+		return ctlResp{}, err
+	}
+	defer c.Close()
+	b, _ := json.Marshal(r)
+	if _, err := c.Write(append(b, '\n')); err != nil {
+		return ctlResp{}, err
+	}
+	line, err := bufio.NewReaderSize(c, 1<<20).ReadBytes('\n')
+	if err != nil {
+		return ctlResp{}, err
+	}
+	var resp ctlResp
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return resp, err
+	}
+	if resp.Error != "" {
+		return resp, errors.New(resp.Error)
+	}
+	return resp, nil
+}
+
+// procStat is a process's CPU time (user+system) and RSS from /proc.
+func procStat(pid int) (cpu time.Duration, rss int64, threads int) {
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+		s := string(b)
+		f := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+		if len(f) > 17 {
+			ut, _ := strconv.ParseInt(f[11], 10, 64)
+			st, _ := strconv.ParseInt(f[12], 10, 64)
+			cpu = time.Duration(ut+st) * time.Second / 100 // USER_HZ
+			threads, _ = strconv.Atoi(f[17])
+		}
+	}
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid)); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(l, "VmRSS:") {
+				f := strings.Fields(l)
+				kb, _ := strconv.ParseInt(f[1], 10, 64)
+				rss = kb << 10
+			}
+		}
+	}
+	return
+}
+
+type footprint struct {
+	MaxRSSMiB  float64 `json:"max_rss_mib"`
+	MeanRSSMiB float64 `json:"mean_rss_mib"`
+	MaxCPUPct  float64 `json:"max_cpu_percent"`
+	MeanCPUPct float64 `json:"mean_cpu_percent"`
+}
+
+// sampleDaemons measures every running daemon's RSS and CPU over d.
+func (o *orch) sampleDaemons(d time.Duration) footprint {
+	type st struct {
+		cpu time.Duration
+		pid int
+	}
+	var before []st
+	for _, m := range o.ms {
+		if m.daemon != nil {
+			c, _, _ := procStat(m.daemon.Process.Pid)
+			before = append(before, st{c, m.daemon.Process.Pid})
+		}
+	}
+	time.Sleep(d)
+	var fp footprint
+	for _, b := range before {
+		c, rss, _ := procStat(b.pid)
+		pct := float64(c-b.cpu) / float64(d) * 100
+		mib := float64(rss) / (1 << 20)
+		fp.MeanRSSMiB += mib / float64(len(before))
+		fp.MeanCPUPct += pct / float64(len(before))
+		if mib > fp.MaxRSSMiB {
+			fp.MaxRSSMiB = mib
+		}
+		if pct > fp.MaxCPUPct {
+			fp.MaxCPUPct = pct
+		}
+	}
+	return fp
+}
+
+// --- load helpers --------------------------------------------------------------------------
+
+type loadResult struct {
+	Offered     float64 `json:"offered_msgs_per_s"`
+	Sent        int64   `json:"sent"`
+	SendErrors  int64   `json:"send_errors"`
+	Received    int64   `json:"received"`
+	Delivered   float64 `json:"delivered_fraction"`
+	Throughput  float64 `json:"received_msgs_per_s"`
+	P50ms       float64 `json:"latency_p50_ms"`
+	P99ms       float64 `json:"latency_p99_ms"`
+	MaxMs       float64 `json:"latency_max_ms"`
+	DrainSec    float64 `json:"drain_seconds"`
+	ShapeOneWay float64 `json:"shaped_one_way_ms"`
+	P99Overhead float64 `json:"p99_overhead_over_one_way_ms"`
+	Footprint   footprint
+}
+
+func (o *orch) resetStats() {
+	for _, m := range o.ms {
+		_, _ = ctl(m, ctlReq{Op: "stats", Reset: true})
+	}
+}
+
+func (o *orch) collect() (sent, sendErr, recv int64, h histSnap) {
+	for _, m := range o.ms {
+		r, err := ctl(m, ctlReq{Op: "stats"})
+		if err != nil {
+			continue
+		}
+		sent += r.Sent
+		sendErr += r.SendErr
+		recv += r.Recv
+		h.merge(r.Lat)
+	}
+	return
+}
+
+func (o *orch) refreshTargets(remote bool) error {
+	for _, m := range o.ms {
+		if _, err := ctl(m, ctlReq{Op: "targets", Remote: remote}); err != nil {
+			return fmt.Errorf("%s targets: %w", m.name, err)
+		}
+	}
+	return nil
+}
+
+// drive runs load on the given hosts (rate split evenly), waits for delivery to finish (the
+// spools drain), and returns the measured result. during runs alongside the load.
+func (o *orch) drive(hosts []*machine, rate, seconds float64, target string, during func()) loadResult {
+	o.resetStats()
+	var wg sync.WaitGroup
+	t0 := time.Now()
+	per := rate / float64(len(hosts))
+	var fp footprint
+	fpDone := make(chan struct{})
+	go func() {
+		defer close(fpDone)
+		if seconds > 4 {
+			time.Sleep(time.Duration(seconds*float64(time.Second)) / 4)
+			fp = o.sampleDaemons(time.Duration(seconds*float64(time.Second)) / 2)
+		}
+	}()
+	for _, m := range hosts {
+		wg.Add(1)
+		go func(m *machine) {
+			defer wg.Done()
+			_, _ = ctl(m, ctlReq{Op: "load", Rate: per, Seconds: seconds, Conns: o.cfg.Conns, Target: target})
+		}(m)
+	}
+	if during != nil {
+		during()
+	}
+	wg.Wait()
+	<-fpDone
+	sendDone := time.Since(t0)
+	// Drain: wait until every sent message has arrived or nothing moves for 15 s.
+	var sent, sendErr, recv int64
+	var h histSnap
+	last, lastChange := int64(-1), time.Now()
+	for {
+		sent, sendErr, recv, h = o.collect()
+		if recv >= sent {
+			break
+		}
+		if recv != last {
+			last, lastChange = recv, time.Now()
+		}
+		if time.Since(lastChange) > 15*time.Second {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	total := time.Since(t0)
+	sh := o.readShape()
+	r := loadResult{
+		Offered: rate, Sent: sent, SendErrors: sendErr, Received: recv,
+		Throughput: float64(recv) / total.Seconds(),
+		P50ms:      h.pct(0.50) / 1000, P99ms: h.pct(0.99) / 1000, MaxMs: float64(h.MaxUS) / 1000,
+		DrainSec:    (total - sendDone).Seconds(),
+		ShapeOneWay: float64(sh.RTT/2) / float64(time.Millisecond),
+		Footprint:   fp,
+	}
+	if sent > 0 {
+		r.Delivered = float64(recv) / float64(sent)
+	}
+	r.P99Overhead = r.P99ms - r.ShapeOneWay
+	return r
+}
+
+// --- scenarios -----------------------------------------------------------------------------
+
+// idle is S10: every daemon's RSS and CPU with the whole mesh's sessions registered and no load.
+func (o *orch) idle() error {
+	time.Sleep(5 * time.Second)
+	fp := o.sampleDaemons(20 * time.Second)
+	o.result("idle", map[string]any{"entities_per_registry": o.cfg.Machines * o.cfg.Sessions, "footprint": fp})
+	return nil
+}
+
+// startup is S11: restart one daemon (its registry holds every session) and time it to ready.
+func (o *orch) startup() error {
+	m := o.ms[len(o.ms)-1]
+	var ds []float64
+	for i := 0; i < 3; i++ {
+		o.stopDaemon(m)
+		d, err := o.startDaemon(m)
+		if err != nil {
+			return err
+		}
+		ds = append(ds, d.Seconds())
+	}
+	sort.Float64s(ds)
+	o.result("startup", map[string]any{"machine": m.name, "start_to_ready_seconds": ds})
+	return o.waitMesh(60 * time.Second)
+}
+
+// fanin: every host sends to one session (the first session of m00).
+func (o *orch) fanin() error {
+	if err := o.refreshTargets(false); err != nil {
+		return err
+	}
+	target := o.ms[0].name + "/" + fmt.Sprintf("%02x%06x", 0, 0)
+	r := o.drive(o.ms, o.cfg.FaninRate, o.cfg.Seconds, target, nil)
+	o.result("fanin", r)
+	return nil
+}
+
+// chatter: every host sends to random sessions on other machines.
+func (o *orch) chatter() error {
+	if err := o.refreshTargets(o.cfg.Machines > 1); err != nil {
+		return err
+	}
+	r := o.drive(o.ms, o.cfg.Rate, o.cfg.Seconds, "", nil)
+	o.result("chatter", r)
+	return nil
+}
+
+type spawnReply struct {
+	ID    string `json:"id"`
+	Code  string `json:"code"`
+	Error string `json:"error"`
+}
+
+// spawnStorm: spawns through the admin socket at SpawnRate across all machines. S12 is the
+// spawn latency minus what the stub `claude --bg` itself took (measured here, by running it).
+func (o *orch) spawnStorm() error {
+	// Calibrate the stub: exec + one session-host round trip, as the daemon runs it.
+	var stub []float64
+	for i := 0; i < 20; i++ {
+		cmd := exec.Command(o.claude, "--bg", "--name", "x", "calibrate")
+		cmd.Env = o.env(o.ms[0])
+		t0 := time.Now()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("stub --bg: %v %s", err, out)
+		}
+		stub = append(stub, float64(time.Since(t0).Microseconds())/1000)
+	}
+	sort.Float64s(stub)
+	h := newHistogram()
+	var ok, failed atomic.Int64
+	var lastErr atomic.Value
+	total := int(o.cfg.SpawnRate * o.cfg.Seconds)
+	var wg sync.WaitGroup
+	t0 := time.Now()
+	for i := 0; i < total; i++ {
+		due := t0.Add(time.Duration(float64(i) / o.cfg.SpawnRate * float64(time.Second)))
+		time.Sleep(time.Until(due))
+		m := o.ms[rand.IntN(len(o.ms))]
+		wg.Add(1)
+		go func(m *machine) {
+			defer wg.Done()
+			s := time.Now()
+			var r spawnReply
+			err := adminCall(m.admin, map[string]any{"op": "spawn", "prompt": "loadtest", "wait": 0}, &r)
+			if err == nil && r.Error != "" {
+				err = errors.New(r.Code + ": " + r.Error)
+			}
+			if err != nil {
+				failed.Add(1)
+				lastErr.Store(err.Error())
+				return
+			}
+			h.add(time.Since(s))
+			ok.Add(1)
+		}(m)
+	}
+	wg.Wait()
+	el := time.Since(t0).Seconds()
+	sn := h.snap()
+	res := map[string]any{
+		"offered_per_s": o.cfg.SpawnRate, "ok": ok.Load(), "failed": failed.Load(),
+		"achieved_per_s": float64(ok.Load()) / el,
+		"p50_ms":         sn.pct(.5) / 1000, "p99_ms": sn.pct(.99) / 1000,
+		"stub_bg_p50_ms": stub[len(stub)/2], "stub_bg_p90_ms": stub[len(stub)*9/10],
+		"rsap_overhead_p50_ms": sn.pct(.5)/1000 - stub[len(stub)/2],
+		"rsap_overhead_p99_ms": sn.pct(.99)/1000 - stub[len(stub)/2],
+	}
+	if v := lastErr.Load(); v != nil {
+		res["last_error"] = v
+	}
+	o.result("spawn", res)
+	return nil
+}
+
+// churn: machines leave (graceful stop) and rejoin under chatter load, ChurnPer a minute. For
+// each rejoin the time until every running machine sees every other up is S8.
+func (o *orch) churn() error {
+	if len(o.ms) < 3 {
+		return errors.New("churn needs at least 3 machines")
+	}
+	if err := o.refreshTargets(true); err != nil {
+		return err
+	}
+	var conv []float64
+	var mu sync.Mutex
+	every := time.Minute / time.Duration(o.cfg.ChurnPer)
+	r := o.drive(o.ms[:1], o.cfg.Rate/4, o.cfg.Seconds, "", func() {
+		end := time.Now().Add(time.Duration(o.cfg.Seconds * float64(time.Second)))
+		for time.Now().Add(every).Before(end.Add(every / 2)) {
+			m := o.ms[1+rand.IntN(len(o.ms)-1)]
+			o.stopDaemon(m)
+			time.Sleep(every / 3)
+			if _, err := o.startDaemon(m); err != nil {
+				o.result("churn.error", err.Error())
+				return
+			}
+			t0 := time.Now()
+			if o.waitMesh(60*time.Second) == nil {
+				mu.Lock()
+				conv = append(conv, time.Since(t0).Seconds())
+				mu.Unlock()
+			}
+			if w := every - every/3 - time.Since(t0); w > 0 {
+				time.Sleep(w)
+			}
+		}
+	})
+	sort.Float64s(conv)
+	o.result("churn", map[string]any{"load_from": o.ms[0].name, "load": r, "rejoin_convergence_seconds": conv})
+	return nil
+}
+
+// partition: split the mesh into two halves (shaper) for SplitFor seconds under chatter load,
+// heal, and time how long until every machine sees every other up again (S8). Messages sent
+// across the split wait in the spool and must arrive after the heal.
+func (o *orch) partition() error {
+	if len(o.ms) < 2 {
+		return errors.New("partition needs at least 2 machines")
+	}
+	if err := o.refreshTargets(true); err != nil {
+		return err
+	}
+	var heal float64
+	seconds := o.cfg.SplitFor + 10
+	r := o.drive(o.ms, o.cfg.Rate/2, seconds, "", func() {
+		time.Sleep(5 * time.Second)
+		sh := o.readShape()
+		sh.Split = true
+		_ = o.writeShape(sh)
+		time.Sleep(time.Duration(o.cfg.SplitFor * float64(time.Second)))
+		sh.Split = false
+		_ = o.writeShape(sh)
+		t0 := time.Now()
+		if o.waitMesh(120*time.Second) == nil {
+			heal = time.Since(t0).Seconds()
+		} else {
+			heal = -1
+		}
+	})
+	o.result("partition", map[string]any{"split_seconds": o.cfg.SplitFor, "load": r, "heal_convergence_seconds": heal})
+	return nil
+}
