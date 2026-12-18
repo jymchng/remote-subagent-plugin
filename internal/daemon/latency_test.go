@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 )
 
@@ -119,6 +120,11 @@ func floorSession(t testing.TB, path string) <-chan string {
 // served by a bare listener. It returns the destination's peer socket, a line from the
 // first session to it, and the channel the destination reads lines from.
 func benchRig(tb testing.TB) (d *Daemon, peer string, lines []string, got <-chan string) {
+	// RSAP_OBS_OFF=1 turns observability off, to measure what it costs (PRD-18 P18-R11).
+	if os.Getenv("RSAP_OBS_OFF") == "1" {
+		obs.SetEnabled(false)
+		tb.Cleanup(func() { obs.SetEnabled(true) })
+	}
 	root, err := os.MkdirTemp("/tmp", "dmb")
 	if err != nil {
 		tb.Fatal(err)

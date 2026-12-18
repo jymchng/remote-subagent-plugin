@@ -410,3 +410,32 @@ func TestLocalMessageTraceAndMetrics(t *testing.T) {
 		t.Fatalf("top: %+v", top)
 	}
 }
+
+// BenchmarkObserveLine is the observability work done for one local line (latency, talker,
+// two span events with a fresh trace ID); compare it with BenchmarkPeerMessage (P18-R11).
+func BenchmarkObserveLine(b *testing.B) {
+	d, peer, lines, _ := benchRig(b)
+	_ = peer
+	dest := "mach1/bbbbbbbb"
+	line := []byte(lines[0])
+	res := []byte(`{"result":"delivered","to":"mach1/bbbbbbbb"}`)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		d.observeLine(time.Now(), dest, line, res)
+	}
+}
+
+// BenchmarkMeshSpans is the span work of one message that crosses machines: a trace ID and the
+// six events, plus the msg_id bookkeeping (the spool and the link are not included).
+func BenchmarkMeshSpans(b *testing.B) {
+	tr := obs.NewTracer("alpha", nil, 0)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		id := obs.NewTraceID()
+		for _, n := range obs.MessageSpans {
+			tr.Emit(obs.Event{Name: n, TraceID: id, MsgID: "0190a0b0-0000-7000-8000-000000000000", Entity: "beta/bbbbbbbb", Peer: "beta"})
+		}
+	}
+}
