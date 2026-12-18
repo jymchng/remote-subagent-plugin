@@ -1,0 +1,9 @@
+{
+  "From": "uds:/tmp/cc-socks-1002/108946.sock",
+  "MsgID": "ac873908-cad4-401e-8638-bdb6f6547429",
+  "Type": "user",
+  "FromName": "peer.sock ping",
+  "TagFrom": "uds:/tmp/cc-socks-1002/108946.sock",
+  "Body": "\nfg ping\n",
+  "Tagged": true
+}

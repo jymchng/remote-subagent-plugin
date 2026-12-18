@@ -1,0 +1,9 @@
+{
+  "From": "uds:/tmp/cc-socks-1002/106685.sock",
+  "MsgID": "e9d2733a-f7f3-4d68-8bd1-8aba8a3d2bd4",
+  "Type": "user",
+  "FromName": "golden capture",
+  "TagFrom": "uds:/tmp/cc-socks-1002/106685.sock",
+  "Body": "\ngolden ping\n",
+  "Tagged": true
+}
