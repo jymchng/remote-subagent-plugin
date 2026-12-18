@@ -212,7 +212,11 @@ func TestAuditRecordsStoredRevocationList(t *testing.T) {
 // the fix it used the relative path pki/revoked.json, a file in the process's working directory.
 func TestUnsavedIdentityTouchesNoRelativeRevocationFile(t *testing.T) {
 	m, _ := newMesh(t, "alpha")
-	beta := joinIdentity(t, m, "beta") // not saved: no directory
+	tok := tokenFor(t, m, time.Hour, 1)
+	beta, err := Join(tok, "beta", func(r JoinRequest) (JoinResponse, error) { return m.HandleJoin(r) })
+	if err != nil { // not saved: no directory
+		t.Fatal(err)
+	}
 	l, err := m.Revoke("gamma")
 	if err != nil {
 		t.Fatal(err)
