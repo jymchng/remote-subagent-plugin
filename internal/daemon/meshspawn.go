@@ -328,7 +328,7 @@ func (d *Daemon) aliasRenamed(e entity.Entity, old string) {
 	body, _ := json.Marshal(map[string]any{
 		"msgV": 1, "type": "user", "priority": "next", "from": from,
 		"message": map[string]any{"role": "user", "content": fmt.Sprintf(
-			`&lt;cross-session-message from=%q from-name="rsap">%s&lt;/cross-session-message>`, from, escapeBody(text))},
+			`<cross-session-message from=%q from-name="rsap">%s</cross-session-message>`, from, escapeBody(text))},
 	})
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

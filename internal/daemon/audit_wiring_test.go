@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -55,5 +57,51 @@ func TestNewMakesTheHomePrivate(t *testing.T) {
 	}
 	if st.Mode().Perm() != 0o700 {
 		t.Fatalf("home mode %04o, want 0700", st.Mode().Perm())
+	}
+}
+
+// Clients that open the join port and send nothing do not hold up a real join (S-5): each
+// connection is served on its own, and a silent one only waits out its own deadline.
+func TestSilentJoinConnectionsDoNotBlockAJoin(t *testing.T) {
+	var idle []net.Conn
+	beforeJoin = func(addr string) {
+		for i := 0; i < 3; i++ {
+			c, err := net.Dial("tcp", addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			idle = append(idle, c)
+		}
+		time.Sleep(100 * time.Millisecond) // let the founder accept them first
+	}
+	t.Cleanup(func() {
+		beforeJoin = nil
+		for _, c := range idle {
+			c.Close()
+		}
+	})
+	start := time.Now()
+	twoDaemons(t)
+	if took := time.Since(start); took > 8*time.Second {
+		t.Fatalf("join took %v behind 3 silent connections", took)
+	}
+}
+
+// A symlink at the hook token path is refused, not followed (S-6).
+func TestLoadTokenRefusesASymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.WriteFile(real, []byte(strings.Repeat("a", 64)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hook.LoadToken(real); err != nil {
+		t.Fatalf("regular token file: %v", err)
+	}
+	link := filepath.Join(dir, "hook.token")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hook.LoadToken(link); err == nil {
+		t.Fatal("a symlinked token was accepted")
 	}
 }

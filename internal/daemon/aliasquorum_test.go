@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"github.com/jymchng/remote-subagent-plugin/internal/wire"
 	"strings"
 	"testing"
 	"time"
@@ -142,5 +143,13 @@ func TestRenamedLoserIsToldByMessage(t *testing.T) {
 	line := sess.next(t)
 	if !strings.Contains(line, "racer-abcd") || !strings.Contains(line, "racer") {
 		t.Fatalf("the session was not told its new name: %s", line)
+	}
+	// a real cross-session message, not escaped text (threat review S-14), from @rsap
+	m, err := wire.Parse([]byte(line))
+	if err != nil {
+		t.Fatalf("not a cross-session line: %v: %s", err, line)
+	}
+	if !m.Tagged || !strings.Contains(m.Body, "racer-abcd") || strings.Contains(m.Body, "&lt;") {
+		t.Fatalf("the notice is not a cross-session message: %+v", m)
 	}
 }
