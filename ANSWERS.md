@@ -11,8 +11,9 @@ is 2x, not 3x.
 
 **Answer:** Re-graded at 2x: S6 (6,082 msg/s against 50,000), S10's idle CPU (2.9% against 2%) and S3's p99 on the
 Codespace (41 ms against 20; 7.2 ms on the CI runner) miss; S4, S5 (25 machines), S7 to S9, S11 and S12 are met.
-`docs/PERFORMANCE.md` and `prds/WAVES.md` say so. Releasing 2.2.0: version bumped, the CHANGELOG lists the three
-misses as known gaps, then `dev` into `main` by pull request and tag `v2.2.0`. The 24 h soak keeps running on the
+`docs/PERFORMANCE.md` and `prds/WAVES.md` say so. Released 2.2.0: #25 (version, CHANGELOG with the three misses as
+known gaps) into `dev`, #26 `dev` into `main`, tag `v2.2.0` on the merge; CI passed on both and the release workflow
+published 8 assets, now the latest stable release. The 24 h soak keeps running on the
 Codespace (started 14:48 UTC on `04597ec`, the code being released); after 1.2 h summed RSS is 1,008 MiB with one
 daemon's live heap nearly flat (47 to 55 MB), which looks like warm-up. Its verdict, by the 12 h rule, goes here and
 in `PROGRESS.md` when it ends, and the Codespace is then deleted.
