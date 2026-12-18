@@ -46,14 +46,14 @@ func (n *node) lines() []string {
 
 type world struct {
 	cfgHook func(n *node, cfg *Config) // tests adjust a node's Config before New
-	t       *testing.T
+	t       testing.TB
 	root    string
 	mesh    *pki.Mesh // the founder's signer
 	ids     map[string]*pki.Identity
 }
 
 // newWorld creates a mesh with machines a and b already joined (the real join path).
-func newWorld(t *testing.T, machines ...string) *world {
+func newWorld(t testing.TB, machines ...string) *world {
 	t.Helper()
 	root := t.TempDir()
 	w := &world{t: t, root: root, ids: map[string]*pki.Identity{}}

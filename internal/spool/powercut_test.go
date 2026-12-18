@@ -110,3 +110,33 @@ func join(s []string) string {
 	}
 	return out
 }
+
+// A batch of deliveries is recorded with one synced write: every id DoneMany was given survives a
+// power cut, and so a resent batch is answered "duplicate" instead of being delivered again.
+func TestPowerCutDoneManyIsDurable(t *testing.T) {
+	fs := withStrictFS(t)
+	d, err := OpenDedup("/dedup", DedupOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"m1", "m2", "m3", "m4"}
+	for _, id := range ids {
+		if st, _ := d.Begin("a", id); st != DedupNew {
+			t.Fatal(st)
+		}
+	}
+	if err := d.DoneMany("a", ids); err != nil {
+		t.Fatal(err)
+	}
+	cut(fs, d.Close)
+	d, err = OpenDedup("/dedup", DedupOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, id := range ids {
+		if st, _ := d.Begin("a", id); st != DedupDelivered {
+			t.Fatalf("%s: DoneMany lost in a power cut: %v", id, st)
+		}
+	}
+}

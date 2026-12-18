@@ -45,6 +45,11 @@ Wave 4: hardening.
   are no longer fsynced (appends and "delivered" still are). Spool appends 2x faster.
 - Link: per-class handler workers instead of a goroutine per frame; one allocation per received frame (one-way
   frames/s +67%).
+- Mesh: messages to a directly linked machine go in batches of up to 64 (`deliver_batch`): the owner applies them in
+  order, stops at the first that does not finish and records the delivered ones with one fsync. 1,000 messages between
+  two machines: about 900 msg/s against 135 one at a time. A peer from before it gets one message at a time.
+- Mesh: a message spooled just as the destination machine's worker exits is sent at once, not after the 1 s poll (the
+  cause of the p99 near 1 s at light load).
 - Router: a sender's first message is found through a socket-path index instead of a registry scan (53.8 ms to
   microseconds at 10,000 sessions).
 
