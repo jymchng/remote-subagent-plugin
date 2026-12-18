@@ -5,9 +5,9 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
-## [2.3.0] - 2026-12-18
+## [2.3.1] - 2026-12-18
 
-Wave 5: release and cutover. Tested with Claude Code 2.1.332 to 2.1.352.
+Wave 5: release and cutover. Tested with Claude Code 2.1.332 to 2.1.352. (2.3.0 was tagged but not published.)
 
 ### Added
 - The release runs the benchmark gate against the previous stable release (more than 10% slower, or more
@@ -31,12 +31,20 @@ Wave 5: release and cutover. Tested with Claude Code 2.1.332 to 2.1.352.
 - `rsap doctor` and discovery treat Claude Code 2.1.332 to 2.1.352 as tested (was 2.1.339): 2.1.352 ran the
   two-machine run end to end and `rsap doctor --wire` passed against 2.1.351 session files.
 - `scripts/install.sh` is back under its 300-line budget (PRD-17).
+- `TestAliasQuorumMajority` waited for nothing: it asked while the mesh was still settling the alias conflict the test
+  itself creates, and a member that had just lost the alias granted it. It now asks once both members agree on the
+  holder. This failed the release workflow of 2.3.0.
 - Evidence regenerated on two Codespaces with Claude Code 2.1.352: install and join with the README commands, spawning
   in both directions, `claude agents` and `rsap ls`, a recorded `SendMessage` round trip, and the URL shortener built
   on the other machine with its coverage checked there (`evidences/`, README, `prds/PARITY.md`). The README no
   longer says messaging was not recorded.
 - The website shows the same eleven captures; its notes and limits say what this run did and did not show, the
   current performance gaps and the macOS status. `website-screenshots/` re-rendered.
+
+## [2.3.0] - 2026-12-18 (tagged, not published)
+
+The tag's release workflow stopped at its tests (a flaky test, fixed in 2.3.1), so nothing was published. All of it is
+in 2.3.1.
 
 ## [2.2.0] - 2026-12-18
 

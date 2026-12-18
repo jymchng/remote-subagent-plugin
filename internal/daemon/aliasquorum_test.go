@@ -105,6 +105,15 @@ func TestAliasQuorumMajority(t *testing.T) {
 	if err := g.Registry.Put(heldG); err != nil {
 		t.Fatal(err)
 	}
+	// Two holders of one alias is a conflict the mesh settles by itself: the registries sync and the
+	// loser is renamed (P07-R4). Until both members have learned the winner, the loser's machine can
+	// hold no "taken" at all and grant. Asking in that window made this test flaky (release v2.3.0,
+	// run 50368416318); ask once beta and gamma agree on the holder, when both must refuse.
+	waitFor(t, 15*time.Second, "beta and gamma agree on the holder of taken", func() bool {
+		hb, okb := b.Registry.AliasHeld("taken")
+		hg, okg := g.Registry.AliasHeld("taken")
+		return okb && okg && hb == hg
+	})
 	err := a.aliasQuorum(context.Background(), "taken", "alpha/00000003")
 	if err == nil || !strings.Contains(err.Error(), "already in use") {
 		t.Fatalf("a majority refused, expected alias_taken, got %v", err)
