@@ -139,7 +139,8 @@ it in a tracked file.
 
 ## Facts about `claude --bg` that the code relies on
 
-Verified against Claude Code 2.1.337 to 2.1.339:
+Verified against Claude Code 2.1.337 to 2.1.339, and again with 2.1.352 (the Wave 5 two-machine run; `rsap doctor`
+warns outside 2.1.332 to 2.1.352):
 
 - Every session has a messaging socket: `messagingSocketPath` in `~/.claude/sessions/<pid>.json`, and
   `$CLAUDE_CODE_MESSAGING_SOCKET` in its tools. It takes NDJSON lines

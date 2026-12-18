@@ -5,7 +5,9 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
-Wave 5: release and cutover.
+## [2.3.0] - 2026-12-18
+
+Wave 5: release and cutover. Tested with Claude Code 2.1.332 to 2.1.352.
 
 ### Added
 - The release runs the benchmark gate against the previous stable release (more than 10% slower, or more
@@ -26,6 +28,8 @@ Wave 5: release and cutover.
   Found by the new install smoke test.
 
 ### Changed
+- `rsap doctor` and discovery treat Claude Code 2.1.332 to 2.1.352 as tested (was 2.1.339): 2.1.352 ran the
+  two-machine run end to end and `rsap doctor --wire` passed against 2.1.351 session files.
 - `scripts/install.sh` is back under its 300-line budget (PRD-17).
 - Evidence regenerated on two Codespaces with Claude Code 2.1.352: install and join with the README commands, spawning
   in both directions, `claude agents` and `rsap ls`, a recorded `SendMessage` round trip, and the URL shortener built

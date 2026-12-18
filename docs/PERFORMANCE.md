@@ -47,8 +47,8 @@ delivered all 9.9 million messages with flat goroutines, but RSS grew from 2.4 t
 machine worker of the mesh sender left its context registered with the mesh's (fixed in #23). The
 soak on a Codespace on `04597ec` (same load) was stopped by the owner at 3.0 h to free the Codespace for the Wave 5
 evidence run: 5,400,001 messages sent and all received, goroutines flat (13,514 to 13,522 over five daemons), summed
-RSS 1,002 MiB at 1.1 h and 1,031 MiB at 3.0 h (+3%), heap in use between 600 and 680 MiB. No growth after warm-up, but
-3 h is not the 24 h the PRD asks for, nor the 12 h the owner's pass rule needs: the 24 h soak is still to run.
+RSS 1,002 MiB at 1.1 h and 1,031 MiB at 3.0 h (+3%), heap in use between 600 and 680 MiB. No growth after warm-up. The
+PRD asks for 24 h; the owner accepted the 3 h result (2026-12-18), so no 24 h run was made.
 
 How the Codespace column was produced (each run waits for a load average under 2):
 
