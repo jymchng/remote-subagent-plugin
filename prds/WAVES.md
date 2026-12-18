@@ -103,11 +103,12 @@ flat. No finding of high severity open.
 
 - Simulation passes 10,000 seeds: **met** ([WAVE4-sim.md](WAVE4-sim.md)).
 - No finding of high severity open: **met**; S-1, S-2 and S-4 are fixed ([WAVE4-security.md](WAVE4-security.md)).
-- All SLOs met in a recorded run (re-measured on `dev` `04597ec`; the owner accepts a result within a 200% margin
-  of its target, 2026-12-18): **met within the margin except S6 and S3 on the Codespace.** S4, S5 (25 machines on
-  one Codespace), S7 to S12 are met within the margin (S7, S8, S11, S12 strictly). S6 is 6,082 msg/s against the
-  33,333 the margin needs. S3's p99 is 41 ms on the Codespace (30 allowed), 7.2 ms on the CI runner. Details and
-  what S6 needs: [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md).
+- All SLOs met in a recorded run (re-measured on `dev` `04597ec`; the owner accepts a result within 2x of its
+  target, 2026-12-18): **not met: S6, S10's idle CPU, and S3 on the Codespace miss.** S4, S5 (25 machines on one
+  Codespace), S7 to S9, S11 and S12 are met within the margin (S7, S8, S11, S12 strictly). S6 is 6,082 msg/s against
+  the 50,000 the margin needs; S10 idles at 2.9% CPU (2% allowed); S3's p99 is 41 ms on the Codespace (20 allowed),
+  7.2 ms on the CI runner. The owner released 2.2.0 with these as known gaps; the S6 redesign follows. Details:
+  [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md).
 - 24 h soak flat: the 5.5 h soak on GitHub found a memory leak (one context per mesh machine worker; fixed in #23).
   The 24 h soak runs on a Codespace on `04597ec`; its result goes into `PROGRESS.md`.
 

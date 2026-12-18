@@ -2,6 +2,32 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-18 17:00 CET
+
+**Question:** finish the work left in the previous session's transcript, and ask the owner questions. The owner
+answered: release now (do not wait for the 24 h soak), with S6 as a known gap and its redesign after the release; a
+soak passes if its last 12 h are flat (RSS growth under 10%, nothing lost, goroutines steady); the margin on a target
+is 2x, not 3x.
+
+**Answer:** Re-graded at 2x: S6 (6,082 msg/s against 50,000), S10's idle CPU (2.9% against 2%) and S3's p99 on the
+Codespace (41 ms against 20; 7.2 ms on the CI runner) miss; S4, S5 (25 machines), S7 to S9, S11 and S12 are met.
+`docs/PERFORMANCE.md` and `prds/WAVES.md` say so. Releasing 2.2.0: version bumped, the CHANGELOG lists the three
+misses as known gaps, then `dev` into `main` by pull request and tag `v2.2.0`. The 24 h soak keeps running on the
+Codespace (started 14:48 UTC on `04597ec`, the code being released); after 1.2 h summed RSS is 1,008 MiB with one
+daemon's live heap nearly flat (47 to 55 MB), which looks like warm-up. Its verdict, by the 12 h rule, goes here and
+in `PROGRESS.md` when it ends, and the Codespace is then deleted.
+
+## 2026-12-18 16:19 CET
+
+**Question:** finish the work in the previous transcript (PR #20, the perf subagent's stopped work, the 24 h soak).
+The owner added: a result within a 200% margin of its target is acceptable.
+
+**Answer:** Merged into `dev`: #20 (batched delivery), #21 (inotify discovery, start beside reconcile, the nightly
+load at the runner's scale), #22 (200 ms settle cap, cached registry digests, the benchmark gate's 20 ns floor), #23
+(memory leak found by the 5.5 h soak: each mesh machine worker's context was never released), #24 (docs). Re-measured
+on a 4-vCPU Codespace: S3 p99 786 to 41 ms (7.2 ms on CI), S10 idle CPU 12% to 2.9%, S11 1.12 to 0.32 s, S5 25
+machines, S6 6,082 msg/s. The 24 h soak started at 14:48 UTC. Decisions asked: the S6 redesign, and the release.
+
 ## 2026-12-18 10:45 CET
 
 **Question:** finish the unfinished work of the previous session (Wave 4, whose four implementers stopped on a rate
