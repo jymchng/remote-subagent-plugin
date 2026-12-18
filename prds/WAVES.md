@@ -109,9 +109,9 @@ flat. No finding of high severity open.
   the 50,000 the margin needs; S10 idles at 2.9% CPU (2% allowed); S3's p99 is 41 ms on the Codespace (20 allowed),
   7.2 ms on the CI runner. The owner released 2.2.0 with these as known gaps; the S6 redesign follows. Details:
   [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md).
-- 24 h soak flat: **not met.** The 5.5 h soak on GitHub found a memory leak (one context per mesh machine worker;
-  fixed in #23). The soak of the fixed code was stopped by the owner at 3.0 h (flat after warm-up, nothing lost;
-  [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md)); a 24 h run is still owed.
+- 24 h soak flat: **accepted at 3 h by the owner** (2026-12-18). The 5.5 h soak on GitHub found a memory leak (one
+  context per mesh machine worker; fixed in #23). The soak of the fixed code ran 3.0 h: flat after warm-up, nothing
+  lost ([../docs/PERFORMANCE.md](../docs/PERFORMANCE.md)). No 24 h run was made.
 
 ## Wave 5: Release and cutover
 
