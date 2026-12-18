@@ -91,7 +91,7 @@ func (d *Dedup) stripe(k []byte) *sync.Mutex {
 	return &d.stripes[h.Sum32()%uint32(len(d.stripes))]
 }
 
-// Begin records msgID from senderMachine as seen (durably) if it is new.
+// Begin records msgID from senderMachine as seen if it is new (not synced: see below).
 func (d *Dedup) Begin(senderMachine, msgID string) (DedupState, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -114,7 +114,10 @@ func (d *Dedup) Begin(senderMachine, msgID string) (DedupState, error) {
 	if !errors.Is(err, pebble.ErrNotFound) {
 		return 0, err
 	}
-	if err := d.db.Set(k, dVal(1, d.opts.Now()), pebble.Sync); err != nil {
+	// Not synced: a "seen" record that a power cut loses reads back as new, and the caller
+	// treats new and seen alike (it delivers). Only Done's "delivered" stops a redelivery, so
+	// only Done pays for an fsync.
+	if err := d.db.Set(k, dVal(1, d.opts.Now()), pebble.NoSync); err != nil {
 		return 0, err
 	}
 	return DedupNew, nil
@@ -132,6 +135,39 @@ func (d *Dedup) Done(senderMachine, msgID string) error {
 	m.Lock()
 	defer m.Unlock()
 	return d.db.Set(k, dVal(2, d.opts.Now()), pebble.Sync)
+}
+
+// DoneMany marks every id from senderMachine delivered with one synced write: the group commit
+// of a batch of deliveries. It locks the ids' stripes in index order, so two calls never deadlock.
+func (d *Dedup) DoneMany(senderMachine string, msgIDs []string) error {
+	if len(msgIDs) == 0 {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.closed {
+		return ErrDedupClosed
+	}
+	var held [len(d.stripes)]bool
+	b := d.db.NewBatch()
+	defer b.Close()
+	now := d.opts.Now()
+	for _, id := range msgIDs {
+		k := dKey(senderMachine, id)
+		h := fnv.New32a()
+		h.Write(k)
+		held[h.Sum32()%uint32(len(d.stripes))] = true
+		if err := b.Set(k, dVal(2, now), nil); err != nil {
+			return err
+		}
+	}
+	for i := range held {
+		if held[i] {
+			d.stripes[i].Lock()
+			defer d.stripes[i].Unlock()
+		}
+	}
+	return b.Commit(pebble.Sync)
 }
 
 // Prune drops entries older than the window, then the oldest entries of any sender holding

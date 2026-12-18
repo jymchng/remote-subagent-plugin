@@ -5,6 +5,88 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-18
+
+Wave 4: hardening. Known gaps against PRD-19 (docs/PERFORMANCE.md): S6 throughput (6,082 msg/s), S10
+idle CPU at 10,000 entities (2.9%) and S3's p99 on a 4-vCPU Codespace (41 ms).
+
+### Added (observability, PRD-18)
+- JSON log at `~/.rsap/log/rsapd.log` with rotation (50 MiB, 5 files) and the PRD's fields; message bodies,
+  prompts and tokens are never logged unless `log_payloads` is set in `config.json` (it warns when on).
+  `rsap log-level` changes the level at runtime.
+- Metrics: counters, gauges and histograms without a client library; `rsap metrics`, and an optional
+  Prometheus endpoint (`metrics_port`, loopback; a bearer token when bound beyond it). A golden test fixes the
+  metric names.
+- Tracing across machines: the trace ID travels with the message and with spawn RPCs; `rsap trace <msg_id|trace_id>`
+  collects every machine's events into one timeline. Optional OTLP/HTTP export (`otel.endpoint`).
+- `rsap top` (1 Hz, plain ANSI), health checks with 503 on an unwritable spool, a dead mesh listener or an expired
+  certificate, alerts in `rsap status`, and `rsap debug pprof` over the admin socket only.
+
+### Added (security, PRD-22)
+- Audit trail `~/.rsap/audit.log` (0600, rotated daily, kept 90 days): one JSON line per spawn, stop, mesh init,
+  token, join, renewal, revocation and alias change, with the machine and session that asked, never the payload.
+- Process hardening: the daemon is not dumpable (`PR_SET_DUMPABLE=0`) and drops capabilities; the systemd unit gets
+  a sandbox drop-in (`NoNewPrivileges`, `ProtectSystem=strict`, a read-write allow-list; `--no-harden` skips it).
+- Threat review of the whole tree, [prds/WAVE4-security.md](prds/WAVE4-security.md): 15 findings, every High fixed.
+
+### Added (testing, PRD-20)
+- Deterministic simulation (`internal/sim`) of the real registry, spool and dedup under drops, duplicates,
+  partitions, crashes, stalls, full disks and clock jumps: 200 seeds in every test run, 10,000 nightly.
+- Fault injection on real daemons (`internal/faults`): SIGKILL, SIGSTOP, full disk, truncated spool, corrupt frames,
+  expired and revoked certificates, slow receiver. Results: [prds/WAVE4-sim.md](prds/WAVE4-sim.md).
+- Fuzz targets for every parser (12, nightly for 10 minutes each) and golden tests of Claude Code 2.1.352's formats.
+
+### Added (performance, PRD-19)
+- Microbenchmarks of the hot paths; `tools/loadtest` (real daemons, simulated sessions, a network shaper, the S3 to
+  S12 report); a benchmark gate on every pull request (more than 10% slower or any new allocation fails, self-tested
+  with an injected regression); a nightly load test and an on-demand soak (`nightly-load.yml`); a standard-library
+  goroutine-leak check; a GOMAXPROCS=1 CI run. Results: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+  The gate does not judge the time of a benchmark under 20 ns on both sides (code alignment alone moves those by
+  2x), only its allocations.
+- `rsap serve` raises the open-file limit to 65,536 (or the hard limit) at start and logs it.
+
+### Changed (performance)
+- Spool: an in-memory index of pending messages; delete-only batches (acks, expiry) and the receiver's "seen" record
+  are no longer fsynced (appends and "delivered" still are). Spool appends 2x faster.
+- Link: per-class handler workers instead of a goroutine per frame; one allocation per received frame (one-way
+  frames/s +67%).
+- Mesh: messages to a directly linked machine go in batches of up to 64 (`deliver_batch`): the owner applies them in
+  order, stops at the first that does not finish and records the delivered ones with one fsync. 1,000 messages between
+  two machines: about 900 msg/s against 135 one at a time. A peer from before it gets one message at a time.
+- Mesh: a message spooled just as the destination machine's worker exits is sent at once, not after the 1 s poll (the
+  cause of the p99 near 1 s at light load).
+- Router: a sender's first message is found through a socket-path index instead of a registry scan (53.8 ms to
+  microseconds at 10,000 sessions).
+- Discovery: driven by inotify on the sessions directory (polling elsewhere), with a cheap pid check every 5 s and a
+  full re-verify every 60 s, instead of probing every session on every tick (idle CPU, S10).
+- Start: reconcile with `claude agents` and the first discovery scan run beside the start, and ready waits for them
+  at most 200 ms (start time, S11). The daemon logs how long each start phase took.
+- Registry: lookup latency is sampled off the message path (S7).
+- Registry: every machine's digest is cached per snapshot, so anti-entropy rounds on an unchanged registry cost
+  nothing (a fifth of an idle daemon's CPU at 10,000 entities, S10).
+
+### Fixed (security)
+- A token holder could join under a name already in use, the founder's included (S-1).
+- A remote sender unknown to the registry was named from the line's path, which could name a local session (S-2).
+- A relay could forge the origin of a message it passed on; relayed deliveries are now signed by their origin (S-4).
+  A relayed message from an older version is refused and stays queued until its machine is upgraded.
+- `RSAP_HOME` is made private (0700) at start (S-3); the join port serves connections concurrently (S-5); the hook
+  token is not read through a symlink (S-6); `rsap mesh token` prints the token only on stdout (S-13); key files are
+  read without following symlinks and zeroed after use (S-10).
+
+### Fixed
+- Memory leak: every machine worker of the mesh sender (one starts whenever a machine has messages queued, and
+  leaves when there are none) left its context registered with the mesh's for good. A 5.5 h soak at 500 msg/s
+  grew each daemon's heap by about 1 GB.
+- A message for a session of a revoked machine was acknowledged and waited in the spool until it expired; it is
+  refused as `unreachable`.
+- The line parser let a number that is not JSON through, and read invalid UTF-8 in `from` differently from Claude
+  Code (found by fuzzing).
+- The nightly load test starved its 4-vCPU runner until the runner lost contact with GitHub, so nothing was
+  reported; it now runs at the documented Codespace scale under `nice`.
+- The alias-rename notice reached the session as escaped text instead of a cross-session message (S-14), and a peer
+  socket wrote an error line for an oversize line (S-15).
+
 ## [2.1.0] - 2026-12-18
 
 Wave 3: the mesh. Upgrade every machine of a 2.0.0 mesh, the founder included, before its certificates expire

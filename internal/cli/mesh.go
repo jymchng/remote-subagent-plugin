@@ -119,7 +119,9 @@ func meshToken(args []string, stdout, stderr io.Writer) int {
 		return ExitGeneric
 	}
 	fmt.Fprintln(stdout, tok)
-	fmt.Fprintf(os.Stderr, "token valid for %s, %d use(s). On the other machine run:\n  rsap mesh join %s --name <machine-name>\n", *ttl, *uses, tok)
+	// The token is a bearer secret: print it once, on stdout. A service or script that captures
+	// stderr must not keep a copy (threat review S-13).
+	fmt.Fprintf(stderr, "token valid for %s, %d use(s). On the other machine run:\n  rsap mesh join <the token above> --name <machine-name>\n", *ttl, *uses)
 	return ExitOK
 }
 

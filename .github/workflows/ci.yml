@@ -39,6 +39,88 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
+  # P19-R8: correctness must not depend on parallelism. The perf-owned packages run once more
+  # with one P (the full suite above runs with every core).
+  gomaxprocs1:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: GOMAXPROCS=1 race run of link, router, spool, leakcheck, loadtest
+        env:
+          GOMAXPROCS: "1"
+        run: go test -race -count=1 ./internal/link ./internal/router ./internal/spool ./internal/leakcheck ./tools/loadtest
+
+  # P19-R6: hot-path microbenchmarks of the pull request against its base, interleaved (base,
+  # head, base, head, ...) so drift on the runner hits both sides, compared with benchstat. More
+  # than +10% sec/op (benchstat reports a change only at p < 0.05) or any allocs/op increase
+  # fails. The second step proves the gate works on every run: an injected 20% slowdown of
+  # FrameEncode (RSAP_BENCH_INJECT, honoured only by the benchmark) must fail it.
+  bench-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      PKGS: ./internal/link ./internal/router ./internal/registry ./internal/wire ./internal/rpc
+      BENCH: '^Benchmark(FrameEncode|FrameDecode|ShardIndex|Lookup|Parse|RewriteFrom|Place50)$'
+      ROUNDS: "8"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce
+      - name: benchmarks, base against head
+        run: |
+          set -euo pipefail
+          B="$RUNNER_TEMP/bench"; mkdir -p "$B"
+          # The checkout is the pull request merged into the current base branch; its first
+          # parent is that base. Comparing with it charges the PR only for its own changes.
+          git worktree add -q "$B/base" "$(git rev-parse HEAD^1)"
+          for side in base head; do
+            dir=.; [ "$side" = base ] && dir="$B/base"
+            for p in $PKGS; do
+              n=$(basename "$p")
+              if [ -d "$dir/$p" ]; then (cd "$dir" && go test -c -o "$B/$side-$n.test" "$p"); fi
+            done
+          done
+          # A test binary runs in its package directory, as `go test` runs it (TestMain may
+          # build helpers from relative paths).
+          for i in $(seq "$ROUNDS"); do
+            for side in base head; do
+              dir=.; [ "$side" = base ] && dir="$B/base"
+              for p in $PKGS; do
+                t="$B/$side-$(basename "$p").test"
+                [ -x "$t" ] || continue
+                (cd "$dir/$p" && "$t" -test.run '^$' -test.bench "$BENCH" -test.benchmem -test.benchtime=500ms) >> "$B/$side.txt"
+              done
+            done
+          done
+          benchstat "$B/base.txt" "$B/head.txt"
+          benchstat -format csv "$B/base.txt" "$B/head.txt" > "$B/gate.csv"
+          go run ./tools/loadtest benchgate -threshold 10 "$B/gate.csv"
+      - name: gate self-test (an injected 20% regression must fail the gate)
+        run: |
+          set -euo pipefail
+          B="$RUNNER_TEMP/bench"
+          cd internal/link
+          for i in $(seq "$ROUNDS"); do
+            "$B/head-link.test" -test.run '^$' -test.bench '^BenchmarkFrameEncode$' -test.benchmem -test.benchtime=200ms >> "$B/clean.txt"
+            RSAP_BENCH_INJECT=FrameEncode=20 "$B/head-link.test" -test.run '^$' -test.bench '^BenchmarkFrameEncode$' -test.benchmem -test.benchtime=200ms >> "$B/injected.txt"
+          done
+          benchstat "$B/clean.txt" "$B/injected.txt"
+          benchstat -format csv "$B/clean.txt" "$B/injected.txt" > "$B/self.csv"
+          cd ../..
+          if go run ./tools/loadtest benchgate -threshold 10 "$B/self.csv"; then
+            echo "the gate passed an injected 20% regression: it is broken" >&2
+            exit 1
+          fi
+          echo "self-test OK: the injected 20% regression failed the gate"
+
   # Cross-compiling is CI's job, not a developer's (the release workflow builds the same four
   # targets). Building them on every push and pull request means a platform break fails here, not
   # on release day. Only the build is cross-compiled; tests run natively above.

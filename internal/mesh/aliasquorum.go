@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 )
@@ -54,8 +56,28 @@ func claimEarlier(aStamp int64, aMachine string, bStamp int64, bMachine string) 
 	return aMachine < bMachine
 }
 
-// grantAlias decides one claim from `machine`.
+// grantAlias decides one claim from `machine` and records the decision in the audit trail.
 func (m *Mesh) grantAlias(machine string, q meshproto.AliasReserve) meshproto.AliasReserveReply {
+	r := m.decideAlias(machine, q)
+	ev := audit.Event{Op: audit.OpAliasGrant, Machine: m.cfg.Machine, ActorMachine: machine, ActorEntity: string(q.ID),
+		Target: string(q.ID), Alias: q.Alias}
+	if !r.Granted {
+		ev.Result, ev.Detail = audit.ResultRefused, "held by "+string(r.Holder)
+	}
+	_ = m.auditLog().Record(ev)
+	return r
+}
+
+// auditLog is the audit trail beside the grants file (both live in RSAP_HOME); a mesh without a
+// grants file (tests) records nothing.
+func (m *Mesh) auditLog() *audit.Log {
+	if m.cfg.GrantsFile == "" {
+		return nil
+	}
+	return audit.For(filepath.Dir(m.cfg.GrantsFile))
+}
+
+func (m *Mesh) decideAlias(machine string, q meshproto.AliasReserve) meshproto.AliasReserveReply {
 	if holder, ok := m.cfg.Registry.AliasHeld(q.Alias); ok && holder != q.ID {
 		return meshproto.AliasReserveReply{Holder: holder}
 	}
@@ -80,12 +102,17 @@ func (m *Mesh) grantAlias(machine string, q meshproto.AliasReserve) meshproto.Al
 	return meshproto.AliasReserveReply{Granted: true}
 }
 
-func (m *Mesh) cancelAlias(q meshproto.AliasReserve) {
+func (m *Mesh) cancelAlias(q meshproto.AliasReserve) { m.cancelAliasBy("", q) }
+
+// cancelAliasBy drops the grant for (alias, id) that `machine` asked to cancel.
+func (m *Mesh) cancelAliasBy(machine string, q meshproto.AliasReserve) {
 	m.alias.mu.Lock()
 	defer m.alias.mu.Unlock()
 	if g, ok := m.alias.grants[q.Alias]; ok && g.id == q.ID {
 		delete(m.alias.grants, q.Alias)
 		m.saveGrants()
+		_ = m.auditLog().Record(audit.Event{Op: audit.OpAliasCancel, Machine: m.cfg.Machine, ActorMachine: machine,
+			ActorEntity: string(q.ID), Target: string(q.ID), Alias: q.Alias})
 	}
 }
 
@@ -155,7 +182,7 @@ func (m *Mesh) handleAliasReserve(peer string) func(ctx context.Context, body []
 		}
 		m.cfg.Registry.Observe(q.Stamp)
 		if q.Cancel {
-			m.cancelAlias(q)
+			m.cancelAliasBy(peer, q)
 			return nil, nil
 		}
 		return reply(m.grantAlias(peer, q))

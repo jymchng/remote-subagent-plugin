@@ -2,6 +2,64 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-18 17:00 CET
+
+**Question:** finish the work left in the previous session's transcript, and ask the owner questions. The owner
+answered: release now (do not wait for the 24 h soak), with S6 as a known gap and its redesign after the release; a
+soak passes if its last 12 h are flat (RSS growth under 10%, nothing lost, goroutines steady); the margin on a target
+is 2x, not 3x.
+
+**Answer:** Re-graded at 2x: S6 (6,082 msg/s against 50,000), S10's idle CPU (2.9% against 2%) and S3's p99 on the
+Codespace (41 ms against 20; 7.2 ms on the CI runner) miss; S4, S5 (25 machines), S7 to S9, S11 and S12 are met.
+`docs/PERFORMANCE.md` and `prds/WAVES.md` say so. Releasing 2.2.0: version bumped, the CHANGELOG lists the three
+misses as known gaps, then `dev` into `main` by pull request and tag `v2.2.0`. The 24 h soak keeps running on the
+Codespace (started 14:48 UTC on `04597ec`, the code being released); after 1.2 h summed RSS is 1,008 MiB with one
+daemon's live heap nearly flat (47 to 55 MB), which looks like warm-up. Its verdict, by the 12 h rule, goes here and
+in `PROGRESS.md` when it ends, and the Codespace is then deleted.
+
+## 2026-12-18 16:19 CET
+
+**Question:** finish the work in the previous transcript (PR #20, the perf subagent's stopped work, the 24 h soak).
+The owner added: a result within a 200% margin of its target is acceptable.
+
+**Answer:** Merged into `dev`: #20 (batched delivery), #21 (inotify discovery, start beside reconcile, the nightly
+load at the runner's scale), #22 (200 ms settle cap, cached registry digests, the benchmark gate's 20 ns floor), #23
+(memory leak found by the 5.5 h soak: each mesh machine worker's context was never released), #24 (docs). Re-measured
+on a 4-vCPU Codespace: S3 p99 786 to 41 ms (7.2 ms on CI), S10 idle CPU 12% to 2.9%, S11 1.12 to 0.32 s, S5 25
+machines, S6 6,082 msg/s. The 24 h soak started at 14:48 UTC. Decisions asked: the S6 redesign, and the release.
+
+## 2026-12-18 10:45 CET
+
+**Question:** finish the unfinished work of the previous session (Wave 4, whose four implementers stopped on a rate
+limit), with at most one subagent besides the integration owner.
+
+**Answer:** Wave 4 is merged into `dev`, done by me and one subagent (performance). Observability, security and
+simulation were nearly complete and merged as they were (#13, #12, #16). The integration PR (#17) fixed every
+security finding the review had left open in other files (the High ones S-2 and S-4 included), wired the audit trail,
+process hardening and the private home, and added fault injection on real daemons: nine faults, which found that a
+message to a revoked machine's session was acknowledged and then never delivered (fixed). The first nightly run passed
+10,000 simulation seeds and its fuzzing found two parser bugs (fixed). Performance (#15) met the three targets Wave 2
+missed (on a Codespace) and added the load test, a benchmark gate and nightly load runs. The Wave 4 exit is not met
+in full: throughput, tail latency, idle CPU and start time at 10,000 sessions miss their targets, a 50-machine mesh is
+not shown, and a 24 h soak needs a self-hosted runner. Not released: `dev` has not been merged into `main`.
+One slip: a docs commit picked up your session transcript file and was pushed in PR #18 (home paths, no keys). CI's
+PII check caught it; I closed the PR, deleted the branch and added the file pattern to `.gitignore`, but GitHub keeps
+the commit reachable through the closed PR. Decisions for you: a self-hosted runner for the soak, a larger host for S5, and whether the receiver's "delivered"
+record may skip fsync.
+
+## 2026-12-18 04:08 CET
+
+**Question:** merge into main and start Wave 4. Then: always run the full suite in CI, never on this machine, as a
+rule; have `dev` and `main` branches: feature branches merge into `dev`, then `dev` into `main`, then a tagged release.
+
+**Answer:** Wave 3 is released as 2.1.0, the latest stable release: `wave3-mesh` → `dev` (#10) → `main` (#11) →
+tag `v2.1.0`; the release workflow passed. Both rules are in `AGENTS.md` and `CLAUDE.md`, the `dev` branch exists,
+and CI runs on pushes to it. One slip: the release PR's `go` job had failed on a flaky test, and the merge and tag went
+ahead before I checked. The same commit had passed the full suite in the `dev` push run, and the rerun passed, so
+the release contents are tested. The flaky test is fixed in a pull request into `dev`. Wave 4 has started: four
+implementers (observability, security, simulation and fuzzing, performance), each on its own branch with a draft
+pull request into `dev`.
+
 ## 2026-12-17 19:39 CET
 
 **Question:** the website part of the old transcript is done; continue with the rest of the unfinished work.

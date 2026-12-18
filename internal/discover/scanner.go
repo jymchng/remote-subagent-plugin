@@ -2,11 +2,17 @@
 // <ClaudeHome>/sessions/<pid>.json (PRD-10, D20) and registers each in a registry.Registry
 // as an entity owned by this machine.
 //
-// Change detection is a polling loop with a full directory read every Interval (default
-// 1 s). fsnotify is not in the standard library and this module takes no dependencies, so
-// there is no inotify watcher; the 1 s poll replaces PRD-10's "fsnotify plus 5 s rescan".
-// A poll costs one ReadDir, one lstat per file and one /proc/<pid>/stat read per file;
-// parsed files are cached by (mtime, size) and sockets are re-probed only every ProbeEvery.
+// Change detection is driven by the directory (PRD-10's "watch plus rescan"). On Linux an
+// inotify watch on the sessions directory names the files that changed, and only those are
+// read again; the whole directory is read every RescanEvery (30 s) as a safety net, and at
+// once if the watch overflows or is lost. Elsewhere (macOS) the directory is read every
+// Interval (1 s). Parsed files are cached by (mtime, size).
+//
+// Liveness has two speeds. Every AliveEvery (5 s) each live session's pid is checked to
+// still exist (one stat, no file read). Every ProbeEvery (60 s), and at once when its file
+// changes, a session is fully re-verified: /proc/<pid>/stat start time, "is claude", and a
+// connect to its messaging socket. With 5,000 local sessions the old 5 s full check alone
+// cost 12% of a CPU (docs/PERFORMANCE.md, finding 3).
 //
 // The scanner never opens "<pid>.<64 hex>.key" files (secrets), never deletes anything in
 // ClaudeHome, never runs `claude agents`, and reads only the fields in sessionFile.
@@ -19,6 +25,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,7 +40,9 @@ const (
 	DefaultInterval     = time.Second
 	DefaultGrace        = 30 * time.Second
 	DefaultProbeTimeout = 200 * time.Millisecond
-	DefaultProbeEvery   = 5 * time.Second
+	DefaultProbeEvery   = time.Minute
+	DefaultAliveEvery   = 5 * time.Second
+	DefaultRescanEvery  = 30 * time.Second
 	DefaultWorkers      = 32
 )
 
@@ -47,7 +56,10 @@ type Config struct {
 	Interval     time.Duration // poll period, default 1s
 	Grace        time.Duration // non-bg sessions are removed this long after vanishing, default 30s
 	ProbeTimeout time.Duration // connect probe timeout, default 200ms
-	ProbeEvery   time.Duration // re-probe a live socket at most this often, default 5s
+	ProbeEvery   time.Duration // fully re-verify a live session this often, default 60s; <0 on every scan
+	AliveEvery   time.Duration // check a live session's pid still exists this often, default 5s; <0 never
+	RescanEvery  time.Duration // read the whole directory this often while a watch is active, default 30s
+	NoWatch      bool          // never use inotify: read the whole directory every Interval
 	Workers      int           // bound on concurrent per-file checks (and so on probes), default 32
 
 	// ExcludeCwd hides sessions whose cwd matches any filepath.Match glob (P10-R11).
@@ -74,7 +86,9 @@ type Scanner struct {
 	log *slog.Logger
 	dir string
 
-	mu       sync.Mutex // serialises ScanOnce
+	mu       sync.Mutex   // serialises scans
+	lastFull time.Time    // last whole-directory read
+	order    []*fileState // s.files sorted by name; nil when the set changed
 	files    map[int]*fileState
 	tracked  map[entity.ID]*trackedSession
 	mine     map[entity.ID]bool // entities this scanner created itself
@@ -91,6 +105,7 @@ type fileState struct {
 
 	sf       sessionFile
 	parseErr error
+	needRead bool // the file changed since it was last read
 	warned   bool // the parse error was logged
 
 	ticks     uint64 // /proc stat start time seen when last verified
@@ -99,6 +114,7 @@ type fileState struct {
 	probedAt  time.Time
 	staggered bool
 	probeOK   bool
+	aliveAt   time.Time // last cheap pid check
 
 	live       bool
 	lastReason string
@@ -143,6 +159,12 @@ func New(cfg Config) (*Scanner, error) {
 	if cfg.ProbeEvery == 0 {
 		cfg.ProbeEvery = DefaultProbeEvery
 	}
+	if cfg.AliveEvery == 0 {
+		cfg.AliveEvery = DefaultAliveEvery
+	}
+	if cfg.RescanEvery <= 0 {
+		cfg.RescanEvery = DefaultRescanEvery
+	}
 	if cfg.Workers <= 0 {
 		cfg.Workers = DefaultWorkers
 	}
@@ -167,24 +189,74 @@ func New(cfg Config) (*Scanner, error) {
 	}, nil
 }
 
-// Run scans every Interval until ctx is done. It scans once at once, so a session that is
-// already running is registered without waiting a period.
+// Run scans until ctx is done. It scans once at once, so a session that is already running
+// is registered without waiting a period. Then each Interval, and soon after the watch reports
+// a change, it re-reads the changed files (or the whole directory, see the package comment),
+// checks liveness and reconciles the registry.
 func (s *Scanner) Run(ctx context.Context) {
 	if s.cfg.ClaudeVersion != nil {
 		go s.CheckVersion()
 	}
+	var w watcher
+	defer func() {
+		if w != nil {
+			w.Close()
+		}
+	}()
 	t := time.NewTicker(s.cfg.Interval)
 	defer t.Stop()
 	for {
-		if err := s.ScanOnce(ctx); err != nil && ctx.Err() == nil {
+		var names []string
+		full := true
+		if w == nil && !s.cfg.NoWatch {
+			// Watch before reading the directory, so no change falls between the two.
+			w, _ = newWatcher(s.dir)
+		} else if w != nil {
+			var overflow, lost bool
+			names, overflow, lost = w.Take()
+			if lost {
+				w.Close()
+				w, _ = newWatcher(s.dir)
+			}
+			full = overflow || lost || w == nil || s.cfg.Now().Sub(s.lastFullTime()) >= s.cfg.RescanEvery
+		}
+		if err := s.scan(ctx, full, names); err != nil && ctx.Err() == nil {
 			s.log.Warn("discover: scan failed", "dir", s.dir, "err", err)
+		}
+		var changed <-chan struct{}
+		if w != nil {
+			changed = w.C()
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-changed:
+			// A session file is usually written in several steps: let them land, then
+			// read it once.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(watchSettle):
+			}
 		}
 	}
+}
+
+// watchSettle is how long a change reported by the watch is left to settle before the scan.
+const watchSettle = 10 * time.Millisecond
+
+// watcher names the entries of the sessions directory that changed (inotify on Linux).
+type watcher interface {
+	C() <-chan struct{}                      // signalled after a change
+	Take() (names []string, full, lost bool) // the changed names since the last Take
+	Close()
+}
+
+func (s *Scanner) lastFullTime() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastFull
 }
 
 // CheckVersion runs the injected ClaudeVersion and warns if it is outside the tested range
@@ -214,50 +286,70 @@ func (s *Scanner) noteVersion(v, source string) {
 
 // ScanOnce performs one full scan: it reads the directory, checks liveness of every
 // session file, then reconciles the registry.
-func (s *Scanner) ScanOnce(ctx context.Context) error {
+func (s *Scanner) ScanOnce(ctx context.Context) error { return s.scan(ctx, true, nil) }
+
+// scan reads the whole directory (full) or only the named entries, checks the liveness of
+// every known session file and reconciles the registry.
+func (s *Scanner) scan(ctx context.Context, full bool, names []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.cfg.Now()
 
-	ents, err := os.ReadDir(s.dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		// Unknown state: do not mark anything stopped or removed on a failed read.
-		return err
+	if full {
+		ents, err := os.ReadDir(s.dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			// Unknown state: do not mark anything stopped or removed on a failed read.
+			return err
+		}
+		s.lastFull = now
+		// Phase 1 (serial): pick candidate files by name and refresh the (mtime, size) cache.
+		// Files not named "<pid>.json" are never touched, in particular "*.key".
+		seen := make(map[int]bool, len(ents))
+		for _, de := range ents {
+			pid, ok := sessionFilePID(de.Name())
+			if !ok || de.IsDir() {
+				continue
+			}
+			info, err := de.Info()
+			if err != nil {
+				continue // vanished between ReadDir and lstat
+			}
+			seen[pid] = true
+			s.refresh(pid, de.Name(), info)
+		}
+		for pid := range s.files {
+			if !seen[pid] {
+				delete(s.files, pid)
+				s.order = nil
+			}
+		}
+	} else {
+		for _, name := range names {
+			pid, ok := sessionFilePID(name)
+			if !ok {
+				continue
+			}
+			info, err := os.Lstat(filepath.Join(s.dir, name))
+			if err != nil || info.IsDir() {
+				if fsd := s.files[pid]; fsd != nil && fsd.name == name {
+					delete(s.files, pid)
+					s.order = nil
+				}
+				continue
+			}
+			s.refresh(pid, name, info)
+		}
 	}
-
-	// Phase 1 (serial): pick candidate files by name and refresh the (mtime, size) cache.
-	// Files not named "<pid>.json" are never touched, in particular "*.key".
-	seen := make(map[int]bool, len(ents))
-	work := make([]*fileState, 0, len(ents))
-	for _, de := range ents {
-		name := de.Name()
-		pid, ok := sessionFilePID(name)
-		if !ok || de.IsDir() {
-			continue
+	// In directory order, as ReadDir gives it, so "keep the first" of two files that claim
+	// one session id picks the same file whichever way the scan was started.
+	if s.order == nil {
+		s.order = make([]*fileState, 0, len(s.files))
+		for _, fsd := range s.files {
+			s.order = append(s.order, fsd)
 		}
-		info, err := de.Info()
-		if err != nil {
-			continue // vanished between ReadDir and lstat
-		}
-		seen[pid] = true
-		fsd := s.files[pid]
-		if fsd == nil || fsd.name != name {
-			fsd = &fileState{name: name}
-			s.files[pid] = fsd
-		}
-		if !fsd.mtime.Equal(info.ModTime()) || fsd.size != info.Size() || fsd.sf.SessionID == "" && fsd.parseErr == nil {
-			fsd.mtime, fsd.size = info.ModTime(), info.Size()
-			fsd.sf, fsd.parseErr = readSessionFile(s.dir, name)
-			fsd.haveTicks, fsd.claudeOK, fsd.probedAt = false, false, time.Time{} // new content: re-verify
-			fsd.staggered, fsd.regd = false, false
-		}
-		work = append(work, fsd)
+		sort.Slice(s.order, func(i, j int) bool { return s.order[i].name < s.order[j].name })
 	}
-	for pid := range s.files {
-		if !seen[pid] {
-			delete(s.files, pid)
-		}
-	}
+	work := s.order
 
 	// Phase 2 (bounded pool): liveness. Each worker owns one fileState.
 	s.checkAll(ctx, work, now)
@@ -310,8 +402,33 @@ func (s *Scanner) ScanOnce(ctx context.Context) error {
 	return nil
 }
 
+// refresh records what lstat says about <pid>.json and re-reads it when it changed.
+func (s *Scanner) refresh(pid int, name string, info fs.FileInfo) {
+	fsd := s.files[pid]
+	if fsd == nil || fsd.name != name {
+		fsd = &fileState{name: name}
+		s.files[pid] = fsd
+		s.order = nil
+	}
+	if !fsd.mtime.Equal(info.ModTime()) || fsd.size != info.Size() || fsd.sf.SessionID == "" && fsd.parseErr == nil {
+		fsd.mtime, fsd.size = info.ModTime(), info.Size()
+		fsd.needRead = true                                                   // read and parsed by a check worker, in parallel
+		fsd.haveTicks, fsd.claudeOK, fsd.probedAt = false, false, time.Time{} // new content: re-verify
+		fsd.staggered, fsd.regd = false, false
+	}
+}
+
 // checkAll runs the liveness checks on a pool of at most cfg.Workers goroutines.
-func (s *Scanner) checkAll(ctx context.Context, work []*fileState, now time.Time) {
+func (s *Scanner) checkAll(ctx context.Context, all []*fileState, now time.Time) {
+	// Most files need no full check: decide those here, without a goroutine hand-off.
+	var work []*fileState
+	for _, fsd := range all {
+		if s.needFull(fsd, now) {
+			work = append(work, fsd)
+		} else {
+			s.check(ctx, fsd, now)
+		}
+	}
 	n := s.cfg.Workers
 	if n > len(work) {
 		n = len(work)
@@ -352,6 +469,10 @@ func (s *Scanner) checkAll(ctx context.Context, work []*fileState, now time.Time
 // Between full checks the cached verdict is reused, so a vanished process, a reused pid or
 // a dead socket is noticed within ProbeEvery (5 s), or at once if the file itself changes.
 func (s *Scanner) check(ctx context.Context, fsd *fileState, now time.Time) {
+	if fsd.needRead {
+		fsd.sf, fsd.parseErr = readSessionFile(s.dir, fsd.name)
+		fsd.needRead = false
+	}
 	fsd.live, fsd.reason = false, ""
 	if fsd.parseErr != nil {
 		fsd.reason = "unparseable"
@@ -373,11 +494,20 @@ func (s *Scanner) check(ctx context.Context, fsd *fileState, now time.Time) {
 	// ProbeEvery (5 s), well inside PRD-10's 35 s removal bound. Measured on the dev host a
 	// /proc/<pid>/stat read costs ~40 us, so a per-poll check of 1000 sessions alone
 	// would use most of the 50 ms budget.
-	full := !fsd.haveTicks || fsd.probedAt.IsZero() || s.cfg.ProbeEvery < 0 || now.Sub(fsd.probedAt) >= s.cfg.ProbeEvery
-	if !full {
+	if !s.needFull(fsd, now) {
 		fsd.live = fsd.claudeOK && fsd.probeOK
 		if !fsd.live {
 			fsd.reason = "failed the last full check"
+			return
+		}
+		// Between full checks, a cheap test that the process still exists: a session that
+		// died without removing its file is gone within AliveEvery, not ProbeEvery.
+		if s.cfg.AliveEvery >= 0 && now.Sub(fsd.aliveAt) >= s.cfg.AliveEvery {
+			fsd.aliveAt = now
+			if !pidAlive(s.cfg.ProcRoot, sf.PID) {
+				fsd.live, fsd.reason = false, "pid gone"
+				fsd.haveTicks = false // the next scan verifies it in full
+			}
 		}
 		return
 	}
@@ -420,11 +550,27 @@ func (s *Scanner) check(ctx context.Context, fsd *fileState, now time.Time) {
 		fsd.staggered = true
 		fsd.probedAt = now.Add(-time.Duration(int64(sf.PID)%1000) * s.cfg.ProbeEvery / 1000)
 	}
+	fsd.aliveAt = now
+	if s.cfg.AliveEvery > 0 {
+		fsd.aliveAt = now.Add(-time.Duration(int64(sf.PID)%1000) * s.cfg.AliveEvery / 1000)
+	}
 	if !fsd.probeOK {
 		fsd.reason = "messaging socket refused the connection"
 		return
 	}
 	fsd.live = true
+}
+
+// needFull reports whether fsd is due a full verification: first sight, a changed file, a
+// failed cheap check, or ProbeEvery since the last one.
+func (s *Scanner) needFull(fsd *fileState, now time.Time) bool {
+	if fsd.needRead {
+		return true
+	}
+	if fsd.parseErr != nil || fsd.sf.MessagingSocketPath == "" {
+		return false
+	}
+	return !fsd.haveTicks || fsd.probedAt.IsZero() || s.cfg.ProbeEvery < 0 || now.Sub(fsd.probedAt) >= s.cfg.ProbeEvery
 }
 
 func (s *Scanner) isClaude(pid int) bool {

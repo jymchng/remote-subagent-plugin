@@ -88,24 +88,46 @@ func FrameBuckets(ents []entity.Entity) []string {
 
 // Digests returns the digest of every machine this registry holds entities for.
 func (r *Registry) Digests() map[string]string {
-	by := map[string][]entity.Entity{}
-	for _, e := range r.Snapshot().All() {
-		by[e.Machine] = append(by[e.Machine], *e)
-	}
-	out := make(map[string]string, len(by))
-	for m, ents := range by {
-		out[m] = DigestOf(ents)
+	m := r.digests()
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
 	}
 	return out
 }
 
 // DigestFor is the digest of one machine's entities as held here (the digest of nothing if none).
 func (r *Registry) DigestFor(machine string) string {
-	var ents []entity.Entity
-	for _, e := range r.Snapshot().All() {
-		if e.Machine == machine {
-			ents = append(ents, *e)
-		}
+	if d, ok := r.digests()[machine]; ok {
+		return d
 	}
-	return DigestOf(ents)
+	return emptyDigest
+}
+
+var emptyDigest = DigestOf(nil)
+
+// digestCache holds every machine's digest for one snapshot. Anti-entropy asks for them every
+// round on both sides; at 10,000 entities each computation sorts and hashes them all, which
+// was most of an idle daemon's CPU (S10). Any change publishes a new snapshot, so the cache is
+// exact.
+type digestCache struct {
+	snap *Snapshot
+	m    map[string]string
+}
+
+func (r *Registry) digests() map[string]string {
+	snap := r.Snapshot()
+	if c := r.digestC.Load(); c != nil && c.snap == snap {
+		return c.m
+	}
+	by := map[string][]entity.Entity{}
+	for _, e := range snap.All() {
+		by[e.Machine] = append(by[e.Machine], *e)
+	}
+	m := make(map[string]string, len(by))
+	for k, ents := range by {
+		m[k] = DigestOf(ents)
+	}
+	r.digestC.Store(&digestCache{snap: snap, m: m})
+	return m
 }

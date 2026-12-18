@@ -10,6 +10,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 )
 
 // Admin-socket framing for the command-hook fallback. One request, one reply, each a single
@@ -58,7 +60,15 @@ func (h *Handler) Dispatch(ctx context.Context, event string, raw []byte) (strin
 	}
 	switch strings.ToLower(event) {
 	case "sessionstart":
-		return h.SessionStart(p), nil
+		t0 := time.Now()
+		out := h.SessionStart(p)
+		obs.HookSeconds.Since(t0)
+		dec := decContext
+		if out == "" {
+			dec = decPass
+		}
+		obs.HookRequests.With("sessionstart", dec).Inc()
+		return out, nil
 	case "pretooluse":
 		return h.PreToolUse(ctx, p), nil
 	}

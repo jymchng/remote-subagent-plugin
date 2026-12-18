@@ -5,6 +5,68 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
 
 ## Log
 
+### 2026-12-18 17:00 CET
+
+- **Decisions (owner):** release 2.2.0 now, without waiting for the soak; S6 is a known gap, redesigned after the
+  release; the margin on a target is 2x; a soak passes if its last 12 h are flat (RSS under 10% growth, nothing lost,
+  goroutines steady).
+- **Re-graded at 2x:** S6, S10's idle CPU and S3 on the Codespace miss; the rest are met (docs/PERFORMANCE.md).
+- **In flight:** release 2.2.0 (`w4-release-2.2.0` → `dev` → `main`, tag `v2.2.0`). The 24 h soak at 1.2 h: summed
+  RSS 1,008 MiB, all messages delivered, goroutines flat at about 13,500; m00's live heap 47 to 55 MB in 50 minutes.
+  A local job keeps the Codespace awake every 25 minutes.
+
+### 2026-12-18 16:10 CET
+
+- **Landed in `dev`:** #20 (mesh: batches of up to 64 with one fsync, the lost wake-up fixed), #21 (inotify
+  discovery, start beside reconcile, lookup timing; the nightly load at the runner's scale), #22 (ready within
+  200 ms of settling, cached registry digests, the benchmark gate's alignment floor), #23 (memory leak: one context
+  per mesh machine worker, found by the 5.5 h soak). `dev` at `04597ec`.
+- **Tests:** CI green on each before merging. The nightly load job runs again (the earlier one starved its runner
+  until it lost contact with GitHub). Each fix has a test that fails without it.
+- **Measured (Codespace, `04597ec`; docs/PERFORMANCE.md):** S3 p99 786 to 41 ms (7.2 ms on the CI runner), S10 idle
+  CPU at 10,000 entities 12% to 2.9%, S11 1.12 to 0.32 s, S5 25 machines on one Codespace (full links in 3.8 s), S6
+  6,082 msg/s. Within the owner's 200% margin every SLO is met except S6 and S3 on the Codespace.
+- **In flight:** the 24 h soak on Codespace `w4-perf2-bench` (`04597ec`, 500 msg/s over 5 machines), started
+  14:48 UTC; the first 20 minutes grew far slower than the failed run.
+- **Blockers or decisions:** S6 needs about 5.5x less CPU per message (pebble point reads on the ack and dedup
+  paths, a socket dial per local delivery): a design change, not a fix. Not released.
+
+### 2026-12-18 10:45 CET
+
+- **Landed in `dev`:** Wave 4. `w4-obs` (#13), `w4-security` (#12), `w4-sim` (#16), the integration branch
+  `w4-integrate` (#17) and `w4-perf` (#15). The four implementers had stopped on a rate limit; the work was finished
+  by the integration owner and one implementer (perf).
+- **Integration (#17):** security S-2 and S-4 (patches from the review), S-5, S-6, S-13, S-14, S-15 fixed, and S-3,
+  hardening and the audit trail wired, each with a test that fails without it. Two `wire` parser bugs found by the
+  first nightly fuzz run, fixed. Fault injection on real daemons (`internal/faults`, nine faults), which found that a
+  send to a revoked machine's session was acknowledged (fixed). A clock-jump fault in the simulation. Two flaky
+  tests fixed (`rsap top` rate, a port race in the fault tests).
+- **Tests:** CI green on every merged PR, including the benchmark gate and the GOMAXPROCS=1 job. Nightly simulation:
+  10,000 seeds pass; 10 of 12 fuzz targets clean for 10 min, the other two found the `wire` bugs and then ran 10 min
+  clean locally after the fix.
+- **In flight:** the nightly load run (runs/50261629633) and a 5.5 h soak (runs/50261614266), both on the perf branch.
+- **Slip:** the first docs PR (#18) also committed the owner's session transcript (`CLAUDE_UW_*.txt`: home paths
+  and the work log, no keys). The PII check in CI caught it; the PR was closed, its branch deleted, and the file
+  pattern is now in `.gitignore`. The commit stays reachable through the closed PR on GitHub.
+- **Blockers or decisions:** the Wave 4 exit is not met in full: S3, S6, S10 and S11 at 10,000 miss and S5 is not
+  shown (fixes named in `docs/PERFORMANCE.md`); a 24 h soak needs a self-hosted runner; whether the dedup "delivered"
+  record may skip fsync.
+
+### 2026-12-18 04:08 CET
+
+- **Landed:** `wave3-mesh` merged into the new `dev` branch (#10, `d293694`), then `dev` into `main` (#11, `9bbc1d3`),
+  tagged `v2.1.0`. The release workflow succeeded; `v2.1.0` is the latest stable release (8 assets).
+- **Process:** branches now go feature → `dev` → `main` → tag, and the full suite runs only in CI (owner rules, in
+  `AGENTS.md` and `CLAUDE.md`). CI also runs on pushes to `dev`.
+- **Tests:** CI passed on #10 and on the `dev` push. On #11 the `go` job failed once on a flaky test
+  (`TestWithoutIndirectProbesTheBrokenPathSuspects`: it polled a state that lasts milliseconds) and passed on rerun;
+  the same commit had passed in the `dev` push run. The merge and tag went ahead before that rerun, by mistake.
+  The test is fixed on `fix-swim-flake` (it counts suspicions; 20 race runs pass; with indirect probes on, it fails).
+- **In flight:** Wave 4, four implementers on Fable, each in its own worktree and branch from `dev`: `w4-obs`
+  (PRD-18), `w4-security` (PRD-22), `w4-sim` (PRD-20 simulation, faults, fuzzing, golden tests), `w4-perf` (PRD-19 and
+  the three missed Wave 2 targets). Each opens a draft pull request into `dev`.
+- **Blockers or decisions:** none.
+
 ### 2026-12-17 19:39 CET
 
 - **Landed on branch `wave3-mesh` (pushed, not merged):** automatic certificate renewal (`9025f3c`, `36888bd`); the

@@ -24,6 +24,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/link"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
@@ -53,6 +54,8 @@ type DeliverEnv struct {
 	Hops   int
 	From   entity.ID // sender, as the origin machine knows it
 	Origin string
+	Trace  string // trace ID the origin gave the message ("" from an older origin)
+	MsgID  string
 }
 
 // Config configures a Mesh.
@@ -128,6 +131,9 @@ type Config struct {
 	// default: the heartbeat is a digest and a differing machine is pulled (regsync.go).
 	FullRegistryResend bool
 	Now                func() time.Time
+
+	// Tracer records the span events of messages that cross machines (PRD-18 P18-R5); nil: none.
+	Tracer *obs.Tracer
 }
 
 // Mesh owns the links. Create with New, run with Start, stop with Close.
@@ -162,13 +168,20 @@ type Mesh struct {
 	epoch   int64   // unix nanos at New: orders our registry frames across daemon restarts
 	rr      relayedRegistries
 	notify  chan struct{} // wakes the sender loop (spool append, link up)
+	noBatch sync.Map      // machine → the *link.Conn whose peer refused deliver_batch (an older build)
 
 	stats Stats
+
+	rtt     sync.Map    // peer -> time.Duration of the last direct probe (obs.go)
+	traffic linkTraffic // frame and byte totals over every link, closed ones included (obs.go)
+	lnDown  atomic.Bool // the listener was closed or stopped accepting
+	traces  msgTraces   // msg_id -> trace ID of queued messages (obs.go)
 }
 
 // Stats are counters for status output and tests.
 type Stats struct {
 	Delivered, Duplicates, Retries, LinksUp, LinksDown atomic.Int64
+	BatchesIn                                          atomic.Int64 // deliver_batch frames served
 }
 
 type peerState struct {
@@ -320,6 +333,9 @@ func (m *Mesh) acceptLoop(ctx context.Context) {
 	for {
 		c, err := m.ln.Accept(ctx)
 		if err != nil {
+			if ctx.Err() == nil {
+				m.lnDown.Store(true) // the listener died while the mesh runs: healthz reports it
+			}
 			return
 		}
 		m.linkUp(ctx, c, true)
@@ -350,12 +366,16 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 	c.Handle(meshproto.KindRegistryPart, m.handleRegistryPart(peer, c))
 	c.Handle(meshproto.KindRegistryRelay, m.handleRelayedRegistry(peer))
 	c.Handle(meshproto.KindDeliver, m.handleDeliver(peer))
-	c.Handle(meshproto.KindInventory, m.handleRPC(meshproto.KindInventory))
-	c.Handle(meshproto.KindSpawn, m.handleRPC(meshproto.KindSpawn))
-	c.Handle(meshproto.KindStop, m.handleRPC(meshproto.KindStop))
+	if offerBatch {
+		c.Handle(meshproto.KindDeliverBatch, m.handleDeliverBatch(peer))
+	}
+	c.Handle(meshproto.KindInventory, m.handleRPC(peer, meshproto.KindInventory))
+	c.Handle(meshproto.KindSpawn, m.handleRPC(peer, meshproto.KindSpawn))
+	c.Handle(meshproto.KindStop, m.handleRPC(peer, meshproto.KindStop))
 	c.Handle(meshproto.KindRelayRPC, m.handleRelayRPC(peer))
 	c.Handle(meshproto.KindCertRenew, m.handleCertRenew(peer))
 	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))
+	c.Handle(KindTrace, m.handleTrace())
 
 	m.mu.Lock()
 	ps := m.peers[peer]
@@ -381,6 +401,7 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 		}
 	}
 	ps.conn, ps.since, ps.inbound = c, m.cfg.Now(), inbound
+	m.traffic.open(c)
 	m.mu.Unlock()
 	m.stats.LinksUp.Add(1)
 	m.log.Info("link up", "peer", peer, "inbound", inbound)
@@ -408,6 +429,7 @@ func initiatorName(self, peer string, c *link.Conn) string {
 
 func (m *Mesh) linkDown(peer string, c *link.Conn) {
 	m.mu.Lock()
+	m.traffic.closed(c)
 	if ps := m.peers[peer]; ps != nil && ps.conn == c {
 		ps.conn = nil
 	}
@@ -598,6 +620,7 @@ func (m *Mesh) housekeeping(ctx context.Context) {
 		case <-t.C:
 			for _, dead := range m.cfg.Spool.Expire(m.cfg.Now()) {
 				m.log.Warn("message expired in spool", "msg_id", dead.MsgID, "to", dead.Dest)
+				m.traces.done(dead.MsgID)
 			}
 			m.cfg.Dedup.Prune(m.cfg.Now())
 		}

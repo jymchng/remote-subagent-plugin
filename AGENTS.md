@@ -30,13 +30,17 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
 | `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `@x /kill` |
 | `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA, one-time join tokens and the signed revocation list, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery, gossip membership and SWIM (`mesh/gossip.go`, `mesh/swim.go`), relay through other machines (`mesh/relay.go`, `regrelay.go`, `relayrpc.go`), digest anti-entropy (`mesh/regsync.go`), certificate renewal (`pki/renew.go`, `mesh/certrenew.go`) |
+| `obs`, `audit` | metrics, trace IDs and span events, the JSON log with rotation and redaction; the append-only audit trail (`~/.rsap/audit.log`) |
 | `daemon` | wires everything; the admin socket opens last, so `rsap up` means ready |
 | `cli` | every `rsap` command; `MachineName()` is `RSAP_MACHINE`, else the mesh identity's name, else the hostname |
+| `leakcheck` | standard-library goroutine-leak check, run after every link, router and spool test |
+| `sim`, `faults` | deterministic simulation of the real registry, spool and dedup (200 seeds per test run, 10,000 in `nightly-sim.yml`); fault injection on real `rsap serve` processes with fake sessions (`faults/testdata/sink`) |
 
 | other | role |
 |---|---|
 | `scripts/install.sh` | downloads a signed GitHub release binary, joins or creates a mesh, installs plugin and service |
 | `tests/*.sh` | installer, launcher and README-command tests (run in CI); `w1_*`/`w2_*` are live runs against a gateway |
+| `tools/loadtest` | load test: real daemons, sessions as threads of stub hosts, network shaper, S3 to S12 report; `benchgate` for CI |
 | `tools/` | `termshot.py` (terminal capture to PNG), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends) |
 | `spikes/` | Wave 0 experiments, own Go module |
 | `website/` | the marketing site: Next.js App Router, Tailwind v4, shadcn/ui and some CPNUI components; `src/lib/site-data.ts` holds the copy that must match the repository, and `src/lib/site.ts` the one place the domain is named |
@@ -164,3 +168,9 @@ Verified against Claude Code 2.1.337 to 2.1.339:
 - Live runs with real Claude Code: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`,
   `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`. Where and with what to run them is in `PRIVATE_RULES.md`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
+- `.github/workflows/nightly-sim.yml`: 10,000 simulation seeds and 10 minutes of fuzzing per target, nightly. A
+  fuzz failure uploads its input: check it in under the package's `testdata/fuzz/` with the fix.
+- `docs/PERFORMANCE.md` holds the measured S3 to S12; `nightly-load.yml` re-measures them, and the pull-request labels
+  `load-nightly` and `load-soak` start it on a branch.
+- `RSAP_SPOOL_MIN_FREE` (bytes) sets the spool's free-disk floor; the fault tests set it above the free space to
+  simulate a full disk.

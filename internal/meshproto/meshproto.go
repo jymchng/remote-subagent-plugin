@@ -57,6 +57,7 @@ const (
 	KindRegistryPart  = "registry_part"  // ClassReg, one-way: the buckets of a registry frame that differ from the copy the receiver holds
 	KindRegistryRelay = "registry_relay" // ClassReg, one-way: another machine's registry frame, passed on by a common neighbour
 	KindDeliver       = "deliver"        // ClassMsg,  request/reply: one message line for an entity on the receiver
+	KindDeliverBatch  = "deliver_batch"  // ClassMsg,  request/reply: messages for entities on the receiver, applied in order (P19, S6)
 	KindSpawn         = "spawn"          // ClassRPC,  request/reply
 	KindStop          = "stop"           // ClassRPC,  request/reply
 	KindInventory     = "inventory"      // ClassRPC,  request/reply
@@ -109,6 +110,25 @@ type Deliver struct {
 	Hops   int       `json:"hops,omitempty"`   // router hop count (PRD-08 P08-R9)
 	Line   []byte    `json:"line"`             // the original NDJSON line, without the trailing newline
 	Origin string    `json:"origin,omitempty"` // origin machine name
+	// Sig and Cert let a machine that receives this frame THROUGH a relay check that Origin sent it
+	// (threat review S-4): Sig is the origin's signature over SignedBytes, Cert its mesh certificate.
+	// A direct link proves the sender, so a frame sent directly carries neither.
+	Sig  []byte `json:"sig,omitempty"`
+	Cert []byte `json:"cert,omitempty"`
+}
+
+// SignedBytes is what the origin signs: every field a relay must not change. Hops is left out
+// (each relay increments it) and so are Sig and Cert.
+func (d Deliver) SignedBytes() []byte {
+	b, _ := json.Marshal(struct {
+		MsgID  string    `json:"msg_id"`
+		Seq    uint64    `json:"seq"`
+		From   entity.ID `json:"from"`
+		To     entity.ID `json:"to"`
+		Line   []byte    `json:"line"`
+		Origin string    `json:"origin"`
+	}{d.MsgID, d.Seq, d.From, d.To, d.Line, d.Origin})
+	return append([]byte("rsap-deliver/1\n"), b...)
 }
 
 // DeliverReply is the answer to Deliver. Result is a router result code ("delivered",
@@ -118,6 +138,13 @@ type DeliverReply struct {
 	Result string `json:"result"`
 	Detail string `json:"detail,omitempty"`
 	Dup    bool   `json:"dup,omitempty"` // true when the receiver had already delivered this msg_id
+}
+
+// DeliverBatchReply answers a deliver_batch: one result per message, in the request's order. The
+// receiver stops at the first message that did not finish (neither delivered nor unknown
+// destination), so Results may be shorter than the request; the rest were not attempted.
+type DeliverBatchReply struct {
+	Results []DeliverReply `json:"results"`
 }
 
 // SpawnRequest asks the receiver to start a session on its machine (PRD-13 P13-R7).

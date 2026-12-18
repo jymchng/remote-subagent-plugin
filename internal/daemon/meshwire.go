@@ -76,7 +76,7 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 		sm.Self = id
 		d.signer = sm
 	}
-	d.Spool, err = spool.Open(d.cfg.SpoolDir(), spool.Options{})
+	d.Spool, err = spool.Open(d.cfg.SpoolDir(), spool.Options{MinFreeDisk: d.cfg.SpoolMinFree})
 	if err != nil {
 		return fmt.Errorf("daemon: spool: %w", err)
 	}
@@ -88,6 +88,7 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 		if d.Mesh == nil {
 			return router.Unreachable, "mesh not started"
 		}
+		d.talkers.add(string(sender.ID))
 		res, detail := d.Mesh.Send(to.ID, sender.ID, line, hops)
 		return router.Code(res), detail
 	}
@@ -113,10 +114,11 @@ func (d *Daemon) buildMesh() error {
 		Machine: d.cfg.Machine, Spawner: d.Spawner, Registry: d.Registry, WorkRoot: d.cfg.WorkDir,
 		Inventory: d.inventoryLine,
 		Trust:     d.trustDir,
+		Tracer:    d.tracer,
 	})
 	cfg := mesh.Config{
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",
-		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log,
+		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log, Tracer: d.tracer,
 		Peers: peers, ListenAddr: listen, GrantsFile: d.cfg.GrantsFile(),
 		Revocations: func() []byte {
 			l := d.Identity.LoadRevocations()
@@ -156,7 +158,11 @@ func (d *Daemon) buildMesh() error {
 // deliverLocal hands a line that arrived from another machine to this machine's router, naming
 // the remote sender by entity ID, and reports the router's result code.
 func (d *Daemon) deliverLocal(ctx context.Context, to entity.ID, line []byte, env mesh.DeliverEnv) (string, string) {
+	t0 := time.Now()
 	out := d.Router.HandleEnv(ctx, string(to), line, router.Envelope{Hops: env.Hops, Sender: env.From})
+	d.routerLatency.Since(t0)
+	d.talkers.add(string(env.From))
+	d.talkers.add(string(to))
 	var r struct {
 		Result string `json:"result"`
 		Detail string `json:"detail"`
@@ -278,19 +284,40 @@ func (d *Daemon) listenJoin() (net.Listener, *pki.Mesh, error) {
 func (d *Daemon) serveJoin(ctx context.Context, ln net.Listener, m *pki.Mesh) {
 	d.goRun(func() { <-ctx.Done(); ln.Close() })
 	cfg := m.JoinServerTLS()
+	// Each connection is served on its own, at most joinConcurrency at once, so a client that
+	// connects and sends nothing no longer holds up every other join (threat review S-5).
+	sem := make(chan struct{}, joinConcurrency)
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		_ = c.SetDeadline(time.Now().Add(15 * time.Second))
-		s := tls.Server(c, cfg)
-		if err := m.ServeJoin(s); err != nil {
-			d.log.Debug("join connection", "err", err)
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			c.Close()
+			return
 		}
-		s.Close()
+		d.goRun(func() {
+			defer func() { <-sem }()
+			stop := context.AfterFunc(ctx, func() { c.Close() }) // shutdown does not wait out a silent client
+			defer stop()
+			_ = c.SetDeadline(time.Now().Add(joinDeadline))
+			s := tls.Server(c, cfg)
+			if err := m.ServeJoin(s); err != nil {
+				d.log.Debug("join connection", "err", err)
+			}
+			s.Close()
+		})
 	}
 }
+
+// joinConcurrency bounds the join connections served at once; joinDeadline is the time one has
+// for its handshake, request and reply.
+const (
+	joinConcurrency = 8
+	joinDeadline    = 10 * time.Second
+)
 
 // JoinListenAddr is the address join requests are accepted on ("" if not a founder).
 func (d *Daemon) JoinListenAddr() string { return d.joinAddr }

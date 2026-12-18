@@ -84,10 +84,17 @@ func MachineName() string {
 func usage(w io.Writer) {
 	fmt.Fprint(w, `usage: rsap <command> [args]
 
-  serve            run the daemon in the foreground
+  serve [--foreground]   run the daemon in this process (JSON log in RSAP_HOME/log/rsapd.log;
+                   --foreground: human-readable log on stderr)
   up               start the daemon in the background
   down             stop the daemon (sessions keep running)
-  status           daemon health
+  status [--json]  daemon health, component checks and alerts
+  log-level [debug|info|warn|error]   show or change the daemon's log level at runtime
+  trace <msg_id|trace_id> [--json]    the hop timeline of one message, from every machine it touched
+  top [--once] [--interval S]         live view: members and RTT, queues, message rate, talkers
+  metrics          print the daemon's Prometheus metrics
+  debug pprof cpu|heap|goroutine|allocs [--seconds N] [-o FILE]
+                   take a profile over the admin socket (never TCP)
   ls [--json]      list sessions
   send <addr> <text>   send a message to a session
   spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR]
@@ -159,6 +166,16 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdInstallPlugin(rest, stdout, stderr)
 	case "install-service":
 		return cmdInstallService(rest, stdout, stderr)
+	case "log-level":
+		return cmdLogLevel(rest, stdout, stderr)
+	case "trace":
+		return cmdTrace(rest, stdout, stderr)
+	case "top":
+		return cmdTop(rest, stdout, stderr)
+	case "metrics":
+		return cmdMetrics(rest, stdout, stderr)
+	case "debug":
+		return cmdDebug(rest, stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return ExitOK
@@ -177,6 +194,7 @@ func daemonConfig() daemon.Config {
 		HookAddr:     os.Getenv("RSAP_HOOK_ADDR"),
 		Tags:         splitTags(os.Getenv("RSAP_TAGS")),
 		MaxEntities:  maxEntities(os.Getenv("RSAP_MAX_ENTITIES")),
+		SpoolMinFree: uint64(maxEntities(os.Getenv("RSAP_SPOOL_MIN_FREE"))),
 	}
 }
 
@@ -193,10 +211,32 @@ func settingsFile() string {
 func cmdServe(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	foreground := fs.Bool("foreground", false, "log human-readable text to stderr instead of JSON to RSAP_HOME/log/rsapd.log")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
-	d, err := daemon.New(daemonConfig())
+	cfg := daemonConfig()
+	closeLog, err := setupLogging(&cfg, *foreground, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "rsap serve:", err)
+		return ExitGeneric
+	}
+	defer closeLog()
+	// Process hardening (P22-R5): only here, in the daemon process itself; it changes the whole
+	// process, so in-process test daemons never call it.
+	for _, step := range daemon.Harden() {
+		cfg.Logger.Info("hardening", "component", "daemon", "step", step)
+	}
+	// Open-file limit (P19-R9): every session costs a peer socket and connections, so lift the
+	// soft limit towards 65,536 and say so when fewer fit.
+	if l, err := daemon.RaiseNoFile(); err != nil {
+		cfg.Logger.Warn("open-file limit not raised", "component", "daemon", "err", err, "limit", l.String())
+	} else if !l.Enough() {
+		cfg.Logger.Warn("open-file limit below 65,536: fewer sessions fit", "component", "daemon", "soft", l.Soft, "hard", l.Hard)
+	} else {
+		cfg.Logger.Info("open-file limit", "component", "daemon", "limit", l.String())
+	}
+	d, err := daemon.New(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "rsap serve:", err)
 		return ExitGeneric
@@ -254,7 +294,9 @@ func cmdUp(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "rsap up:", err)
 		return ExitGeneric
 	}
-	logf, err := os.OpenFile(filepath.Join(Home(), "log", "rsapd.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// The daemon writes its JSON log to rsapd.log itself (rotated, PRD-18 P18-R1). Its stdout and
+	// stderr, which only ever carry the startup line and a crash, go to rsapd.out.
+	logf, err := os.OpenFile(filepath.Join(Home(), "log", "rsapd.out"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		fmt.Fprintln(stderr, "rsap up:", err)
 		return ExitGeneric
@@ -271,7 +313,7 @@ func cmdUp(args []string, stdout, stderr io.Writer) int {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if running() {
-			fmt.Fprintf(stdout, "rsap: up (pid %d), log %s\n", c.Process.Pid, logf.Name())
+			fmt.Fprintf(stdout, "rsap: up (pid %d), log %s\n", c.Process.Pid, filepath.Join(Home(), "log", "rsapd.log"))
 			return ExitOK
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -373,6 +415,7 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	if st.CertError != "" {
 		fmt.Fprintf(stdout, "WARNING: the certificate was not renewed: %s\n", st.CertError)
 	}
+	printHealthAndAlerts(stdout, st)
 	return ExitOK
 }
 

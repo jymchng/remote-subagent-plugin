@@ -11,6 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 )
 
 // RevocationList is the CA-signed list of revoked machine names AND certificate serials (PRD-04
@@ -88,12 +91,26 @@ func (i *Identity) VerifyRevocations(l RevocationList) error {
 	return nil
 }
 
-func (i *Identity) revokedPath() string { return filepath.Join(pkiDir(i.dir), "revoked.json") }
+// revokedPath is "" for an identity that was never saved (a joiner before Save): it has no
+// directory, and a relative "pki/revoked.json" would name a file in whatever the working directory is.
+func (i *Identity) revokedPath() string {
+	if i.dir == "" {
+		return ""
+	}
+	return filepath.Join(pkiDir(i.dir), "revoked.json")
+}
+
+// errNoDir refuses to store a list for an identity without a directory.
+var errNoDir = errors.New("pki: identity has no directory (not saved yet)")
 
 // LoadRevocations reads the stored list; a missing file is an empty list. A list that does not
 // verify is ignored (treated as empty) rather than trusted.
 func (i *Identity) LoadRevocations() RevocationList {
-	b, err := os.ReadFile(i.revokedPath())
+	p := i.revokedPath()
+	if p == "" {
+		return RevocationList{}
+	}
+	b, err := os.ReadFile(p)
 	if err != nil {
 		return RevocationList{}
 	}
@@ -107,14 +124,31 @@ func (i *Identity) LoadRevocations() RevocationList {
 // StoreRevocations verifies l and writes it if it is newer than the stored one. It reports
 // whether the stored list changed.
 func (i *Identity) StoreRevocations(l RevocationList) (bool, error) {
+	return i.storeRevocations(l, true)
+}
+
+// storeRevocations is StoreRevocations; record says whether to write an audit record (the founder's
+// own changes are recorded as revoke/unrevoke instead).
+func (i *Identity) storeRevocations(l RevocationList, record bool) (bool, error) {
 	if err := i.VerifyRevocations(l); err != nil {
 		return false, err
+	}
+	if i.revokedPath() == "" {
+		return false, errNoDir
 	}
 	if cur := i.LoadRevocations(); cur.Version >= l.Version {
 		return false, nil
 	}
 	b, _ := json.Marshal(l)
-	return true, writeFileAtomic(i.revokedPath(), b, 0o644)
+	if err := writeFileAtomic(i.revokedPath(), b, 0o644); err != nil {
+		return false, err
+	}
+	if !record {
+		return true, nil
+	}
+	_ = audit.For(i.dir).Record(audit.Event{Op: audit.OpRevocations, Machine: i.Machine, Version: l.Version,
+		Count: len(l.Machines), Detail: "revoked: " + strings.Join(l.Machines, ",")})
+	return true, nil
 }
 
 func (m *Mesh) sign(machines, serials []string) (RevocationList, error) {
@@ -134,6 +168,25 @@ func (m *Mesh) sign(machines, serials []string) (RevocationList, error) {
 
 // Revoke adds machine to the signed list and stores it. The founder itself cannot be revoked.
 func (m *Mesh) Revoke(machine string) (RevocationList, error) {
+	l, err := m.revoke(machine)
+	m.auditList(audit.OpRevoke, machine, l, err)
+	return l, err
+}
+
+// auditList records a change of the revocation list made on the founder. The actor is the founder
+// machine: these run from `rsap mesh revoke|unrevoke|token --replace` there.
+func (m *Mesh) auditList(op, machine string, l RevocationList, err error) {
+	ev := audit.Event{Op: op, Machine: m.Self.Machine, ActorMachine: m.Self.Machine, Target: clip(machine), Version: l.Version}
+	if op == audit.OpRevoke {
+		ev.Serials = m.issuedSerials(machine)
+	}
+	if err != nil {
+		ev.Result, ev.Detail = audit.ResultRefused, err.Error()
+	}
+	_ = audit.For(m.dir).Record(ev)
+}
+
+func (m *Mesh) revoke(machine string) (RevocationList, error) {
 	if !entityValid(machine) {
 		return RevocationList{}, ErrBadMachine
 	}
@@ -168,7 +221,7 @@ func (m *Mesh) Revoke(machine string) (RevocationList, error) {
 		if err != nil {
 			return l, err
 		}
-		if _, err := m.Self.StoreRevocations(l); err != nil {
+		if _, err := m.Self.storeRevocations(l, false); err != nil {
 			return l, err
 		}
 	}
@@ -176,6 +229,12 @@ func (m *Mesh) Revoke(machine string) (RevocationList, error) {
 
 // Unrevoke removes machine from the list so it may join (or be dialled) again.
 func (m *Mesh) Unrevoke(machine string) (RevocationList, error) {
+	l, err := m.unrevoke(machine)
+	m.auditList(audit.OpUnrevoke, machine, l, err)
+	return l, err
+}
+
+func (m *Mesh) unrevoke(machine string) (RevocationList, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cur := m.Self.LoadRevocations()
@@ -192,7 +251,7 @@ func (m *Mesh) Unrevoke(machine string) (RevocationList, error) {
 	if err != nil {
 		return l, err
 	}
-	_, err = m.Self.StoreRevocations(l)
+	_, err = m.Self.storeRevocations(l, false)
 	return l, err
 }
 
@@ -205,9 +264,13 @@ func (m *Mesh) Replace(machine string) (RevocationList, error) {
 	cur := m.Self.LoadRevocations()
 	m.mu.Unlock()
 	if !cur.Has(machine) {
-		return cur, fmt.Errorf("pki: %q is not revoked; revoke it first (`rsap mesh revoke %s`)", machine, machine)
+		err := fmt.Errorf("pki: %q is not revoked; revoke it first (`rsap mesh revoke %s`)", machine, machine)
+		m.auditList(audit.OpReplace, machine, cur, err)
+		return cur, err
 	}
-	return m.Unrevoke(machine)
+	l, err := m.unrevoke(machine)
+	m.auditList(audit.OpReplace, machine, l, err)
+	return l, err
 }
 
 // issuedSerials are the serials (lowercase hex) of the certificates issued for machine.

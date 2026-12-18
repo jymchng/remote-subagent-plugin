@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 )
 
 // Defaults (PRD-14 P14-R1..R3, R11, R12).
@@ -38,7 +40,9 @@ var ErrTokenPerm = errors.New("hook: token file must not be readable by group or
 // LoadToken reads the bearer token from path. It refuses a file that is not a regular file,
 // that group or others can access, or whose token is shorter than 32 characters.
 func LoadToken(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	// O_NOFOLLOW: a symlink at the token path is refused, not followed to a file whose mode
+	// is then checked (threat review S-6).
+	f, err := os.OpenFile(path, os.O_RDONLY|oNoFollow, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +104,10 @@ func EnsureToken(path string) ([]byte, error) {
 type Server struct {
 	Handler *Handler
 	Token   []byte // required
+
+	// Health answers GET /v2/healthz (PRD-18 P18-R8): ok false is a 503, and body is the JSON
+	// of the component states. nil: always 200 {"ok":true}.
+	Health func() (ok bool, body []byte)
 
 	MaxInflight int           // 0 = DefaultMaxInflight
 	HookTimeout time.Duration // 0 = DefaultHookTimeout; bounds a matching call and its write deadline
@@ -288,7 +296,16 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusMethodNotAllowed, `{"error":"method_not_allowed"}`)
 		return
 	}
-	writeText(w, http.StatusOK, `{"ok":true}`)
+	if s.Health == nil {
+		writeText(w, http.StatusOK, `{"ok":true}`)
+		return
+	}
+	ok, body := s.Health()
+	code := http.StatusOK
+	if !ok {
+		code = http.StatusServiceUnavailable // P18-R8: a component the daemon cannot work without is down
+	}
+	writeText(w, code, string(body))
 }
 
 func (s *Server) preToolUse(w http.ResponseWriter, r *http.Request) {
@@ -314,6 +331,7 @@ func (s *Server) preToolUse(w http.ResponseWriter, r *http.Request) {
 		// Nothing in the body can name one of our subagent types, so the decoded payload
 		// would only be thrown away: Matches is false for it whatever else it holds. (A body
 		// that is not JSON still gets the 400 from the decode below.)
+		obs.HookRequests.With("pretooluse", decPass).Inc()
 		writeText(w, http.StatusOK, emptyAnswer)
 		return
 	}

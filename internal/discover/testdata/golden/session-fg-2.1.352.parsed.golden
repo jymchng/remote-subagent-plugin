@@ -1,0 +1,13 @@
+{
+  "PID": 108946,
+  "SessionID": "3d559f68-489d-4dbf-b420-d60f51973e2d",
+  "Short": "3d559f68",
+  "Cwd": "/home/user/work",
+  "ProcStart": "524788361",
+  "Kind": "interactive",
+  "Socket": "/tmp/cc-socks-1002/108946.sock",
+  "Name": "peer.sock ping",
+  "Status": "idle",
+  "Version": "2.1.352",
+  "StartedAt": 1797565352895
+}

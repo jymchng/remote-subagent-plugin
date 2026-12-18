@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 )
@@ -85,6 +86,11 @@ type Config struct {
 	MaxEntities int
 
 	MinVersion string // oldest supported Claude Code, default "2.1.332" (oldest recorded bg session)
+
+	// Audit receives one record per spawn (started or refused) and per stop (PRD-22 P22-R3). nil
+	// records nothing. The actor is audit.ActorFrom(ctx) when the caller set it (the mesh RPC sets
+	// the machine the request came from), otherwise this machine and Request.Parent.
+	Audit *audit.Log
 
 	// AliasQuorum, when set, runs after the alias is reserved locally and before claude is started:
 	// it asks the other members to hold the alias too (PRD-07 P07-R4, D18). A non-nil error refuses
@@ -326,6 +332,7 @@ func appendPrompt(args []string, prompt string) []string {
 // its first turn has finished or Wait has passed). On any failure the alias is released and
 // no session is left behind.
 func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error) {
+	defer func() { s.auditSpawn(ctx, req, res, err) }()
 	if s.ctx.Err() != nil {
 		return res, newErr(CodeClosed, "spawner is closed")
 	}
@@ -505,4 +512,43 @@ func (s *Spawner) bestEffortStop(short string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, _ = s.run(ctx, "", "stop", short)
+}
+
+// actor is who asked for an operation: the context's actor when the caller set one, otherwise this
+// machine and the given parent entity.
+func (s *Spawner) actor(ctx context.Context, parent entity.ID) audit.Actor {
+	a, ok := audit.ActorFrom(ctx)
+	if !ok || a.Machine == "" {
+		a.Machine = s.cfg.Machine
+		if m, _, ok := parent.Split(); ok {
+			a.Machine = m
+		}
+	}
+	if a.Entity == "" {
+		a.Entity = string(parent)
+	}
+	return a
+}
+
+// auditSpawn records one spawn decision. Never the prompt (P22-R3: no payload).
+func (s *Spawner) auditSpawn(ctx context.Context, req Request, res Result, err error) {
+	if s.cfg.Audit == nil {
+		return
+	}
+	a := s.actor(ctx, req.Parent)
+	ev := audit.Event{
+		Op: audit.OpSpawn, Machine: s.cfg.Machine, ActorMachine: a.Machine, ActorEntity: a.Entity,
+		Target: string(res.ID), Alias: entity.StripLabel(req.Alias), Mode: req.Mode, Model: req.Model, Agent: req.Agent,
+	}
+	if ev.Alias == "" {
+		ev.Alias = res.Alias
+	}
+	if err != nil {
+		ev.Result, ev.Code = audit.ResultRefused, string(CodeOf(err))
+		if ev.Code == "" {
+			ev.Result = audit.ResultError
+		}
+		ev.Detail = firstLine(err.Error())
+	}
+	_ = s.cfg.Audit.Record(ev)
 }

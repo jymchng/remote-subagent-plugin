@@ -103,7 +103,8 @@ type Event struct {
 
 // Registry owns the snapshot. Reads (Snapshot, Get, ByAlias) are lock-free.
 type Registry struct {
-	snap atomic.Pointer[Snapshot]
+	snap    atomic.Pointer[Snapshot]
+	digestC atomic.Pointer[digestCache] // see digests
 
 	mu       sync.Mutex // serialises writers only
 	machine  string
@@ -147,8 +148,11 @@ func New(machine string) *Registry {
 	return r
 }
 
-func (r *Registry) Machine() string                         { return r.machine }
-func (r *Registry) Snapshot() *Snapshot                     { return r.snap.Load() }
+func (r *Registry) Machine() string     { return r.machine }
+func (r *Registry) Snapshot() *Snapshot { return r.snap.Load() }
+
+// Get and ByAlias are on the path of every message: keep them free of bookkeeping (see
+// SampleLookups).
 func (r *Registry) Get(id entity.ID) (*entity.Entity, bool) { return r.snap.Load().Get(id) }
 func (r *Registry) ByAlias(a string) (*entity.Entity, bool) { return r.snap.Load().ByAlias(a) }
 

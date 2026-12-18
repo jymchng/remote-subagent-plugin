@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 )
 
 // Notice opens every successful reply. Claude Code can only hand a hook's text to the model
@@ -144,25 +145,41 @@ func Matches(p Payload) bool {
 // untouched (not an Agent call, not our type, RSAP_DISABLE=1, daemon unconfigured), and
 // otherwise the hook JSON that denies the call and carries the real reply (P14-R6).
 func (h *Handler) PreToolUse(ctx context.Context, p Payload) string {
+	t0 := time.Now()
+	out, dec := h.preToolUse(ctx, p)
+	obs.HookSeconds.Since(t0)
+	obs.HookRequests.With("pretooluse", dec).Inc()
+	return out
+}
+
+// Hook decisions, the values of rsap_hook_requests_total's decision label (PRD-18).
+const (
+	decPass    = "passthrough" // not ours, or disabled: Claude proceeds
+	decDeny    = "deny"        // answered: the reply rides in the deny reason
+	decError   = "error"       // answered with an error
+	decContext = "context"     // SessionStart: additional context returned
+)
+
+func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 	if !Matches(p) || h.disabled(p) || !h.configured() {
-		return ""
+		return "", decPass
 	}
 	kind := MatchType(p.ToolInput.SubagentType)
 	if kind == KindRemote && !h.RemoteEnabled {
 		return deny(errorText(&Error{Code: "remote_unavailable",
-			Msg: "RemoteClaudeSession is not available in this RSAP version; use LocalClaudeSession to run a session on this machine"}))
+			Msg: "RemoteClaudeSession is not available in this RSAP version; use LocalClaudeSession to run a session on this machine"})), decError
 	}
 	if h.Spawner == nil {
-		return deny(errorText(&Error{Code: CodeNotConfigured, Msg: "the RSAP daemon has no spawner"}))
+		return deny(errorText(&Error{Code: CodeNotConfigured, Msg: "the RSAP daemon has no spawner"})), decError
 	}
 	if reply, ok := h.controlReply(ctx, kind, p.ToolInput.Prompt); ok {
-		return reply
+		return reply, decDeny
 	}
 	c, err := ParseCall(kind, p.ToolInput, ParseOptions{
 		LocalMachine: h.Machine, PermissionMode: p.PermissionMode, Rand: h.Rand, KnownMachine: h.KnownMachine,
 	})
 	if err != nil {
-		return deny(errorText(err))
+		return deny(errorText(err)), decError
 	}
 	req := SpawnRequest{
 		Kind: c.Kind, Machine: c.Machine, Alias: c.Alias, AliasGiven: c.AliasGiven,
@@ -182,9 +199,9 @@ func (h *Handler) PreToolUse(ctx context.Context, p Payload) string {
 	}
 	res, err := h.Spawner.Spawn(ctx, req)
 	if err != nil {
-		return deny(errorText(err))
+		return deny(errorText(err)), decError
 	}
-	return deny(resultText(kind, res))
+	return deny(resultText(kind, res)), decDeny
 }
 
 // errorText renders a failure. It does not start with the notice: this one is a real
