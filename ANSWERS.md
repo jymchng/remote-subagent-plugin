@@ -2,6 +2,14 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-19 01:30 CET
+
+**Question (decisions):** release the new commands as 2.4.0 now; for S6, redesign delivery (a window of messages
+in flight per destination machine, group-committed dedup writes and acks, cached spool reads).
+
+**Answer:** 2.4.0 is released from `dev` through `main` (see `PROGRESS.md`). The S6 redesign starts next, on its own
+branch, measured on two Codespaces before it merges.
+
 ## 2026-12-18 22:00 CET
 
 **Question (from the decisions):** build the PRD-16 commands that do not exist yet.

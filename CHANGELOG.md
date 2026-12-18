@@ -5,6 +5,10 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-19
+
+The PRD-16 commands. Scripts that run `rsap mesh revoke` must now pass `--yes`.
+
 ### Added
 - The PRD-16 commands that were missing. `rsap machines [--detail]`: RAM, disk, load and sessions of every machine
   (CPUs, CPU use, OS, Claude version and round-trip time with `--detail`). `rsap resolve <addr>`: where an address
