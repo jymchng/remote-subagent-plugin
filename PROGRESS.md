@@ -11,7 +11,9 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
   release; the margin on a target is 2x; a soak passes if its last 12 h are flat (RSS under 10% growth, nothing lost,
   goroutines steady).
 - **Re-graded at 2x:** S6, S10's idle CPU and S3 on the Codespace miss; the rest are met (docs/PERFORMANCE.md).
-- **In flight:** release 2.2.0 (`w4-release-2.2.0` → `dev` → `main`, tag `v2.2.0`). The 24 h soak at 1.2 h: summed
+- **Released 2.2.0:** #25 (version, changelog, re-grade) into `dev`, #26 `dev` into `main` (`87cfbe6`), tag `v2.2.0`.
+  CI green on both; `release.yml` run 50335041730 succeeded, 8 assets, the latest stable release.
+- **In flight:** the 24 h soak at 1.2 h: summed
   RSS 1,008 MiB, all messages delivered, goroutines flat at about 13,500; m00's live heap 47 to 55 MB in 50 minutes.
   A local job keeps the Codespace awake every 25 minutes.
 
