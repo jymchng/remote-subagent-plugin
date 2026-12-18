@@ -32,24 +32,27 @@ Status: `v2.0.0-rc2` is published as a pre-release. What is still open is in sec
 
 ## 3. Two real machines with real Claude Code
 
-Two GitHub Codespaces (separate hostnames), Claude Code 2.1.339, model `gpt-6-luna`. Each machine's interactive
-foreground `claude` started three `RemoteClaudeSession` sessions on the other, so each machine hosted several.
-Screenshots of the spawning, of each machine's `claude agents` and `rsap ls`, and of `rsap mesh ls` with a file a
-remote session wrote on its own machine are in `evidences/` and the README.
+Wave 5 run (2026-12-18): two GitHub Codespaces, Claude Code 2.1.352, model `gpt-6-luna` through the gateway (no
+`stripproxy.py` needed any more), auto mode. Both machines were installed with the README's commands (release 2.2.0).
+Recorded in `evidences/` and the README: the install and the join; each machine's foreground `claude` starting three
+`RemoteClaudeSession` sessions on the other (each replied with the other machine's hostname); `claude agents` on
+both and `rsap ls`; a `SendMessage` round trip (a session on beta wrote a file at alpha's request and replied); the
+URL shortener built by a session on beta and checked there by the tester with `pytest --cov` (3 passed, 95%).
 
-**What was tested but not recorded.** `SendMessage` from a foreground session to its remote sessions and the
-replies back across the mesh, in both directions, and a remote session writing a file at a foreground session's
-request, were exercised in that run and read from terminal captures. They were not saved as screenshots or
-transcripts, and the Codespaces were deleted afterwards. The screenshots do not prove them. They need to be run
-again with recording.
+What the run found:
+- **A remote session could not answer a message** unless its task said it would be messaged: Claude Code's auto-mode
+  check denied its `SendMessage` reply ("External System Writes"). The work was done, the answer never left. A
+  spawned session runs with `RSAP_DISABLE=1`, so it got no SessionStart context. Fixed in #29 (`hook.ReplyNote`);
+  checked live with a plain-task session, which then answered. This is very likely what the 2.1.339 run saw as
+  replies that needed up to five attempts.
+- A daemon upgrade on both machines (`rsap restart` onto a new binary) kept every session and the link.
+- Claude Code reports that it cannot set up an "idle subscription" for an RSAP peer socket; messages still flow, the
+  sender is only not told when the receiver goes idle.
+- The command the founder prints carries no `--yes`, so on a terminal the joiner is asked its questions (P17-R4).
 
-Caveats of that run:
-- The Codespaces cannot reach each other, so their mesh ports were relayed through the tester's machine.
-- The gateway rejected fields Claude Code sends (`thinking`, `output_config`, `context_management`,
-  `stop_sequences`, system-role messages), so `tools/stripproxy.py` sat in front of it.
-- The first `SendMessage` round got a reply from one of three sessions. For two of them the transcripts show the
-  auto-mode safety check failing with HTTP 400 on `stop_sequences`; for the third the cause was not established.
-  Replies from all three needed up to five attempts.
+Caveats: the Codespaces cannot reach each other, so their mesh ports were relayed through the tester's machine, and
+both ran in one region. Earlier run (Claude Code 2.1.339, 2026-12-10): spawning in both directions recorded,
+messaging exercised but not recorded, the gateway behind `stripproxy.py`.
 
 ## 4. Decisions about removal
 

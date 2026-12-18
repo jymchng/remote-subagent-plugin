@@ -21,7 +21,7 @@ export function Evidence() {
         <SectionHeading
           eyebrow="Evidence"
           title="A run on two machines, with the terminal captures kept."
-          description="Two separate hosts, linked through tunnels, Claude Code 2.1.339. Each machine's foreground session started three sessions on the other. These images are the saved terminals from that run; click one to read it at full size."
+          description="Two GitHub Codespaces, installed with the commands above and linked through tunnels; Claude Code 2.1.352. Each machine started sessions on the other, they messaged each other, and one built and tested an app. These images are the saved terminals from that run; click one to read it at full size."
         />
 
         <div className="mt-10 flex flex-col gap-5">
@@ -98,13 +98,12 @@ export function Evidence() {
               What this run does not show
             </h3>
             <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-              Messaging between sessions was exercised in this run but not recorded.{" "}
-              <span className="font-mono text-[13px] text-foreground/85">SendMessage</span> went
-              both ways, replies crossed the mesh, and a remote session wrote a file at a
-              foreground session&rsquo;s request; only spawning, the session lists and the mesh
-              state were saved as screenshots. Recorded runs of the messaging are planned for a
-              later release. The gateway in front of that run also rejected fields Claude Code sends, so a
-              small shim sat in front of it, and a reply sometimes needed several attempts.
+              The two machines reached each other through tunnels on a third machine, not over a
+              network of their own, and they ran in one region. Both were installed with release
+              2.2.0; the last three captures ran with the 2.3.0 fix that lets a started session
+              answer messages in auto mode. Claude Code could not set up its &ldquo;idle
+              subscription&rdquo; for an RSAP address: messages flow, but the sender is not told
+              when the other session goes idle.
             </p>
           </div>
         </Reveal>

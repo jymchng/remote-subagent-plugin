@@ -5,6 +5,24 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
 
 ## Log
 
+### 2026-12-18 19:40 CET
+
+- **Landed in `dev`:** #28 (release gate against the previous release, notes from `CHANGELOG.md`,
+  `install-smoke.yml`, installer re-run fix), #29 (a spawned session is told it will be messaged and how to answer).
+  In review: `w5-evidence` (screenshots, README, website, PARITY, WAVES, this entry).
+- **Wave 5 exit met:** the README install reaches a green status in 2 s on clean Linux and 5 s on macOS CI runners,
+  re-runs and uninstalls cleanly; it also installed both machines of the two-Codespace run.
+- **Two-Codespace run** (Claude Code 2.1.352, `gpt-6-luna` through the forwarded gateway): spawning both ways,
+  `claude agents`, `rsap ls`, a recorded `SendMessage` round trip, the URL shortener on beta (3 passed, 95%, checked
+  with `pytest --cov` by the tester). Found that a remote session's reply was denied by the auto-mode check (#29).
+  Both Codespaces deleted.
+- **Soak verdict:** stopped by the owner at 3.0 h to free a Codespace. 5,400,001 sent and received, goroutines flat,
+  summed RSS +3% from 1.1 h to 3.0 h. The owner's 12 h rule cannot be applied to 3 h: the 24 h soak stays unmet.
+- **Tests:** CI green on #28 and #29 (install smoke on Linux and macOS included); hook, daemon, cli and the shell tests
+  locally. Each fix has a test that fails without it.
+- **Open:** release 2.3.0; a 24 h soak; S6; PRD-16 commands not built (`machines`, `resume`, `tail`, `alias`, `spool`,
+  `config`, `completion`).
+
 ### 2026-12-18 17:00 CET
 
 - **Decisions (owner):** release 2.2.0 now, without waiting for the soak; S6 is a known gap, redesigned after the

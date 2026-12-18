@@ -27,6 +27,12 @@ Wave 5: release and cutover.
 
 ### Changed
 - `scripts/install.sh` is back under its 300-line budget (PRD-17).
+- Evidence regenerated on two Codespaces with Claude Code 2.1.352: install and join with the README commands, spawning
+  in both directions, `claude agents` and `rsap ls`, a recorded `SendMessage` round trip, and the URL shortener built
+  on the other machine with its coverage checked there (`evidences/`, README, `prds/PARITY.md`). The README no
+  longer says messaging was not recorded.
+- The website shows the same eleven captures; its notes and limits say what this run did and did not show, the
+  current performance gaps and the macOS status. `website-screenshots/` re-rendered.
 
 ## [2.2.0] - 2026-12-18
 
