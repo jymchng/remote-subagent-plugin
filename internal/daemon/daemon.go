@@ -147,6 +147,12 @@ func New(cfg Config) (*Daemon, error) {
 	if err := os.MkdirAll(cfg.Home, 0o700); err != nil {
 		return nil, err
 	}
+	// The spool, dedup store and registry are private only because the home is (S-3).
+	if changed, err := SecureHome(cfg.Home); err != nil {
+		return nil, err
+	} else if changed {
+		cfg.Logger.Warn("RSAP_HOME was readable by others; made it 0700", "component", "daemon", "home", cfg.Home)
+	}
 	if err := os.MkdirAll(cfg.WorkDir, 0o755); err != nil { // the spawner's default cwd must exist
 		return nil, err
 	}
@@ -164,6 +170,7 @@ func New(cfg Config) (*Daemon, error) {
 	sc := spawn.Config{
 		Machine: cfg.Machine, Registry: d.Registry,
 		ClaudeBin: cfg.ClaudeBin, ClaudeHome: cfg.ClaudeHome, SettingsFile: cfg.SettingsFile, Cwd: cfg.WorkDir, MaxEntities: cfg.MaxEntities,
+		Audit: AuditFor(cfg.Home, cfg.Machine),
 	}
 	// P07-R4: a local spawn asks the other members to hold the alias before it starts the session.
 	// d.Mesh exists by the time a spawn runs; a machine outside a mesh skips the round.
@@ -307,6 +314,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		}
 	}
 	d.goRun(func() { d.Inventory.Run(ctx) })
+	d.goRun(func() { d.auditLoop(ctx) })
 	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
 	if err := d.startMetrics(); err != nil {
 		return fmt.Errorf("daemon: %w", err)

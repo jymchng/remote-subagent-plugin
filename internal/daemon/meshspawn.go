@@ -321,6 +321,7 @@ func (d *Daemon) aliasQuorum(ctx context.Context, alias string, id entity.ID) er
 // aliasRenamed tells the session that lost an alias race what happened (PRD-07 P07-R4): a short
 // cross-session message from @rsap, through the router like any other line.
 func (d *Daemon) aliasRenamed(e entity.Entity, old string) {
+	d.auditAliasRenamed(e, old)
 	text := fmt.Sprintf("Your alias %q was also claimed by a session on another machine that claimed it first. "+
 		"This session is now %q; use that name to address it. Nothing else changed.", old, e.Alias)
 	from := "uds:" + filepath.Join(d.cfg.PeersDir(), "@rsap.sock")

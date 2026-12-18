@@ -367,10 +367,11 @@ func reply(v any) ([]byte, error) {
 // ---------------------------------------------------------------- spawn / stop / inventory
 
 // handleRPC serves the RPC kinds on the machine that hosts the session. Every request is
-// authenticated by the link (the peer is a mesh member) and nothing else (D15).
-func (m *Mesh) handleRPC(kind string) link.Handler {
+// authenticated by the link (the peer is a mesh member) and nothing else (D15). The peer is the
+// actor of the audit record the spawner writes (P22-R3).
+func (m *Mesh) handleRPC(peer, kind string) link.Handler {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
-		return m.serveRPC(ctx, kind, body)
+		return m.serveRPC(ctx, peer, kind, body)
 	}
 }
 
