@@ -171,9 +171,10 @@ type Mesh struct {
 
 	stats Stats
 
-	rtt    sync.Map    // peer -> time.Duration of the last direct probe (obs.go)
-	lnDown atomic.Bool // the listener was closed or stopped accepting
-	traces msgTraces   // msg_id -> trace ID of queued messages (obs.go)
+	rtt     sync.Map    // peer -> time.Duration of the last direct probe (obs.go)
+	traffic linkTraffic // frame and byte totals over every link, closed ones included (obs.go)
+	lnDown  atomic.Bool // the listener was closed or stopped accepting
+	traces  msgTraces   // msg_id -> trace ID of queued messages (obs.go)
 }
 
 // Stats are counters for status output and tests.
@@ -395,6 +396,7 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 		}
 	}
 	ps.conn, ps.since, ps.inbound = c, m.cfg.Now(), inbound
+	m.traffic.open(c)
 	m.mu.Unlock()
 	m.stats.LinksUp.Add(1)
 	m.log.Info("link up", "peer", peer, "inbound", inbound)
@@ -422,6 +424,7 @@ func initiatorName(self, peer string, c *link.Conn) string {
 
 func (m *Mesh) linkDown(peer string, c *link.Conn) {
 	m.mu.Lock()
+	m.traffic.closed(c)
 	if ps := m.peers[peer]; ps != nil && ps.conn == c {
 		ps.conn = nil
 	}

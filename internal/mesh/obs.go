@@ -102,22 +102,53 @@ func (m *Mesh) LinkQueues() [meshproto.NumClasses]int {
 	return out
 }
 
-// LinkTraffic sums frames, and bytes where the link counts them, over every live link. Bytes
-// come from an optional Bytes() (in, out uint64) method on link.Conn; without it bytesKnown is
-// false and only frames are reported.
+// linkTraffic keeps the frame and byte totals of the links. A link's counts move from the open
+// set to the closed totals when it goes down, under Mesh.mu, so the sums never go backwards.
+type linkTraffic struct {
+	conns                    map[*link.Conn]struct{}
+	frIn, frOut, byIn, byOut uint64
+	bytesUnknown             bool
+}
+
+func (t *linkTraffic) open(c *link.Conn) {
+	if t.conns == nil {
+		t.conns = map[*link.Conn]struct{}{}
+	}
+	t.conns[c] = struct{}{}
+}
+
+func (t *linkTraffic) closed(c *link.Conn) {
+	if _, ok := t.conns[c]; !ok {
+		return
+	}
+	delete(t.conns, c)
+	fi, fo, bi, bo, ok := connTraffic(c)
+	t.frIn, t.frOut, t.byIn, t.byOut = t.frIn+fi, t.frOut+fo, t.byIn+bi, t.byOut+bo
+	t.bytesUnknown = t.bytesUnknown || !ok
+}
+
+// connTraffic reads one link's counters. Bytes come from an optional Bytes() (in, out uint64)
+// method on link.Conn; ok is false when the link layer does not count bytes.
+func connTraffic(c *link.Conn) (fi, fo, bi, bo uint64, ok bool) {
+	fi, fo = c.Frames()
+	if b, has := any(c).(interface{ Bytes() (uint64, uint64) }); has {
+		bi, bo = b.Bytes()
+		return fi, fo, bi, bo, true
+	}
+	return fi, fo, 0, 0, false
+}
+
+// LinkTraffic is the total of frames, and of bytes when the link layer counts them, over every
+// link this mesh has had. The totals only grow.
 func (m *Mesh) LinkTraffic() (framesIn, framesOut, bytesIn, bytesOut uint64, bytesKnown bool) {
-	bytesKnown = true
-	for _, c := range m.upConns() {
-		fi, fo := c.Frames()
-		framesIn += fi
-		framesOut += fo
-		if b, ok := any(c).(interface{ Bytes() (uint64, uint64) }); ok {
-			bi, bo := b.Bytes()
-			bytesIn += bi
-			bytesOut += bo
-		} else {
-			bytesKnown = false
-		}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	t := &m.traffic
+	framesIn, framesOut, bytesIn, bytesOut, bytesKnown = t.frIn, t.frOut, t.byIn, t.byOut, !t.bytesUnknown
+	for c := range t.conns {
+		fi, fo, bi, bo, ok := connTraffic(c)
+		framesIn, framesOut, bytesIn, bytesOut = framesIn+fi, framesOut+fo, bytesIn+bi, bytesOut+bo
+		bytesKnown = bytesKnown && ok
 	}
 	return
 }
