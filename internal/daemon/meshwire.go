@@ -76,7 +76,7 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 		sm.Self = id
 		d.signer = sm
 	}
-	d.Spool, err = spool.Open(d.cfg.SpoolDir(), spool.Options{})
+	d.Spool, err = spool.Open(d.cfg.SpoolDir(), spool.Options{MinFreeDisk: d.cfg.SpoolMinFree})
 	if err != nil {
 		return fmt.Errorf("daemon: spool: %w", err)
 	}

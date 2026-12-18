@@ -47,6 +47,10 @@ type Config struct {
 	Tags []string // operator tags of this machine; they ride in its inventory (`--tag`, `--machine auto`)
 
 	MaxEntities int // refuse spawns once the registry holds this many sessions; 0 = spawn.DefaultMaxEntities
+	// SpoolMinFree is the free disk below which the spool refuses new messages (disk_low); 0 =
+	// the spool's default, 512 MiB. RSAP_SPOOL_MIN_FREE sets it (fault injection: a value above
+	// the free space makes the disk count as full).
+	SpoolMinFree uint64
 
 	HookAddr string // loopback address for the PreToolUse hook, default 127.0.0.1:47318; "127.0.0.1:0" picks a port
 

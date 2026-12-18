@@ -194,6 +194,7 @@ func daemonConfig() daemon.Config {
 		HookAddr:     os.Getenv("RSAP_HOOK_ADDR"),
 		Tags:         splitTags(os.Getenv("RSAP_TAGS")),
 		MaxEntities:  maxEntities(os.Getenv("RSAP_MAX_ENTITIES")),
+		SpoolMinFree: uint64(maxEntities(os.Getenv("RSAP_SPOOL_MIN_FREE"))),
 	}
 }
 
