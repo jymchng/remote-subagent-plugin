@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for coding agents working on RSAP, the Remote Subagent Proxy plugin for Claude Code.
-`REQUIREMENTS.md` lists what it must do (private: see below). `prds/` holds the design (PRDs, `DECISIONS.md`, `WAVES.md`,
+`REQUIREMENTS.md` lists what it must do (private: see below). `prds/` holds the design (PRDs, `DECISIONS.md`,
 `PARITY.md`).
 
 ## What it is

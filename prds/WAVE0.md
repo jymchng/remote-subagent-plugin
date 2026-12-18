@@ -1,6 +1,6 @@
 # Wave 0 results
 
-Status of every Wave 0 item from `WAVES.md`, with evidence. Numbers were measured on a
+Status of every Wave 0 item, with evidence. Numbers were measured on a
 shared 8-vCPU Linux host that was running unrelated builds, so **tails are pessimistic**.
 Re-measure on the reference hardware in PRD-19 before treating any number as a final SLO
 verdict. Code for each spike is in `spikes/` (its own Go module, never imported by the
@@ -163,7 +163,7 @@ output "gives `pid`, `status` (busy/idle) and `state`", which holds only for run
 sessions. PRD-11 P11-R2 must treat `pid` and `status` as optional. The `turn_duration`
 record carries `sessionKind: "bg"` and `messageCount`.
 
-## Exit criteria (from `WAVES.md`): "every open question marked spike has a recorded answer"
+## Exit criteria: "every open question marked spike has a recorded answer"
 
 All four spike questions have a recorded answer. Items that remain **open and are not
 blocking** W1:

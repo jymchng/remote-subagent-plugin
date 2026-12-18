@@ -8,6 +8,7 @@ All notable changes to RSAP are recorded here. Format:
 ### Changed
 - `REQUIREMENTS.md`, `PROGRESS.md` and `ANSWERS.md` are no longer in the repository: they are private files of the
   owner's checkout, like `PRIVATE_RULES.md`.
+- `prds/WAVES.md` (the wave plan) is deleted (owner instruction).
 
 ### Fixed
 - Four evidence screenshots (01, 02, 07, 11) and their website copies showed the Codespace's shell prompt with
