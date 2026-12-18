@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 )
 
 // DefaultSpawnTimeout is the spawn timeout the RPC timeout is derived from (P13-R9).
@@ -147,7 +148,7 @@ func (c *Client) Spawn(ctx context.Context, machine string, req meshproto.SpawnR
 	if wait > MaxWait {
 		wait = MaxWait
 	}
-	rb, terr, err := c.do(ctx, machine, meshproto.KindSpawn, req, st+wait+RPCSlack)
+	rb, terr, err := c.do(ctx, machine, meshproto.KindSpawn, spawnWire{SpawnRequest: req, Trace: obs.TraceFrom(ctx)}, st+wait+RPCSlack)
 	if terr != nil {
 		if terr.Sent {
 			return meshproto.SpawnResponse{}, &AmbiguousError{Machine: machine, Alias: req.Alias, Err: terr}

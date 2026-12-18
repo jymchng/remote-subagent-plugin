@@ -227,3 +227,16 @@ func SortEvents(evs []Event) {
 		return evs[i].TS.Before(evs[j].TS)
 	})
 }
+
+type traceKey struct{}
+
+// WithTrace returns ctx carrying a trace ID (for a spawn that crosses machines).
+func WithTrace(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, traceKey{}, id)
+}
+
+// TraceFrom is the trace ID ctx carries, "" when none.
+func TraceFrom(ctx context.Context) string {
+	id, _ := ctx.Value(traceKey{}).(string)
+	return id
+}

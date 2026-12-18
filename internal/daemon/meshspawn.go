@@ -15,6 +15,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/inventory"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 )
@@ -216,10 +217,22 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	if cwd != "" && !strings.HasPrefix(cwd, "/") {
 		cwd = ""
 	}
-	resp, err := d.RPCClient.Spawn(ctx, chosen.Machine, meshproto.SpawnRequest{
+	// PRD-18: the spawn's trace ID travels with the request, so `rsap trace` shows both machines.
+	trace := obs.NewTraceID()
+	d.tracer.Emit(obs.Event{Name: obs.SpanSpawnStart, TraceID: trace, Peer: chosen.Machine, Bytes: len(r.Task)})
+	resp, err := d.RPCClient.Spawn(obs.WithTrace(ctx, trace), chosen.Machine, meshproto.SpawnRequest{
 		Alias: r.Alias, Prompt: r.Task, Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
 		WaitMS: r.Wait.Milliseconds(), Parent: r.Parent, Caller: d.cfg.Machine,
 	})
+	done := obs.Event{Name: obs.SpanSpawnDone, TraceID: trace, Peer: chosen.Machine, Result: "ok", Entity: string(resp.Entity.ID)}
+	if err != nil {
+		done.Result = "error"
+		var ce interface{ ErrorCode() string }
+		if errors.As(err, &ce) && ce.ErrorCode() != "" {
+			done.Result = ce.ErrorCode()
+		}
+	}
+	d.tracer.Emit(done)
 	if err != nil {
 		d.log.Warn("remote spawn failed", "machine", chosen.Machine, "alias", r.Alias, "err", err)
 		if errors.Is(err, rpc.ErrAmbiguous) {

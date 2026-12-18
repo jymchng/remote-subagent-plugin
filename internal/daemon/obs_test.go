@@ -134,6 +134,25 @@ func TestTraceAcrossTwoMachines(t *testing.T) {
 	be, _ := b.Registry.ByAlias("tracer")
 	sess := listenSession(t, *be)
 
+	// the spawn has one trace on both machines
+	var spawnTrace string
+	for _, e := range a.tracer.Recent(64) {
+		if e.Name == obs.SpanSpawnStart {
+			spawnTrace = e.TraceID
+		}
+	}
+	var st0 TraceReply
+	adminCall(t, a, map[string]any{"op": "trace", "id": spawnTrace}, &st0)
+	seen := map[string]bool{}
+	for _, e := range st0.Events {
+		seen[e.Machine+":"+e.Name+":"+e.Result] = true
+	}
+	for _, want := range []string{"alpha:spawn_start:", "beta:spawn_start:", "beta:spawn_done:ok", "alpha:spawn_done:ok"} {
+		if !seen[want] {
+			t.Errorf("spawn trace %s lacks %s: %+v", spawnTrace, want, st0.Events)
+		}
+	}
+
 	const body = "SECRET-BODY-4f2a9e hello across machines"
 	if r := a.send(ctx, "tracer", body); r.Result != "queued" {
 		t.Fatalf("send: %+v", r)

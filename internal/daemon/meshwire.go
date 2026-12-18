@@ -114,6 +114,7 @@ func (d *Daemon) buildMesh() error {
 		Machine: d.cfg.Machine, Spawner: d.Spawner, Registry: d.Registry, WorkRoot: d.cfg.WorkDir,
 		Inventory: d.inventoryLine,
 		Trust:     d.trustDir,
+		Tracer:    d.tracer,
 	})
 	cfg := mesh.Config{
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",

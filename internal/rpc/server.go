@@ -85,6 +85,8 @@ type ServerConfig struct {
 	WorkRoot string
 	// Trust makes a directory trusted for claude (REQUIREMENTS #14). nil = no-op.
 	Trust func(dir string) error
+	// Tracer records spawn_start and spawn_done for spawns served here (PRD-18). nil = none.
+	Tracer *obs.Tracer
 }
 
 // Server handles the RPC kinds on the machine that hosts the sessions.
@@ -110,7 +112,26 @@ func NewServer(cfg ServerConfig) *Server {
 // reply is a JSON meshproto.SpawnResponse.
 func (s *Server) HandleSpawn(ctx context.Context, body []byte) (out []byte, err error) {
 	done := obs.SpawnStarted(string(entity.LabelRemote)) // PRD-18: counted on the machine that runs it
-	defer func() { done(errCode(err)) }()
+	var w spawnWire
+	_ = json.Unmarshal(body, &w)
+	trace := w.Trace
+	if trace == "" {
+		trace = obs.NewTraceID()
+	}
+	s.cfg.Tracer.Emit(obs.Event{Name: obs.SpanSpawnStart, TraceID: trace, Peer: w.Caller, Bytes: len(w.Prompt)})
+	defer func() {
+		code := errCode(err)
+		done(code)
+		ev := obs.Event{Name: obs.SpanSpawnDone, TraceID: trace, Peer: w.Caller, Result: code}
+		if code == "" {
+			ev.Result = "ok"
+			var r meshproto.SpawnResponse
+			if json.Unmarshal(out, &r) == nil {
+				ev.Entity = string(r.Entity.ID)
+			}
+		}
+		s.cfg.Tracer.Emit(ev)
+	}()
 	return s.handleSpawn(ctx, body)
 }
 
