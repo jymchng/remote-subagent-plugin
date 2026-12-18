@@ -186,6 +186,8 @@ type Router struct {
 	idxMu sync.RWMutex
 	idx   map[string]entity.ID // socket path -> entity (validated against the registry on use)
 
+	sockIdx atomic.Pointer[sockIndex] // every socket path of the latest snapshot seen on a miss
+
 	extMu sync.Mutex
 	ext   map[entity.ID]time.Time // auto-registered senders -> expiry
 }
@@ -655,16 +657,47 @@ func (r *Router) senderFor(from string) (entity.Entity, Code, string) {
 			return *e, "", ""
 		}
 	}
-	for _, e := range reg.Snapshot().All() { // miss: scan once, then remember
-		if e.Socket == path {
-			r.idxMu.Lock()
-			r.idx[path] = e.ID
-			r.idxMu.Unlock()
-			r.touchExt(e)
-			return *e, "", ""
-		}
+	if e, ok := r.bySocket(reg.Snapshot(), path); ok { // miss: one map lookup, then remember
+		r.idxMu.Lock()
+		r.idx[path] = e.ID
+		r.idxMu.Unlock()
+		r.touchExt(e)
+		return *e, "", ""
 	}
 	return r.registerExt(path)
+}
+
+// sockIndex maps every socket path of one registry snapshot to its entity (the first by ID when
+// several share a path, as the scan it replaces found).
+type sockIndex struct {
+	snap *registry.Snapshot
+	m    map[string]entity.ID
+}
+
+// bySocket finds the entity whose session socket is path. The index is built once per registry
+// snapshot, so a sender's first message costs a map lookup instead of a sorted copy of the
+// whole registry (2 ms at 10,000 sessions), and an unknown path costs no scan at all.
+func (r *Router) bySocket(snap *registry.Snapshot, path string) (*entity.Entity, bool) {
+	si := r.sockIdx.Load()
+	if si == nil || si.snap != snap {
+		all := snap.All()
+		m := make(map[string]entity.ID, len(all))
+		for _, e := range all {
+			if e.Socket == "" {
+				continue
+			}
+			if _, dup := m[e.Socket]; !dup {
+				m[e.Socket] = e.ID
+			}
+		}
+		si = &sockIndex{snap: snap, m: m}
+		r.sockIdx.Store(si)
+	}
+	id, ok := si.m[path]
+	if !ok {
+		return nil, false
+	}
+	return snap.Get(id)
 }
 
 func (r *Router) touchExt(e *entity.Entity) {
