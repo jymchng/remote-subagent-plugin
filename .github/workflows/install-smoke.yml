@@ -91,7 +91,8 @@ jobs:
         run: |
           set -euo pipefail
           rsap uninstall --purge --yes
-          if command -v rsap >/dev/null 2>&1; then echo "::error::rsap still on PATH"; exit 1; fi
+          hash -r
+          if [ -e "$HOME/.local/bin/rsap" ] || command -v rsap >/dev/null 2>&1; then echo "::error::rsap still installed"; exit 1; fi
           if pgrep -f 'rsap serve' >/dev/null; then echo "::error::the daemon still runs"; exit 1; fi
           test ! -e "$HOME/.rsap"
       - name: daemon log on failure
