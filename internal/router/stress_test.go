@@ -107,8 +107,15 @@ func TestStressCloseDuringTraffic(t *testing.T) {
 	src := e.add(t, "aaaaaaaa", nil)
 	dst := e.add(t, "bbbbbbbb", nil)
 	sl := listen(t, dst.Socket)
+	stopDrain := make(chan struct{})
+	defer close(stopDrain)
 	go func() {
-		for range sl.lines {
+		for {
+			select {
+			case <-sl.lines:
+			case <-stopDrain:
+				return
+			}
 		}
 	}()
 	var wg sync.WaitGroup

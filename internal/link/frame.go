@@ -95,11 +95,40 @@ func encodeFrame(class meshproto.Class, flags uint8, corr uint64, kind string, b
 // first byte of a frame returns io.EOF; a stream that ends inside a frame returns
 // io.ErrUnexpectedEOF.
 func decodeFrame(r io.Reader) (Frame, error) {
-	var hdr [4]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+	var d frameDecoder
+	return d.decode(r)
+}
+
+// maxKinds bounds a frameDecoder's table of kind strings.
+const maxKinds = 256
+
+// frameDecoder is decodeFrame with state kept between frames, for a link's reader: the length
+// prefix is read into a field (no allocation per frame) and kind strings are interned, so a
+// frame costs one allocation, its payload, which the receiver owns.
+type frameDecoder struct {
+	hdr   [4]byte
+	kinds map[string]string
+}
+
+func (d *frameDecoder) kind(b []byte) string {
+	if k, ok := d.kinds[string(b)]; ok {
+		return k
+	}
+	k := string(b)
+	if d.kinds == nil {
+		d.kinds = map[string]string{}
+	}
+	if len(d.kinds) < maxKinds {
+		d.kinds[k] = k
+	}
+	return k
+}
+
+func (d *frameDecoder) decode(r io.Reader) (Frame, error) {
+	if _, err := io.ReadFull(r, d.hdr[:]); err != nil {
 		return Frame{}, err
 	}
-	n := binary.BigEndian.Uint32(hdr[:])
+	n := binary.BigEndian.Uint32(d.hdr[:])
 	if n > MaxFrame {
 		return Frame{}, fmt.Errorf("%w: length prefix %d", ErrFrameTooLarge, n)
 	}
@@ -122,7 +151,7 @@ func decodeFrame(r io.Reader) (Frame, error) {
 		Class: class,
 		Flags: buf[1],
 		Corr:  binary.BigEndian.Uint64(buf[2:10]),
-		Kind:  string(buf[headerLen : headerLen+kl]),
+		Kind:  d.kind(buf[headerLen : headerLen+kl]),
 		Body:  buf[headerLen+kl:],
 	}, nil
 }

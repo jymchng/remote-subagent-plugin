@@ -227,6 +227,15 @@ func cmdServe(args []string, stderr io.Writer) int {
 	for _, step := range daemon.Harden() {
 		cfg.Logger.Info("hardening", "component", "daemon", "step", step)
 	}
+	// Open-file limit (P19-R9): every session costs a peer socket and connections, so lift the
+	// soft limit towards 65,536 and say so when fewer fit.
+	if l, err := daemon.RaiseNoFile(); err != nil {
+		cfg.Logger.Warn("open-file limit not raised", "component", "daemon", "err", err, "limit", l.String())
+	} else if !l.Enough() {
+		cfg.Logger.Warn("open-file limit below 65,536: fewer sessions fit", "component", "daemon", "soft", l.Soft, "hard", l.Hard)
+	} else {
+		cfg.Logger.Info("open-file limit", "component", "daemon", "limit", l.String())
+	}
 	d, err := daemon.New(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "rsap serve:", err)

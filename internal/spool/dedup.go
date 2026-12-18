@@ -91,7 +91,7 @@ func (d *Dedup) stripe(k []byte) *sync.Mutex {
 	return &d.stripes[h.Sum32()%uint32(len(d.stripes))]
 }
 
-// Begin records msgID from senderMachine as seen (durably) if it is new.
+// Begin records msgID from senderMachine as seen if it is new (not synced: see below).
 func (d *Dedup) Begin(senderMachine, msgID string) (DedupState, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -114,7 +114,10 @@ func (d *Dedup) Begin(senderMachine, msgID string) (DedupState, error) {
 	if !errors.Is(err, pebble.ErrNotFound) {
 		return 0, err
 	}
-	if err := d.db.Set(k, dVal(1, d.opts.Now()), pebble.Sync); err != nil {
+	// Not synced: a "seen" record that a power cut loses reads back as new, and the caller
+	// treats new and seen alike (it delivers). Only Done's "delivered" stops a redelivery, so
+	// only Done pays for an fsync.
+	if err := d.db.Set(k, dVal(1, d.opts.Now()), pebble.NoSync); err != nil {
 		return 0, err
 	}
 	return DedupNew, nil

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/leakcheck"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -360,7 +361,7 @@ func TestMain(m *testing.M) {
 		childAppend(dir)
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(leakcheck.Main(m))
 }
 
 // childAppend appends from 8 goroutines forever, printing "<from-index> <seq>" after Append returns.

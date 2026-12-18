@@ -51,8 +51,13 @@ func dial(ctx context.Context, addr string, cfg *tls.Config, opts Options, hook 
 	}
 	hctx, cancel := context.WithTimeout(ctx, o.HandshakeTimeout)
 	defer cancel()
-	var d net.Dialer
-	raw, err := d.DialContext(hctx, "tcp", addr)
+	var raw net.Conn
+	if o.Dialer != nil {
+		raw, err = o.Dialer(hctx, addr)
+	} else {
+		var d net.Dialer
+		raw, err = d.DialContext(hctx, "tcp", addr)
+	}
 	if err != nil {
 		return nil, err
 	}

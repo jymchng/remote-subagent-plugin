@@ -1,8 +1,10 @@
 package link
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
+	"net"
 	"time"
 )
 
@@ -57,6 +59,10 @@ type Options struct {
 	BackoffMin   time.Duration
 	BackoffMax   time.Duration
 	BackoffReset time.Duration
+
+	// Dialer, if set, opens the TCP connection for Dial and Maintain instead of a net.Dialer
+	// (the load test's in-process network shaper, P19-R4). It must honour ctx.
+	Dialer func(ctx context.Context, addr string) (net.Conn, error)
 
 	// OnHandshakeError, if set, is told about inbound connections that failed TLS or Hello
 	// (Listener only).

@@ -1,0 +1,143 @@
+name: nightly-load
+
+# PRD-19 P19-R6/R7/R11: the mesh load test (tools/loadtest) every night, the S3-S12 table in the
+# job summary, every daemon's CPU, heap, mutex, block and goroutine profiles as artifacts, and
+# an issue when a target is missed. The soak (24 h at 10% of S6, flat RSS and no goroutine
+# growth) runs on demand.
+#
+# Start by hand:  gh workflow run nightly-load.yml -f mode=soak -f hours=24 -f runner=<label>
+# Or, on a pull request branch (a workflow_dispatch needs the file on the default branch), add
+# the label "load-nightly" or "load-soak" to the pull request.
+#
+# GitHub-hosted runners stop a job after 6 h, so a soak there is capped at 5.5 h (the summary
+# says so); the full 24 h needs a self-hosted runner (input "runner").
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "nightly (S3-S12 scenarios) or soak"
+        default: nightly
+        type: choice
+        options: [nightly, soak]
+      hours:
+        description: "soak length in hours"
+        default: "24"
+      runner:
+        description: "runs-on label (self-hosted for a 24 h soak)"
+        default: ubuntu-latest
+      rate:
+        description: "soak: offered messages/s across the mesh (PRD-19: 10% of S6)"
+        default: "10000"
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'nightly') ||
+      (github.event_name == 'pull_request' && github.event.label.name == 'load-nightly')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: build
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/loadtest" ./tools/loadtest
+      - name: benchmarks for S7 and S9
+        run: |
+          go test -run '^$' -bench '^BenchmarkLookupP99$' -benchmem ./internal/registry | tee "$RUNNER_TEMP/bench.txt"
+          go test -run '^$' -bench '^(BenchmarkSpoolAppend1024|BenchmarkFsync)$' -benchtime 20000x -benchmem ./internal/spool | tee -a "$RUNNER_TEMP/bench.txt"
+      - name: load test (S4-S6 at the runner's scale, all scenarios)
+        run: |
+          ulimit -n 1048576 || ulimit -n "$(ulimit -Hn)"
+          "$RUNNER_TEMP/loadtest" run -machines 10 -sessions 1000 \
+            -scenarios idle,startup,latency,fanin,chatter,spawn,churn,partition \
+            -seconds 60 -rate 20000 -fanin-rate 5000 -spawn-rate 50 -latency-rate 50 \
+            -rtt 2ms -jitter 500us -loss 0.001 -split 60 \
+            -work "$RUNNER_TEMP/lt" -out "$RUNNER_TEMP/out"
+      - name: report
+        if: always()
+        run: |
+          {
+            echo "## RSAP load test ($(date -u +%F), GitHub-hosted runner: $(nproc) vCPU, shared)"
+            "$RUNNER_TEMP/loadtest" report "$RUNNER_TEMP/out/results.json" "$RUNNER_TEMP/bench.txt"
+          } | tee "$RUNNER_TEMP/out/PERFORMANCE-table.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: loadtest-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/out
+            ${{ runner.temp }}/bench.txt
+      - name: file an issue on a miss
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! "$RUNNER_TEMP/loadtest" report -strict "$RUNNER_TEMP/out/results.json" "$RUNNER_TEMP/bench.txt" > /dev/null; then
+            gh issue create --title "Nightly load test missed a PRD-19 target ($(date -u +%F))" \
+              --body-file "$RUNNER_TEMP/out/PERFORMANCE-table.md" \
+              --label performance 2>/dev/null ||
+            gh issue create --title "Nightly load test missed a PRD-19 target ($(date -u +%F))" \
+              --body-file "$RUNNER_TEMP/out/PERFORMANCE-table.md"
+          fi
+
+  soak:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'soak') ||
+      (github.event_name == 'pull_request' && github.event.label.name == 'load-soak')
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 1500
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: build
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/loadtest" ./tools/loadtest
+      - name: soak
+        env:
+          HOURS: ${{ inputs.hours || '24' }}
+          # A labelled pull request soaks at 500 msg/s: below what 5 machines deliver today
+          # (about 1,600 msg/s, docs/PERFORMANCE.md), so growth means a leak, not a backlog.
+          RATE: ${{ inputs.rate || '500' }}
+          RUNNER_LABEL: ${{ inputs.runner || 'ubuntu-latest' }}
+        run: |
+          ulimit -n 1048576 || ulimit -n "$(ulimit -Hn)"
+          h="$HOURS"
+          if [ "$RUNNER_LABEL" = ubuntu-latest ] && awk -v h="$h" 'BEGIN{exit !(h > 5.5)}'; then
+            echo "GitHub-hosted runners stop a job at 6 h: soak capped at 5.5 h (asked: $h h)" | tee -a "$GITHUB_STEP_SUMMARY"
+            h=5.5
+          fi
+          "$RUNNER_TEMP/loadtest" run -machines 5 -sessions 200 -scenarios soak \
+            -soak-hours "$h" -soak-rate "$RATE" -soak-every 1m \
+            -work "$RUNNER_TEMP/lt" -out "$RUNNER_TEMP/out"
+      - name: verdict
+        if: always()
+        run: |
+          python3 - "$RUNNER_TEMP/out/results.json" <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          v = r.get("soak", {})
+          print("## Soak verdict\n")
+          for k, x in v.items():
+              print(f"- {k}: {x}")
+          sys.exit(0 if v.get("pass") else 1)
+          EOF
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: soak-${{ github.run_id }}
+          path: ${{ runner.temp }}/out
