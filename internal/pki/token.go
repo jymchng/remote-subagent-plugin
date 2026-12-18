@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 )
 
 // ErrBadToken is returned by ParseToken for malformed tokens.
@@ -138,7 +140,13 @@ func (m *Mesh) NewToken(ttl time.Duration, uses int, seeds []string) (string, er
 	if err := m.writeTokens(tf); err != nil {
 		return "", err
 	}
-	return Token{MeshID: m.meshID, Seeds: seeds, Secret: secret, CAFingerprint: m.CAFingerprint()}.Encode(), nil
+	// never the secret, nor its hash: only how many joins it allows and until when
+	_ = audit.For(m.dir).Record(audit.Event{Op: audit.OpToken, Machine: m.Self.Machine, ActorMachine: m.Self.Machine,
+		Count: uses, Detail: "valid until " + now.Add(ttl).UTC().Format(time.RFC3339)})
+	tok := Token{MeshID: m.meshID, Seeds: seeds, Secret: secret, CAFingerprint: m.CAFingerprint()}
+	enc := tok.Encode()
+	clear(secret) // P22-R4: the encoded string is what the operator gets; no other copy is kept
+	return enc, nil
 }
 
 // consumeToken checks secret against every stored record without early exit and,

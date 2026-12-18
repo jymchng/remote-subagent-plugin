@@ -279,7 +279,7 @@ WantedBy=default.target
 <key>ProgramArguments</key><array><string>%s</string><string>serve</string></array>
 <key>EnvironmentVariables</key><dict><key>RSAP_HOME</key><string>%s</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
-<key>StandardOutPath</key><string>%s/log/rsapd.log</string><key>StandardErrorPath</key><string>%s/log/rsapd.log</string>
+<key>StandardOutPath</key><string>%s/log/rsapd.out</string><key>StandardErrorPath</key><string>%s/log/rsapd.out</string>
 </dict></plist>
 `, bin, Home(), Home(), Home())
 		if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {

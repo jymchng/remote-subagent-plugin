@@ -5,6 +5,21 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
 
 ## Log
 
+### 2026-12-18 04:08 CET
+
+- **Landed:** `wave3-mesh` merged into the new `dev` branch (#10, `d293694`), then `dev` into `main` (#11, `9bbc1d3`),
+  tagged `v2.1.0`. The release workflow succeeded; `v2.1.0` is the latest stable release (8 assets).
+- **Process:** branches now go feature → `dev` → `main` → tag, and the full suite runs only in CI (owner rules, in
+  `AGENTS.md` and `CLAUDE.md`). CI also runs on pushes to `dev`.
+- **Tests:** CI passed on #10 and on the `dev` push. On #11 the `go` job failed once on a flaky test
+  (`TestWithoutIndirectProbesTheBrokenPathSuspects`: it polled a state that lasts milliseconds) and passed on rerun;
+  the same commit had passed in the `dev` push run. The merge and tag went ahead before that rerun, by mistake.
+  The test is fixed on `fix-swim-flake` (it counts suspicions; 20 race runs pass; with indirect probes on, it fails).
+- **In flight:** Wave 4, four implementers on Fable, each in its own worktree and branch from `dev`: `w4-obs`
+  (PRD-18), `w4-security` (PRD-22), `w4-sim` (PRD-20 simulation, faults, fuzzing, golden tests), `w4-perf` (PRD-19 and
+  the three missed Wave 2 targets). Each opens a draft pull request into `dev`.
+- **Blockers or decisions:** none.
+
 ### 2026-12-17 19:39 CET
 
 - **Landed on branch `wave3-mesh` (pushed, not merged):** automatic certificate renewal (`9025f3c`, `36888bd`); the

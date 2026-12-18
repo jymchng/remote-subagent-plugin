@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/link"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
@@ -75,7 +76,7 @@ func (m *Mesh) handleRelayRPC(peer string) link.Handler {
 			return nil, coded(meshproto.CodeRelayUnreachable, "relay_rpc: bad target")
 		}
 		if r.Target == m.cfg.Machine { // we are the target after all: serve it
-			return m.serveRPC(ctx, r.Kind, r.Body)
+			return m.serveRPC(ctx, peer, r.Kind, r.Body) // the actor is the relay (S-8)
 		}
 		if c := m.connTo(r.Target); c != nil {
 			return m.forwardRPC(ctx, c, r.Target, r.Kind, r.Body)
@@ -128,8 +129,9 @@ func (m *Mesh) forwardRPC(ctx context.Context, c *link.Conn, target, kind string
 	}
 }
 
-// serveRPC runs a request on this machine's RPC server.
-func (m *Mesh) serveRPC(ctx context.Context, kind string, body []byte) ([]byte, error) {
+// serveRPC runs a request from peer on this machine's RPC server.
+func (m *Mesh) serveRPC(ctx context.Context, peer, kind string, body []byte) ([]byte, error) {
+	ctx = audit.WithActor(ctx, audit.Actor{Machine: peer})
 	srv := m.cfg.Local.Server
 	if srv == nil {
 		return nil, coded("unsupported", "this machine does not serve "+kind)

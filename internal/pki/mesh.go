@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 )
 
@@ -183,6 +184,7 @@ func decodeKey(data []byte) (*ecdsa.PrivateKey, error) {
 		return nil, errors.New("pki: key file is not PKCS8 PEM")
 	}
 	k, err := x509.ParsePKCS8PrivateKey(blk.Bytes)
+	clear(blk.Bytes) // the DER copy of the key
 	if err != nil {
 		return nil, errors.New("pki: cannot parse key file") // never wrap: avoid echoing key bytes
 	}
@@ -350,7 +352,11 @@ func Init(dir, machine string, now time.Time) (*Mesh, error) {
 			return fail(err)
 		}
 	}
+	clear(caKeyPEM)
+	clear(mKeyPEM)
 	id := &Identity{MeshID: meshID, Machine: machine, dir: dir, key: mKey, leaf: newLeaf(mCert), ca: caCert}
+	_ = audit.For(dir).Record(audit.Event{Op: audit.OpMeshInit, Machine: machine, ActorMachine: machine, Target: meshID,
+		Serials: []string{SerialHex(mCert.SerialNumber)}})
 	return &Mesh{Self: id, dir: dir, meshID: meshID, caKey: caKey, mu: new(sync.Mutex)}, nil
 }
 
@@ -389,9 +395,22 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// readKeyFile reads a secret file, refusing group/world accessible modes (P04-R9).
+// maxKeyFile bounds a secret file: a PEM key is a few hundred bytes, tokens.json a few KiB.
+const maxKeyFile = 1 << 20
+
+// readKeyFile reads a secret file, refusing group/world accessible modes (P04-R9). The mode is
+// checked on the opened file (fstat), not on the path, so the file that is read is the file that
+// was checked; a symlink in place of the file is refused (P22-R4).
 func readKeyFile(path string) ([]byte, error) {
-	st, err := os.Stat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|oNoFollow, 0)
+	if err != nil {
+		if isSymlinkErr(path) {
+			return nil, fmt.Errorf("pki: %s is a symlink; refusing to read a key through it", path)
+		}
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +420,15 @@ func readKeyFile(path string) ([]byte, error) {
 	if st.Mode().Perm()&0o077 != 0 {
 		return nil, fmt.Errorf("%w: %s has mode %04o", ErrKeyPerm, path, st.Mode().Perm())
 	}
-	return os.ReadFile(path)
+	if st.Size() > maxKeyFile {
+		return nil, fmt.Errorf("pki: %s is larger than %d bytes", path, maxKeyFile)
+	}
+	return io.ReadAll(io.LimitReader(f, maxKeyFile))
+}
+
+func isSymlinkErr(path string) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.Mode()&os.ModeSymlink != 0
 }
 
 // Load reads a machine Identity from dir. It refuses a key file that is group or
@@ -413,6 +440,7 @@ func Load(dir string) (*Identity, error) {
 		return nil, err
 	}
 	key, err := decodeKey(keyPEM)
+	clear(keyPEM) // P22-R4: the parsed key is all that is kept
 	if err != nil {
 		return nil, err
 	}
@@ -469,6 +497,7 @@ func LoadMesh(dir string) (*Mesh, error) {
 		return nil, err
 	}
 	caKey, err := decodeKey(keyPEM)
+	clear(keyPEM)
 	if err != nil {
 		return nil, err
 	}
@@ -500,7 +529,9 @@ func (i *Identity) Save(dir string) error {
 		return err
 	}
 	meta, _ := json.Marshal(meshFile{MeshID: i.MeshID})
-	if err := writeFileAtomic(kp, keyPEM, 0o600); err != nil {
+	err = writeFileAtomic(kp, keyPEM, 0o600)
+	clear(keyPEM)
+	if err != nil {
 		return err
 	}
 	for _, w := range []struct {
@@ -516,6 +547,8 @@ func (i *Identity) Save(dir string) error {
 		}
 	}
 	i.dir = dir
+	_ = audit.For(dir).Record(audit.Event{Op: audit.OpJoin, Machine: i.Machine, ActorMachine: i.Machine, Target: i.MeshID,
+		Serials: []string{SerialHex(i.cert().SerialNumber)}, Detail: "joined the mesh"})
 	return nil
 }
 

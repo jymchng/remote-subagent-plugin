@@ -1,0 +1,61 @@
+//go:build linux
+
+package faults
+
+import (
+	"syscall"
+	"testing"
+	"time"
+)
+
+// SIGKILL of the RECEIVING daemon mid-burst. Documented behaviour: sends keep being acknowledged
+// ("queued" in the sender's spool) while the receiver is gone; when it comes back every
+// acknowledged message is delivered, in order.
+func TestKillReceiverMidBurst(t *testing.T) {
+	t.Parallel()
+	ms := newMesh(t, "a", "b")
+	a, b := ms.m["a"], ms.m["b"]
+	s := b.sink("s1")
+	a.knows(s.id, 15*time.Second)
+	var sent []sendResult
+	for i := 1; i <= 60; i++ {
+		if i == 21 {
+			b.signal(syscall.SIGKILL)
+		}
+		if i == 41 {
+			b.start()
+		}
+		r := a.send(s.id, i, 0)
+		sent = append(sent, r)
+		if !r.acked() {
+			t.Fatalf("send %d not acknowledged: %+v", i, r)
+		}
+	}
+	dups := checkDelivery(t, s, sent, 30*time.Second)
+	t.Logf("60 acknowledged, all delivered in order, %d duplicates", dups)
+}
+
+// SIGKILL of the SENDING daemon while its spool holds messages for a machine that is down.
+// Documented behaviour: what was acknowledged was persisted first, so after the restart the
+// sender delivers all of it once the receiver is back.
+func TestKillSenderWithAFullSpool(t *testing.T) {
+	t.Parallel()
+	ms := newMesh(t, "a", "b")
+	a, b := ms.m["a"], ms.m["b"]
+	s := b.sink("s1")
+	a.knows(s.id, 15*time.Second)
+	b.signal(syscall.SIGTERM)
+	var sent []sendResult
+	for i := 1; i <= 40; i++ {
+		r := a.send(s.id, i, 0)
+		sent = append(sent, r)
+		if !r.acked() {
+			t.Fatalf("send %d not acknowledged: %+v", i, r)
+		}
+	}
+	a.signal(syscall.SIGKILL)
+	b.start()
+	a.start()
+	dups := checkDelivery(t, s, sent, 30*time.Second)
+	t.Logf("40 queued, sender killed, all delivered in order after restart, %d duplicates", dups)
+}

@@ -165,14 +165,54 @@ func scanValue(b []byte, i, depth int) (int, error) {
 	if j == i {
 		return 0, ErrMalformed
 	}
-	switch tok := string(b[i:j]); tok {
+	switch tok := b[i:j]; string(tok) {
 	case "true", "false", "null":
 	default:
-		if c := tok[0]; !(c == '-' || c >= '0' && c <= '9') {
+		if !validNumber(tok) {
 			return 0, ErrMalformed
 		}
 	}
 	return j, nil
+}
+
+// validNumber reports whether b is a JSON number: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?.
+// Anything else (a leading zero such as 00, a bare sign, 1., .5) is not JSON, and a line that
+// carries it must be refused rather than passed on (encoding/json, and Claude Code, reject it).
+func validNumber(b []byte) bool {
+	i := 0
+	if i < len(b) && b[i] == '-' {
+		i++
+	}
+	digits := func() int {
+		n := 0
+		for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+			i++
+			n++
+		}
+		return n
+	}
+	switch {
+	case i < len(b) && b[i] == '0':
+		i++
+	case digits() == 0:
+		return false
+	}
+	if i < len(b) && b[i] == '.' {
+		i++
+		if digits() == 0 {
+			return false
+		}
+	}
+	if i < len(b) && (b[i] == 'e' || b[i] == 'E') {
+		i++
+		if i < len(b) && (b[i] == '+' || b[i] == '-') {
+			i++
+		}
+		if digits() == 0 {
+			return false
+		}
+	}
+	return i == len(b)
 }
 
 // eachField walks the object at b[i] and calls fn (if non-nil) for every member
@@ -336,7 +376,9 @@ func eachElement(b []byte, i int, fn func(s, e int) error) error {
 // decodeString decodes the raw JSON string b[s.s:s.e].
 func decodeString(b []byte, s span) (string, error) {
 	raw := b[s.s+1 : s.e-1]
-	if bytes.IndexByte(raw, '\\') < 0 {
+	// Fast path only for plain valid UTF-8: invalid bytes become U+FFFD, as encoding/json
+	// (and so Claude Code) reads them; returning them raw made two readers of one line disagree.
+	if bytes.IndexByte(raw, '\\') < 0 && utf8.Valid(raw) {
 		return string(raw), nil
 	}
 	var out string

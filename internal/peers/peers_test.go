@@ -3,7 +3,6 @@ package peers
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -429,16 +428,9 @@ func TestOversizeLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	go c.Write([]byte(strings.Repeat("x", 5000) + "\n"))
-	s, err := br.ReadString('\n')
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if json.Unmarshal([]byte(s), &m) != nil || m["ok"] != false || m["error"] != "line_too_long" {
-		t.Fatalf("error line %q", s)
-	}
-	if _, err := br.ReadString('\n'); err == nil {
-		t.Fatal("connection stayed open after oversize line")
+	// the connection is closed without a line written back (S-15)
+	if s, err := br.ReadString('\n'); err == nil || s != "" {
+		t.Fatalf("after an oversize line: read %q, err %v; want the connection closed with nothing written", s, err)
 	}
 	if n := len(h.got()); n != 1 {
 		t.Fatalf("handler called %d times", n)

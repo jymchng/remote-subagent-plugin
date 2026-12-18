@@ -1,0 +1,22 @@
+[
+  {
+    "pid": 106685,
+    "id": "104d4b3f",
+    "cwd": "/home/user/work",
+    "kind": "background",
+    "startedAt": 1797565277195,
+    "sessionId": "104d4b3f-9bed-4373-a4cb-ad3cb287dcc7",
+    "name": "golden capture",
+    "status": "idle",
+    "state": "done"
+  },
+  {
+    "pid": 108946,
+    "cwd": "/home/user/work",
+    "kind": "interactive",
+    "startedAt": 1797565352895,
+    "sessionId": "3d559f68-489d-4dbf-b420-d60f51973e2d",
+    "name": "peer.sock ping",
+    "status": "idle"
+  }
+]

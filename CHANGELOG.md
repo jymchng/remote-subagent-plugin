@@ -5,6 +5,51 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+Wave 4: hardening.
+
+### Added (observability, PRD-18)
+- JSON log at `~/.rsap/log/rsapd.log` with rotation (50 MiB, 5 files) and the PRD's fields; message bodies,
+  prompts and tokens are never logged unless `log_payloads` is set in `config.json` (it warns when on).
+  `rsap log-level` changes the level at runtime.
+- Metrics: counters, gauges and histograms without a client library; `rsap metrics`, and an optional
+  Prometheus endpoint (`metrics_port`, loopback; a bearer token when bound beyond it). A golden test fixes the
+  metric names.
+- Tracing across machines: the trace ID travels with the message and with spawn RPCs; `rsap trace <msg_id|trace_id>`
+  collects every machine's events into one timeline. Optional OTLP/HTTP export (`otel.endpoint`).
+- `rsap top` (1 Hz, plain ANSI), health checks with 503 on an unwritable spool, a dead mesh listener or an expired
+  certificate, alerts in `rsap status`, and `rsap debug pprof` over the admin socket only.
+
+### Added (security, PRD-22)
+- Audit trail `~/.rsap/audit.log` (0600, rotated daily, kept 90 days): one JSON line per spawn, stop, mesh init,
+  token, join, renewal, revocation and alias change, with the machine and session that asked, never the payload.
+- Process hardening: the daemon is not dumpable (`PR_SET_DUMPABLE=0`) and drops capabilities; the systemd unit gets
+  a sandbox drop-in (`NoNewPrivileges`, `ProtectSystem=strict`, a read-write allow-list; `--no-harden` skips it).
+- Threat review of the whole tree, [prds/WAVE4-security.md](prds/WAVE4-security.md): 15 findings, every High fixed.
+
+### Added (testing, PRD-20)
+- Deterministic simulation (`internal/sim`) of the real registry, spool and dedup under drops, duplicates,
+  partitions, crashes, stalls, full disks and clock jumps: 200 seeds in every test run, 10,000 nightly.
+- Fault injection on real daemons (`internal/faults`): SIGKILL, SIGSTOP, full disk, truncated spool, corrupt frames,
+  expired and revoked certificates, slow receiver. Results: [prds/WAVE4-sim.md](prds/WAVE4-sim.md).
+- Fuzz targets for every parser (12, nightly for 10 minutes each) and golden tests of Claude Code 2.1.352's formats.
+
+### Fixed (security)
+- A token holder could join under a name already in use, the founder's included (S-1).
+- A remote sender unknown to the registry was named from the line's path, which could name a local session (S-2).
+- A relay could forge the origin of a message it passed on; relayed deliveries are now signed by their origin (S-4).
+  A relayed message from an older version is refused and stays queued until its machine is upgraded.
+- `RSAP_HOME` is made private (0700) at start (S-3); the join port serves connections concurrently (S-5); the hook
+  token is not read through a symlink (S-6); `rsap mesh token` prints the token only on stdout (S-13); key files are
+  read without following symlinks and zeroed after use (S-10).
+
+### Fixed
+- A message for a session of a revoked machine was acknowledged and waited in the spool until it expired; it is
+  refused as `unreachable`.
+- The line parser let a number that is not JSON through, and read invalid UTF-8 in `from` differently from Claude
+  Code (found by fuzzing).
+- The alias-rename notice reached the session as escaped text instead of a cross-session message (S-14), and a peer
+  socket wrote an error line for an oversize line (S-15).
+
 ## [2.1.0] - 2026-12-18
 
 Wave 3: the mesh. Upgrade every machine of a 2.0.0 mesh, the founder included, before its certificates expire

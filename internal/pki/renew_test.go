@@ -155,9 +155,17 @@ func TestIssuedFileFromBeforeRenewal(t *testing.T) {
 	if err := writeFileAtomic(filepath.Join(pkiDir(m.dir), "issued.json"), []byte(`{"beta":"abc1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_ = joinedIdentity(t, m, c, "beta")
+	// beta holds a live certificate (abc1), so its name is in use: a renewal records the new serial
+	// next to the old one. (A second join as beta is refused: TestJoinRefusesANameInUse.)
+	_ = c
+	m.mu.Lock()
+	err := m.recordIssued("beta", "def2")
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 	got := m.issuedSerials("beta")
-	if len(got) != 2 || got[0] != "abc1" {
+	if len(got) != 2 || got[0] != "abc1" || got[1] != "def2" {
 		t.Fatalf("serials %v", got)
 	}
 }

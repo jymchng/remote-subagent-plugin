@@ -1,0 +1,79 @@
+name: nightly-sim
+
+# Nightly tier of PRD-20 P20-R9: the deterministic simulation over 10,000 seeds (P20-R2) and every
+# fuzz target for 10 minutes (P20-R4). The PR tier (200 seeds) runs inside `go test` in ci.yml.
+# A failing seed is printed with the command that replays it; a fuzz failure uploads the input that
+# found it, to be checked in under the package's testdata/fuzz/ once fixed.
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: "simulation seeds per shard (5 shards)"
+        default: "2000"
+      fuzztime:
+        description: "time per fuzz target"
+        default: "10m"
+
+permissions:
+  contents: read
+
+jobs:
+  sim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: simulation, seeds ${{ matrix.shard }} of 5
+        env:
+          SEEDS: ${{ inputs.seeds || '2000' }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          first=$(( SHARD * SEEDS + 1 ))
+          echo "seeds $first to $(( first + SEEDS - 1 ))"
+          RSAP_SIM_FIRST=$first RSAP_SIM_SEEDS=$SEEDS go test ./internal/sim -run '^TestSimSeeds$' -count=1 -v -timeout 110m
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - {pkg: link, fn: FuzzDecodeFrame}
+          - {pkg: wire, fn: FuzzParse}
+          - {pkg: wire, fn: FuzzRewriteFrom}
+          - {pkg: hook, fn: FuzzParseCall}
+          - {pkg: peers, fn: FuzzNames}
+          - {pkg: pki, fn: FuzzParseToken}
+          - {pkg: daemon, fn: FuzzLoadMeshConfig}
+          - {pkg: registry, fn: FuzzLoad}
+          - {pkg: spool, fn: FuzzDecodeRecord}
+          - {pkg: spool, fn: FuzzEncodeRecord}
+          - {pkg: discover, fn: FuzzParseSessionFile}
+          - {pkg: spawn, fn: FuzzTranscriptTail}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: fuzz ${{ matrix.target.pkg }}.${{ matrix.target.fn }}
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '10m' }}
+        run: go test ./internal/${{ matrix.target.pkg }} -run '^$' -fuzz '^${{ matrix.target.fn }}$' -fuzztime "$FUZZTIME"
+      - name: keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-${{ matrix.target.pkg }}-${{ matrix.target.fn }}
+          path: internal/${{ matrix.target.pkg }}/testdata/fuzz/${{ matrix.target.fn }}/
+          if-no-files-found: ignore

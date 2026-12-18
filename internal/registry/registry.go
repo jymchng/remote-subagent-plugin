@@ -147,10 +147,27 @@ func New(machine string) *Registry {
 	return r
 }
 
-func (r *Registry) Machine() string                         { return r.machine }
-func (r *Registry) Snapshot() *Snapshot                     { return r.snap.Load() }
-func (r *Registry) Get(id entity.ID) (*entity.Entity, bool) { return r.snap.Load().Get(id) }
-func (r *Registry) ByAlias(a string) (*entity.Entity, bool) { return r.snap.Load().ByAlias(a) }
+func (r *Registry) Machine() string     { return r.machine }
+func (r *Registry) Snapshot() *Snapshot { return r.snap.Load() }
+func (r *Registry) Get(id entity.ID) (*entity.Entity, bool) {
+	if sampleLookup() {
+		t0 := time.Now()
+		e, ok := r.snap.Load().Get(id)
+		lookupSeconds.Since(t0)
+		return e, ok
+	}
+	return r.snap.Load().Get(id)
+}
+
+func (r *Registry) ByAlias(a string) (*entity.Entity, bool) {
+	if sampleLookup() {
+		t0 := time.Now()
+		e, ok := r.snap.Load().ByAlias(a)
+		lookupSeconds.Since(t0)
+		return e, ok
+	}
+	return r.snap.Load().ByAlias(a)
+}
 
 // Put inserts or replaces an entity. An alias already held by a different live entity
 // returns ErrAliasTaken and changes nothing.

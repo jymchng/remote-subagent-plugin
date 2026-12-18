@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"encoding/json"
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"sync"
 	"testing"
 	"time"
@@ -87,6 +88,18 @@ func TestRevokedMachineIsCutOffMeshWide(t *testing.T) {
 	}
 	if g.m.connTo("alpha") != nil && a.m.connTo("gamma") != nil {
 		t.Fatal("link survived")
+	}
+	// a message for a session of the revoked machine is refused, not queued (found by the
+	// fault-injection test TestRevokedCertificate)
+	to := entity.ID("gamma/abcd0123")
+	if err := a.m.cfg.Registry.Put(entity.Entity{ID: to, Machine: "gamma", Role: entity.RoleBG, Status: entity.StatusIdle}); err != nil {
+		t.Fatal(err)
+	}
+	if res, detail := a.m.Send(to, "alpha/00000001", []byte(`{"from":"x","message":{"content":"hi"}}`), 0); res != ResultUnreachable {
+		t.Fatalf("send to a revoked machine's session: %s %s, want %s", res, detail, ResultUnreachable)
+	}
+	if n := a.m.cfg.Spool.Pending(to, 10); len(n) != 0 {
+		t.Fatalf("%d messages queued for a revoked machine", len(n))
 	}
 }
 
