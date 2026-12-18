@@ -18,6 +18,15 @@ import (
 
 // cmdMesh is `rsap mesh init|token|join|ls|revoke|unrevoke` (PRD-16, PRD-04). No signer or
 // seeds commands yet.
+// cmdMeshIO is cmdMesh with the stdin that `mesh revoke` asks on.
+func cmdMeshIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	meshStdin = stdin
+	return cmdMesh(args, stdout, stderr)
+}
+
+// meshStdin is where `mesh revoke` reads its confirmation; set by cmdMeshIO for one command.
+var meshStdin io.Reader = os.Stdin
+
 func cmdMesh(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: rsap mesh init|token|join|ls|revoke|unrevoke")
@@ -33,7 +42,7 @@ func cmdMesh(args []string, stdout, stderr io.Writer) int {
 	case "ls":
 		return meshLs(args[1:], stdout, stderr)
 	case "revoke", "unrevoke":
-		return meshRevoke(args[0], args[1:], stdout, stderr)
+		return meshRevoke(args[0], args[1:], meshStdin, stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "rsap mesh: unknown subcommand %q (want init, token, join, ls, revoke or unrevoke)\n", args[0])
 	return ExitUsage
@@ -330,18 +339,28 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 // meshRevoke is `rsap mesh revoke|unrevoke <machine>`, run on the founder (PRD-04 P04-R7). The
 // signed list is written under RSAP_HOME; the running daemon notices it within a second and
 // gossips it, and every daemon then drops its links to the machine and refuses new ones.
-func meshRevoke(verb string, args []string, stdout, stderr io.Writer) int {
+func meshRevoke(verb string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mesh "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	yes := fs.Bool("yes", false, "revoke: do not ask for confirmation")
+	fs.BoolVar(yes, "y", false, "same as --yes")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil || len(pos) != 1 {
-		fmt.Fprintf(stderr, "usage: rsap mesh %s <machine>\n", verb)
+		fmt.Fprintf(stderr, "usage: rsap mesh %s <machine> [--yes]\n", verb)
 		return ExitUsage
 	}
 	m, err := pki.LoadMesh(Home())
 	if err != nil {
 		fmt.Fprintf(stderr, "rsap mesh %s: this machine does not hold the mesh CA key (run it on the founder): %v\n", verb, err)
 		return ExitNotFound
+	}
+	// Revoking cuts a machine and its sessions off the mesh until it rejoins with a new token: ask
+	// first (P16-R10). Unrevoke only lifts a block, so it does not ask.
+	if verb == "revoke" {
+		q := fmt.Sprintf("Revoke %s? Its links close, its sessions become unreachable, and it needs a new join token to come back.", pos[0])
+		if code := confirm(*yes, stdin, stderr, "mesh revoke", "revoking "+pos[0], q); code != ExitOK {
+			return code
+		}
 	}
 	if verb == "revoke" {
 		_, err = m.Revoke(pos[0])

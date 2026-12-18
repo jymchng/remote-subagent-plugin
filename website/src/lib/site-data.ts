@@ -27,7 +27,19 @@ export const commands = [
   },
   {
     command: "rsap stop <address>",
-    purpose: "Stop a session; its address stops accepting messages.",
+    purpose: "Stop a session. A later message to it, or rsap resume, starts it again.",
+  },
+  {
+    command: "rsap resume <address> [message]",
+    purpose: "Start a stopped session again, with an optional first message.",
+  },
+  {
+    command: "rsap machines --detail · rsap tail [<address>]",
+    purpose: "Each machine's RAM, disk, CPU and sessions; messages and spawns as they happen.",
+  },
+  {
+    command: "rsap alias set|rm|ls · rsap spool ls|purge",
+    purpose: "Rename a session across the mesh; see or drop messages queued for other machines.",
   },
   {
     command: "rsap status · rsap doctor",

@@ -96,11 +96,21 @@ func usage(w io.Writer) {
   debug pprof cpu|heap|goroutine|allocs [--seconds N] [-o FILE]
                    take a profile over the admin socket (never TCP)
   ls [--json]      list sessions
+  machines [--detail] [--json]   the machines of the mesh: RAM, disk, load, sessions
+                   (--detail: CPUs, CPU%, OS, Claude version, round-trip time)
+  resolve <addr> [--json]        what an address (ID, alias, @alias, uds: path) leads to
+  alias ls | set <addr> <alias> | rm <addr>   list, change or remove session aliases
   send <addr> <text>   send a message to a session
+  tail [<addr>] [-n N] [--json]  watch messages and spawns as they happen
   spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR]
               [--wait SECONDS] [--json] "<prompt>"
                    start a [LOCAL] background session on this machine
   stop <addr> [--yes] [--json]   stop a background session (asks on a terminal)
+  resume <addr> [message] [--json]   start a stopped background session again
+  spool ls|stats [--json]        messages queued for other machines
+  spool purge (<addr>|--all) [--yes]   drop queued messages (asks on a terminal)
+  config show [--json]           every setting, its value and where it came from
+  completion bash|zsh|fish       shell completion script
   doctor [--json] [--wire] [--fix] [--hooks FILE...]
                    self-checks. --wire tests the Claude wire formats (no daemon or model).
                    --fix applies safe repairs only: modes 0700/0600, stale hook.port and
@@ -108,6 +118,7 @@ func usage(w io.Writer) {
                    to 'rsap hook sessionstart' after saving FILE.bak. It never starts or
                    stops the daemon.
   mesh init|token|join|ls   create, join and list a mesh of machines
+  mesh revoke|unrevoke <machine> [--yes]   on the founder: shut a machine out (revoke asks)
   trust DIR...     mark folders trusted for Claude Code
   upgrade          install the newest release (checksum + cosign checked), restart the daemon
   uninstall        stop the daemon, remove service, plugin and binary (--purge: and RSAP_HOME)
@@ -151,7 +162,23 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "hook":
 		return cmdHook(rest, stdin, stdout, stderr)
 	case "mesh":
-		return cmdMesh(rest, stdout, stderr)
+		return cmdMeshIO(rest, stdin, stdout, stderr)
+	case "machines":
+		return cmdMachines(rest, stdout, stderr)
+	case "resume":
+		return cmdResume(rest, stdout, stderr)
+	case "tail":
+		return cmdTail(rest, stdout, stderr)
+	case "alias":
+		return cmdAlias(rest, stdout, stderr)
+	case "resolve":
+		return cmdResolve(rest, stdout, stderr)
+	case "spool":
+		return cmdSpool(rest, stdin, stdout, stderr)
+	case "config":
+		return cmdConfig(rest, stdout, stderr)
+	case "completion":
+		return cmdCompletion(rest, stdout, stderr)
 	case "trust":
 		return cmdTrust(rest, stdout, stderr)
 	case "restart":

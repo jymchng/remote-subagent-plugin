@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for coding agents working on RSAP, the Remote Subagent Proxy plugin for Claude Code.
-`REQUIREMENTS.md` lists what it must do. `prds/` holds the design (PRDs, `DECISIONS.md`, `WAVES.md`,
+`REQUIREMENTS.md` lists what it must do (private: see below). `prds/` holds the design (PRDs, `DECISIONS.md`,
 `PARITY.md`).
 
 ## What it is
@@ -67,7 +67,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 - Every hook does nothing for tool calls that are not ours. Remote sessions run with `RSAP_DISABLE=1`, so they
   never proxy onward.
 - Keep the README short: install, use, evidence. Update `CHANGELOG.md` (under `[Unreleased]`) and whichever of
-  `REQUIREMENTS.md`, `AGENTS.md`, `CLAUDE.md`, `README.md` a change affects. Bump `version` in
+  `REQUIREMENTS.md` (private), `AGENTS.md`, `CLAUDE.md`, `README.md` a change affects. Bump `version` in
   `.claude-plugin/plugin.json` when releasing.
 - Never write to the real `~/.claude.json` or `~/.rsap` in tests. Set `HOME` and `RSAP_HOME` to a throwaway directory.
 - No personal data in the repository: no real names, email addresses, hostnames, home paths or API keys in code,
@@ -80,6 +80,11 @@ These rules apply to every human or AI contributor, including subagents.
 **Read and obey [PRIVATE_RULES.md](PRIVATE_RULES.md) as well**, before you start work. It is ignored by Git, so it
 exists only in the owner's main checkout (a new worktree does not have it: read it there). Never commit it or quote
 it in a tracked file.
+
+**Private files** (owner instruction, 2026-12-19): `PRIVATE_RULES.md`, `REQUIREMENTS.md`, `PROGRESS.md` and
+`ANSWERS.md` are ignored by Git and live only in the owner's main checkout. Keep them up to date there, but never
+`git add` them, never quote them in a tracked file, and never copy them into a worktree's commits. Tracked files may
+cite them by name (for example `REQUIREMENTS.md #14`).
 
 ### Git and worktrees
 
@@ -107,16 +112,19 @@ it in a tracked file.
 
 ### Progress log
 
-- `PROGRESS.md` is the running progress log. Update it periodically (at least at every merge or milestone), commit
-  it, and push it to the remote.
+- `PROGRESS.md` (private) is the running progress log. Update it in the owner's checkout at least at every merge
+  or milestone; it is not committed.
 - Each entry gives the date and time, what landed (branches, commits), what is in flight, test results, and
   blockers or decisions.
 
 ### Answers to the owner
 
-- Every answer to the owner goes both in the chat and in `ANSWERS.md` at the repository root. Add a new entry at
-  the top with the date and time, the owner's question (quoted or briefly restated), and the answer as given in the
-  chat. Commit it and push it with the next push of `dev`.
+- **Never ask the owner a question unless the owner asks for one** (owner instruction, 2026-12-19). Decide from the
+  rules, the PRDs and sensible defaults, say what you decided in the report, and carry on.
+
+- Every answer to the owner goes both in the chat and in `ANSWERS.md` (private) at the repository root of the
+  owner's checkout. Add a new entry at the top with the date and time, the owner's question (quoted or briefly
+  restated), and the answer as given in the chat. It is not committed.
 - This applies to the integration owner, who talks to the owner. Subagents report to the integration owner, not to
   `ANSWERS.md`.
 

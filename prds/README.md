@@ -38,8 +38,7 @@ choice the user made, and the PRDs follow it.
 | 20 | [Testing and e2e](20-testing-and-e2e.md) | Unit, fault injection, multi-machine e2e |
 | 22 | [Security model](22-security-model.md) | Threats, trust boundaries, hardening |
 
-Also: [`WAVES.md`](WAVES.md) (delivery order, W0 to W5, with exit criteria),
-[`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in
+Also: [`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in
 `v2.0.0-rc2` and what is still open).
 
 ## PRD template
