@@ -43,7 +43,7 @@ func main() {
 		os.Exit(runStub(os.Args[1:]))
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: loadtest run|daemon|rsap ... (see the package comment)")
+		fmt.Fprintln(os.Stderr, "usage: loadtest run|daemon|benchgate|rsap ... (see the package comment)")
 		os.Exit(2)
 	}
 	var err error
@@ -52,6 +52,8 @@ func main() {
 		err = runOrchestrator(os.Args[2:])
 	case "daemon":
 		err = runDaemon(os.Args[2:])
+	case "benchgate":
+		err = runBenchGate(os.Args[2:])
 	case "rsap": // the real CLI, for mesh init/token/join
 		os.Exit(cli.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	default:
