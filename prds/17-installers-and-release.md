@@ -89,7 +89,7 @@ README commands remain `curl -fsSL …/scripts/install.sh | bash -s -- …`.
 
 ## Installer notes
 
-- `scripts/install.sh` (256 lines) implements P17-R3 to R6. Flags: `--version --prefix --home --name
+- `scripts/install.sh` (300 lines) implements P17-R3 to R6. Flags: `--version --prefix --home --name
   --token --listen --host --project --no-service --no-plugin --no-verify-signature
   --skip-claude-check -y/--yes`. `RSAP_REPO`, `RSAP_RELEASE_BASE` (tests) and
   `RSAP_UNAME_S/RSAP_UNAME_M` (tests) are the overrides.

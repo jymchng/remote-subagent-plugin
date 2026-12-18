@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# RSAP installer: downloads the rsap binary from a GitHub release, verifies it,
-# installs it and sets up this machine.
+# RSAP installer: downloads, verifies and installs the rsap binary from a GitHub release, then sets
+# up this machine. Run with --help for the flags.
 #   curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh | bash -s -- --yes
-# Run with --help for the flags.
 set -euo pipefail
 
 REPO="${RSAP_REPO:-jymchng/remote-subagent-plugin}"
@@ -26,19 +25,16 @@ Usage: install.sh [options]
   --skip-claude-check      do not require `claude` on PATH
   -y, --yes                ask nothing, use defaults
 Environment: RSAP_REPO, RSAP_RELEASE_BASE, RSAP_HOME.
-On Linux the systemd user service gets a drop-in, rsap.service.d/10-hardening.conf:
-NoNewPrivileges, ProtectSystem=strict and a read-write allow-list (your home, /tmp,
-/var/tmp, the runtime dir, RSAP_HOME and every --project). Sessions the service starts
-cannot write anywhere else or use sudo: add paths to the drop-in, or use --no-harden.
+On Linux the systemd user service gets a sandbox, rsap.service.d/10-hardening.conf: sessions it
+starts can write only to your home, /tmp, /var/tmp, the runtime dir, RSAP_HOME and each --project,
+and cannot use sudo. Add paths to that drop-in, or use --no-harden.
 EOF
 }
 
 err() { printf 'install.sh: %s\n' "$*" >&2; }
 info() { printf '==> %s\n' "$*"; }
 die() { err "$*"; exit 1; }
-
 have_tty() { { : </dev/tty; } 2>/dev/null; }
-
 # ask VAR PROMPT DEFAULT: prompt on /dev/tty; without --yes or a tty use DEFAULT.
 ask() {
   local ans=""

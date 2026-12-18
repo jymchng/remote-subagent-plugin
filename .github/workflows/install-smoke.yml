@@ -1,0 +1,99 @@
+name: install-smoke
+
+# PRD-17 acceptance on clean machines: the README's one-line install, run as a user would run it
+# (the script from this repository's `main` branch, the binary from the GitHub release), on fresh
+# GitHub-hosted Linux and macOS runners with real Claude Code installed from npm. It checks that
+# `rsap status` is green within 60 s of starting the install, that a second run changes no mesh
+# identity (P17-R6), and that `rsap uninstall --purge` leaves nothing running.
+#
+# It runs after every successful release (a release made with the workflow token cannot trigger
+# a `release` event, so this follows the release workflow instead), weekly (the `main` script
+# against the latest release), on a pull request that changes the installer (that pull request's
+# script against the latest release), and by hand with any version or script ref. No checkout: the
+# runner knows only what the README tells a user.
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  pull_request:
+    paths: [scripts/install.sh, .github/workflows/install-smoke.yml]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "release to install (vX.Y.Z), or latest"
+        default: latest
+      script_ref:
+        description: "branch or tag to take scripts/install.sh from"
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      # workflow_run: the release's tag; dispatch: the input; schedule: latest
+      VERSION: ${{ github.event.workflow_run.head_branch || inputs.version || 'latest' }}
+      SCRIPT: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || inputs.script_ref || 'main' }}/scripts/install.sh
+    steps:
+      - name: Claude Code (the installer requires it)
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+      - name: one-line install (README, machine 1)
+        run: |
+          set -euo pipefail
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          ver=()
+          [ "$VERSION" = latest ] || ver=(--version "$VERSION")
+          start=$(date +%s)
+          curl -fsSL "$SCRIPT" | bash -s -- --yes --name ci1 --host 127.0.0.1 "${ver[@]}"
+          rsap status
+          took=$(( $(date +%s) - start ))
+          echo "install to a green status: ${took}s"
+          echo "### ${{ matrix.os }}: install to green status in ${took}s ($VERSION)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$took" -ge 60 ]; then
+            echo "::error::the install took ${took}s; PRD-17 allows under 60 s"
+            exit 1
+          fi
+          if [ "$VERSION" != latest ]; then
+            rsap version | tee /dev/stderr | grep -q "${VERSION#v}"
+          fi
+      - name: the plugin and the mesh are in place
+        run: |
+          set -euo pipefail
+          rsap mesh ls
+          rsap ls
+          rsap doctor || true   # informational: a CI runner has no systemd user session
+          test -f "$HOME/.rsap/pki/machine.crt"
+      - name: second run changes no identity (P17-R6)
+        run: |
+          set -euo pipefail
+          ver=()
+          [ "$VERSION" = latest ] || ver=(--version "$VERSION")
+          sum() { shasum -a 256 "$HOME/.rsap/pki/machine.crt" "$HOME/.rsap/pki/ca.crt" | awk '{print $1}'; }
+          before=$(sum)
+          curl -fsSL "$SCRIPT" | bash -s -- --yes --name ci1 --host 127.0.0.1 "${ver[@]}"
+          rsap status
+          [ "$before" = "$(sum)" ] || { echo "::error::the second run changed the mesh identity"; exit 1; }
+      - name: uninstall
+        run: |
+          set -euo pipefail
+          rsap uninstall --purge --yes
+          if command -v rsap >/dev/null 2>&1; then echo "::error::rsap still on PATH"; exit 1; fi
+          if pgrep -f 'rsap serve' >/dev/null; then echo "::error::the daemon still runs"; exit 1; fi
+          test ! -e "$HOME/.rsap"
+      - name: daemon log on failure
+        if: failure()
+        run: tail -n 100 "$HOME/.rsap/log/rsapd.log" 2>/dev/null || true
