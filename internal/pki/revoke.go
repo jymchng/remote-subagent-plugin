@@ -91,12 +91,26 @@ func (i *Identity) VerifyRevocations(l RevocationList) error {
 	return nil
 }
 
-func (i *Identity) revokedPath() string { return filepath.Join(pkiDir(i.dir), "revoked.json") }
+// revokedPath is "" for an identity that was never saved (a joiner before Save): it has no
+// directory, and a relative "pki/revoked.json" would name a file in whatever the working directory is.
+func (i *Identity) revokedPath() string {
+	if i.dir == "" {
+		return ""
+	}
+	return filepath.Join(pkiDir(i.dir), "revoked.json")
+}
+
+// errNoDir refuses to store a list for an identity without a directory.
+var errNoDir = errors.New("pki: identity has no directory (not saved yet)")
 
 // LoadRevocations reads the stored list; a missing file is an empty list. A list that does not
 // verify is ignored (treated as empty) rather than trusted.
 func (i *Identity) LoadRevocations() RevocationList {
-	b, err := os.ReadFile(i.revokedPath())
+	p := i.revokedPath()
+	if p == "" {
+		return RevocationList{}
+	}
+	b, err := os.ReadFile(p)
 	if err != nil {
 		return RevocationList{}
 	}
@@ -118,6 +132,9 @@ func (i *Identity) StoreRevocations(l RevocationList) (bool, error) {
 func (i *Identity) storeRevocations(l RevocationList, record bool) (bool, error) {
 	if err := i.VerifyRevocations(l); err != nil {
 		return false, err
+	}
+	if i.revokedPath() == "" {
+		return false, errNoDir
 	}
 	if cur := i.LoadRevocations(); cur.Version >= l.Version {
 		return false, nil

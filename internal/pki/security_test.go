@@ -207,3 +207,25 @@ func TestAuditRecordsStoredRevocationList(t *testing.T) {
 		t.Fatalf("%d revocation records, want 1", n)
 	}
 }
+
+// Threat review S-9: an identity that was never saved reads and writes no revocation file. Before
+// the fix it used the relative path pki/revoked.json, a file in the process's working directory.
+func TestUnsavedIdentityTouchesNoRelativeRevocationFile(t *testing.T) {
+	m, _ := newMesh(t, "alpha")
+	beta := joinIdentity(t, m, "beta") // not saved: no directory
+	l, err := m.Revoke("gamma")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd := t.TempDir()
+	t.Chdir(wd)
+	if ok, err := beta.StoreRevocations(l); ok || err == nil {
+		t.Fatalf("an unsaved identity stored a list: %v %v", ok, err)
+	}
+	if _, err := os.Stat(filepath.Join(wd, "pki", "revoked.json")); !os.IsNotExist(err) {
+		t.Fatalf("revocation list written relative to the working directory: %v", err)
+	}
+	if got := beta.LoadRevocations(); got.Version != 0 {
+		t.Fatalf("unsaved identity loaded a list: %+v", got)
+	}
+}
