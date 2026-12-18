@@ -168,6 +168,7 @@ type Mesh struct {
 	epoch   int64   // unix nanos at New: orders our registry frames across daemon restarts
 	rr      relayedRegistries
 	notify  chan struct{} // wakes the sender loop (spool append, link up)
+	noBatch sync.Map      // machine → the *link.Conn whose peer refused deliver_batch (an older build)
 
 	stats Stats
 
@@ -180,6 +181,7 @@ type Mesh struct {
 // Stats are counters for status output and tests.
 type Stats struct {
 	Delivered, Duplicates, Retries, LinksUp, LinksDown atomic.Int64
+	BatchesIn                                          atomic.Int64 // deliver_batch frames served
 }
 
 type peerState struct {
@@ -364,6 +366,9 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 	c.Handle(meshproto.KindRegistryPart, m.handleRegistryPart(peer, c))
 	c.Handle(meshproto.KindRegistryRelay, m.handleRelayedRegistry(peer))
 	c.Handle(meshproto.KindDeliver, m.handleDeliver(peer))
+	if offerBatch {
+		c.Handle(meshproto.KindDeliverBatch, m.handleDeliverBatch(peer))
+	}
 	c.Handle(meshproto.KindInventory, m.handleRPC(peer, meshproto.KindInventory))
 	c.Handle(meshproto.KindSpawn, m.handleRPC(peer, meshproto.KindSpawn))
 	c.Handle(meshproto.KindStop, m.handleRPC(peer, meshproto.KindStop))
