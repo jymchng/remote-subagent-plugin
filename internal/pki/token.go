@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -166,4 +167,50 @@ func (m *Mesh) consumeToken(secret []byte, commit bool) (bool, error) {
 		}
 	}
 	return hit >= 0, nil
+}
+
+// issued.json maps machine name -> serials (lowercase hex), oldest first, of the certificates the
+// founder signed for it, so `revoke` can list them as well as the name (P04-R7). All of them are
+// kept, not only the newest: after a renewal the previous certificate is still valid for a while.
+
+// serialList reads a single serial too, which is what issued.json held before renewal existed.
+type serialList []string
+
+func (l *serialList) UnmarshalJSON(b []byte) error {
+	var one string
+	if json.Unmarshal(b, &one) == nil {
+		*l = serialList{one}
+		return nil
+	}
+	return json.Unmarshal(b, (*[]string)(l))
+}
+
+func (m *Mesh) issuedPath() string { return filepath.Join(pkiDir(m.dir), "issued.json") }
+
+func (m *Mesh) readIssued() (map[string]serialList, error) {
+	out := map[string]serialList{}
+	b, err := os.ReadFile(m.issuedPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, errors.New("pki: bad issued.json")
+	}
+	return out, nil
+}
+
+// recordIssued is called with m.mu held (HandleJoin, HandleRenew).
+func (m *Mesh) recordIssued(machine, serial string) error {
+	cur, err := m.readIssued()
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(cur[machine], serial) {
+		cur[machine] = append(cur[machine], serial)
+	}
+	b, _ := json.Marshal(cur)
+	return writeFileAtomic(m.issuedPath(), b, 0o600)
 }

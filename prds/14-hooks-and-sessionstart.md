@@ -24,7 +24,7 @@ has no process start, so the p99 < 5 ms target (D21) is reachable.
   fall back to a `command` hook that is the same Go binary in `rsap hook` mode talking to
   the daemon over UDS (a ~5 ms Go start, no Python). The fallback is selected at install
   time by `rsap doctor --hooks`, never silently at runtime.
-- P14-R2a. **Spike result (W0, Claude Code 2.1.339, `claude -p`, gateway `localhost:4000`).**
+- P14-R2a. **Spike result (W0, Claude Code 2.1.339, `claude -p`, test gateway).**
   Evidence: `spikes/httphook/` and `prds/WAVE0.md`. Supersedes P14-R1 for SessionStart.
   - **PreToolUse `type:"http"` works.** Claude POSTs the hook JSON
     (`session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`,

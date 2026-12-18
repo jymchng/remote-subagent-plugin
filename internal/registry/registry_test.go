@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 )
@@ -238,5 +239,112 @@ func TestMarkMachine(t *testing.T) {
 	r.ReplaceMachine("m2", []entity.Entity{entOn("m2", "bbbbbbbb", "b1")})
 	if e, _ := r.Get("m2/bbbbbbbb"); e.Status != entity.StatusIdle {
 		t.Fatalf("status after re-broadcast %v", e.Status)
+	}
+}
+
+// An alias race across machines has one winner everywhere: the earlier claim, then the smaller ID.
+func TestAliasRaceHasOneWinnerOnEveryMachine(t *testing.T) {
+	mk := func(machine, short string, at int64) entity.Entity {
+		id, _ := entity.MakeID(machine, short)
+		return entity.Entity{ID: id, Machine: machine, Alias: "build", Role: entity.RoleBG, Status: entity.StatusIdle, AliasAt: at}
+	}
+	x, y := mk("x", "aaaaaaaa", 200), mk("y", "bbbbbbbb", 100) // y claimed first
+	// machine x holds its own claim, then hears y's; machine y the other way round
+	rx, ry := New("x"), New("y")
+	_ = rx.Put(x)
+	_ = ry.Put(y)
+	rx.ReplaceMachine("y", []entity.Entity{y})
+	ry.ReplaceMachine("x", []entity.Entity{x})
+	for name, r := range map[string]*Registry{"x": rx, "y": ry} {
+		e, ok := r.ByAlias("build")
+		if !ok || e.ID != y.ID {
+			t.Fatalf("machine %s: alias build -> %+v, want y's entity (earlier claim)", name, e)
+		}
+		// P07-R4: the loser's OWNER renames it <alias>-<4hex>; every other machine shows it without the
+		// alias until the owner's next announcement carries the new name
+		want := ""
+		if name == "x" {
+			want = "build-aaaa"
+		}
+		if loser, _ := r.Get(x.ID); loser == nil || loser.Alias != want {
+			t.Fatalf("machine %s: loser alias %+v, want %q", name, loser, want)
+		}
+	}
+	// x announces its renamed session; y then shows it under the new name and the winner is untouched
+	renamed, _ := rx.Get(x.ID)
+	ry.ReplaceMachine("x", []entity.Entity{*renamed})
+	if e, _ := ry.ByAlias("build-aaaa"); e == nil || e.ID != x.ID {
+		t.Fatalf("y did not learn the renamed alias: %+v", e)
+	}
+	if e, _ := ry.ByAlias("build"); e == nil || e.ID != y.ID {
+		t.Fatalf("the winner lost its alias on y: %+v", e)
+	}
+	// equal claim times: the smaller ID wins on both sides
+	x.AliasAt, y.AliasAt = 100, 100
+	rx, ry = New("x"), New("y")
+	_ = rx.Put(x)
+	_ = ry.Put(y)
+	rx.ReplaceMachine("y", []entity.Entity{y})
+	ry.ReplaceMachine("x", []entity.Entity{x})
+	for name, r := range map[string]*Registry{"x": rx, "y": ry} {
+		if e, _ := r.ByAlias("build"); e == nil || e.ID != x.ID {
+			t.Fatalf("tie, machine %s: %+v, want x/aaaaaaaa", name, e)
+		}
+	}
+}
+
+// P07-R7: a removed entity stays removed when a late frame that still lists it arrives; a strictly
+// newer version (the owner really re-created it) revives it; pruning forgets the tombstone.
+func TestTombstonePreventsResurrection(t *testing.T) {
+	r := New("m1")
+	now := time.Unix(1_800_000_000, 0)
+	r.now = func() time.Time { return now }
+	old := entOn("m2", "bbbbbbbb", "b1")
+	old.UpdatedAt = 1000
+	r.ReplaceMachine("m2", []entity.Entity{old})
+	if _, ok := r.Get(old.ID); !ok {
+		t.Fatal("not stored")
+	}
+	r.ReplaceMachine("m2", nil) // m2 says it is gone
+	if _, ok := r.Get(old.ID); ok {
+		t.Fatal("not removed")
+	}
+	r.ReplaceMachine("m2", []entity.Entity{old}) // a stale frame arrives late
+	if _, ok := r.Get(old.ID); ok {
+		t.Fatal("a stale frame resurrected a removed entity")
+	}
+	if r.Tombstones() != 1 {
+		t.Fatalf("tombstones %d", r.Tombstones())
+	}
+	newer := old
+	newer.UpdatedAt = 2000
+	r.ReplaceMachine("m2", []entity.Entity{newer})
+	if _, ok := r.Get(old.ID); !ok {
+		t.Fatal("a strictly newer version must revive the entity")
+	}
+	r.ReplaceMachine("m2", nil)
+	now = now.Add(25 * time.Hour)
+	if n := r.PruneTombstones(); n != 1 || r.Tombstones() != 0 {
+		t.Fatalf("pruned %d, left %d", n, r.Tombstones())
+	}
+}
+
+// P07-R5: a machine whose wall clock is far behind still loses to an earlier claim it has SEEN,
+// and a claim it makes after seeing a remote claim is stamped after it.
+func TestHybridClockOrdersAcrossSkew(t *testing.T) {
+	slow, fast := New("slow"), New("fast")
+	base := time.Unix(1_800_000_000, 0)
+	slow.now = func() time.Time { return base.Add(-time.Hour) } // an hour behind
+	fast.now = func() time.Time { return base }
+	f := entOn("fast", "aaaaaaaa", "job")
+	_ = fast.Put(f)
+	fe, _ := fast.Get(f.ID)
+	slow.ReplaceMachine("fast", []entity.Entity{*fe}) // slow sees fast's claim
+	s := entOn("slow", "bbbbbbbb", "other")
+	s.Alias = "job2"
+	_ = slow.Put(s)
+	se, _ := slow.Get(s.ID)
+	if se.AliasAt <= fe.AliasAt {
+		t.Fatalf("a claim made after seeing a remote claim must be stamped after it: %d <= %d", se.AliasAt, fe.AliasAt)
 	}
 }

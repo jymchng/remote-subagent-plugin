@@ -175,6 +175,8 @@ func daemonConfig() daemon.Config {
 		ClaudeBin: os.Getenv("RSAP_CLAUDE"), ClaudeHome: os.Getenv("RSAP_CLAUDE_HOME"),
 		SettingsFile: settingsFile(),
 		HookAddr:     os.Getenv("RSAP_HOOK_ADDR"),
+		Tags:         splitTags(os.Getenv("RSAP_TAGS")),
+		MaxEntities:  maxEntities(os.Getenv("RSAP_MAX_ENTITIES")),
 	}
 }
 
@@ -201,7 +203,9 @@ func cmdServe(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := d.Start(ctx); err != nil {
+	// The daemon runs on its own context, not the signal's: cancelling the signal context would
+	// drop the mesh links before Close can announce a graceful leave (PRD-05 P05-R5).
+	if err := d.Start(context.Background()); err != nil {
 		d.Close()
 		fmt.Fprintln(stderr, "rsap serve:", err)
 		if strings.Contains(err.Error(), "already served") {
@@ -363,6 +367,12 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	if st.Inventory != "" {
 		fmt.Fprintln(stdout, st.Inventory)
 	}
+	if st.CertExpires != "" {
+		fmt.Fprintf(stdout, "cert     expires %s\n", st.CertExpires)
+	}
+	if st.CertError != "" {
+		fmt.Fprintf(stdout, "WARNING: the certificate was not renewed: %s\n", st.CertError)
+	}
 	return ExitOK
 }
 
@@ -426,4 +436,24 @@ func cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitGeneric
 	}
 	return ExitOK
+}
+
+// maxEntities reads RSAP_MAX_ENTITIES; anything but a positive number means the default (0).
+func maxEntities(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// splitTags reads RSAP_TAGS, a comma-separated list such as "gpu,fast".
+func splitTags(v string) []string {
+	var out []string
+	for _, t := range strings.Split(v, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }

@@ -79,7 +79,7 @@ other), Claude Code 2.1.339, model `gpt-6-luna`. Each machine's foreground `clau
 > **Messaging between sessions was tested but not recorded.** `SendMessage` in both directions, replies across the
 > mesh, and a remote session writing a file at a foreground session's request were all exercised in that run and
 > read from terminal captures; only the spawning, the session lists and the mesh state were saved as screenshots.
-> Recorded runs of the messaging are planned for 2.1.0. Caveats of that run: the gateway rejected fields Claude Code
+> Recorded runs of the messaging are planned for a later release. Caveats of that run: the gateway rejected fields Claude Code
 > sends, so a small shim (`tools/stripproxy.py`) sat in front of it, and a reply sometimes needed several attempts (up
 > to five) because Claude Code's auto-mode safety check, which calls the same model, failed until the shim stripped
 > `stop_sequences`. Details: [prds/PARITY.md](prds/PARITY.md).
@@ -97,9 +97,13 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
 ## Known limits
 
 - Linux only (amd64, arm64); not tested on macOS or Windows.
+- Every machine links to every other, which suits a handful of machines. Messages, registry updates and spawn/stop
+  calls can go through up to two other machines when there is no direct link. Any mesh member is trusted.
 - Three performance targets were missed, measured on a shared, heavily loaded host: spool appends (3.2 to 4.6k/s
   against 10k/s), control-message latency while the link is saturated (p99 about 100 ms against 20 ms), and link
   throughput (82k frames/s against 200k/s). Not re-measured on a quiet host. Details: [prds/WAVE2.md](prds/WAVE2.md).
+- Machine certificates last 90 days. Version 2.0.0 does not renew them, so a mesh made with it stops linking after 90
+  days; later versions renew after 60 while the founder (the machine that made the mesh) is reachable.
 - Claude Code drops cross-session messages sent faster than about one per second, so a sender must pace itself.
 - No independent security review yet.
 

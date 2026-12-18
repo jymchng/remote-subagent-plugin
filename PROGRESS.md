@@ -3,6 +3,34 @@
 Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). The detail lives in `prds/` (start at
 `prds/README.md`, then `prds/WAVES.md`).
 
+## Log
+
+### 2026-12-17 19:39 CET
+
+- **Landed on branch `wave3-mesh` (pushed, not merged):** automatic certificate renewal (`9025f3c`, `36888bd`); the
+  session limit and alias grants on disk (`6e0a127`); the two-level registry digest (`c015209`, whose message names
+  the session limit by mistake; tests in `d5cc99b`). Wave 3 has no open in-scope item left.
+- **In flight:** nothing.
+- **Tests:** the full `go test -race ./...` passed before the last two small changes (recording old serials at renewal,
+  lint fixes). Re-running the mesh package after them failed about once in five runs on a busy machine: two tests read
+  a state before a closing link had settled. Both tests are fixed (72 repeats under load, then four clean runs of the
+  package). `go vet`, gofmt, staticcheck, govulncheck with the release
+  toolchain, and the installer, launcher, README, personal-data and `tests/w3_e2e.sh` scripts pass. Run between two
+  separate machines: 61-day-old certificates renewed over the link with no restart, and a real Claude session was
+  started on the other machine and answered two messages.
+- **Blockers or decisions:** opening the pull request, and the version number for the merge.
+
+### 2026-12-17 17:24 CET
+
+- **Landed on branch `wave3-mesh` (pushed, not merged):** `e872456`, the Wave 3 code, which until now existed only
+  as uncommitted files; `1de3da3`, the owner's working rules in `AGENTS.md`.
+- **In flight:** nothing.
+- **Tests:** `go vet ./...` and `gofmt` clean; `go test` passes for `internal/mesh`, `internal/registry`,
+  `internal/pki` and `internal/router`; `tests/pii_test.sh` passes. Not run: the full suite, `-race`, the other shell
+  tests and the live runs.
+- **Blockers or decisions:** merging needs a version number. `evidences/w3-claude-e2e.log`, which the docs cite, is
+  ignored by Git (`*.log`) and contains home paths, so it is not in the repository.
+
 ## The goal
 
 Build a many-to-many hub, in Go, highly concurrent and performant:
@@ -20,7 +48,7 @@ Decisions made with the user are recorded in `prds/DECISIONS.md` (D1 to D27).
 | W0 | Spikes and skeleton | Done (`prds/WAVE0.md`) |
 | W1 | One machine, `LocalClaudeSession` | Built; every exit criterion met (the hook/message latency targets were removed, 2026-12-09) |
 | W2 | Two machines: mTLS, link, spool, remote spawn | Built; exit criteria met with real Claude Code; **three performance targets missed** (`prds/WAVE2.md`) |
-| W3 | The mesh: gossip, replicated registry, any-to-any | Not started |
+| W3 | The mesh: gossip, SWIM, any-to-any, relay, revocation, persistence | Done; the exit run (four pairings, alias race) passed with real Claude sessions (`evidences/w3-claude-e2e.log`) |
 | W4 | Hardening: simulation, load tests, observability, security review | Not started |
 | W5 | Release and installer | Done for `v2.0.0-rc2`; the Python version was deleted, not migrated |
 
@@ -101,13 +129,12 @@ and `rsap spawn remote`. Verified against real Claude Code with two real daemons
 10k/s target), link CTRL latency under a saturated message class (p99 about 100 ms vs 20 ms), link throughput
 (82k one-way frames/s vs 200k/s). **Finding:** Claude Code drops cross-session messages that arrive faster
 than about 1/s (a plain session with no mesh kept 42 of 200), so delivery to the socket is all RSAP can
-guarantee. Not done: renewal, revocation, SWIM, relay, alias quorum (W3); regenerated screenshots.
+guarantee. Not done: regenerated screenshots; wider messaging runs (a later release).
 
 ## What to do next
 
-1. **Wave 3** (`prds/WAVES.md`): SWIM membership, replicated registry, any-to-any routing, `--machine
-   auto` with gossiped inventory, `@rsap`/`@all`/`@machine`, revocation. Decide first what to do about
-   Wave 2's three missed performance targets (see `prds/WAVE2.md`).
+1. **Wave 4** (`prds/WAVES.md`): hardening. Decide first what to do about Wave 2's three missed
+   performance targets (see `prds/WAVE2.md`).
 2. Run the messaging rounds again with recordings (they were tested, not recorded).
 
 ## Where to look
@@ -116,6 +143,6 @@ guarantee. Not done: renewal, revocation, SWIM, relay, alias quorum (W3); regene
 |---|---|
 | Requirements, decisions, wave plan | `prds/README.md`, `prds/DECISIONS.md`, `prds/WAVES.md` |
 | Wave results with every measurement | `prds/WAVE0.md`, `prds/WAVE1.md` |
-| End-to-end tests against real Claude | `tests/w1_e2e.sh`, `tests/w1_interactive.sh` (need `claude` and the gateway at `localhost:4000`) |
+| End-to-end tests against real Claude | `tests/w1_e2e.sh`, `tests/w1_interactive.sh` (need `claude` and a gateway) |
 | Spike code and evidence | `spikes/` |
 | Change history | `CHANGELOG.md` under `[Unreleased]` |

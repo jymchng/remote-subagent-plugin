@@ -53,6 +53,8 @@ type Entity struct {
 	Status      Status
 	Incarnation uint64
 	UpdatedAt   int64 // unix millis
+	AliasAt     int64 // hybrid-clock stamp when its owner claimed Alias; decides alias races (PRD-07 P07-R4)
+	Ver         int64 // hybrid-clock stamp of the owner's last write; tombstones compare against it (P07-R5, R7)
 }
 
 // ID is "<machine>/<short>" (PRD-03 P03-R1).

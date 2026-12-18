@@ -18,6 +18,9 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
 )
 
+// noGossipForTests makes world.start build meshes that do not dial machines learned by gossip.
+var noGossipForTests bool
+
 // node is one machine: its own registry, spool, dedup and mesh, with a fake "router" that
 // records what would have been written into the session sockets.
 type node struct {
@@ -42,10 +45,11 @@ func (n *node) lines() []string {
 }
 
 type world struct {
-	t    *testing.T
-	root string
-	mesh *pki.Mesh // the founder's signer
-	ids  map[string]*pki.Identity
+	cfgHook func(n *node, cfg *Config) // tests adjust a node's Config before New
+	t       *testing.T
+	root    string
+	mesh    *pki.Mesh // the founder's signer
+	ids     map[string]*pki.Identity
 }
 
 // newWorld creates a mesh with machines a and b already joined (the real join path).
@@ -124,8 +128,10 @@ func (w *world) start(name string, peers []Peer, listen bool, existing *node) *n
 		w.t.Fatal(err)
 	}
 	cfg := Config{
-		Machine: name, MeshID: n.id.MeshID, Build: "test", Registry: n.reg, Spool: n.sp, Dedup: n.dd,
+		NoGossipDial: noGossipForTests,
+		Machine:      name, MeshID: n.id.MeshID, Build: "test", Registry: n.reg, Spool: n.sp, Dedup: n.dd,
 		Peers:     peers,
+		SignFrame: n.id.SignFrame, VerifyFrame: n.id.VerifyFrame,
 		ClientTLS: n.id.ClientTLS, ServerTLS: n.id.ServerTLS(), PeerName: pki.PeerName,
 		LinkOptions: link.Options{PingInterval: 200 * time.Millisecond, DeadTimeout: 1500 * time.Millisecond,
 			BackoffMin: 50 * time.Millisecond, BackoffMax: 300 * time.Millisecond},
@@ -148,6 +154,9 @@ func (w *world) start(name string, peers []Peer, listen bool, existing *node) *n
 		if cfg.ListenAddr == "" {
 			cfg.ListenAddr = "127.0.0.1:0"
 		}
+	}
+	if w.cfgHook != nil {
+		w.cfgHook(n, &cfg)
 	}
 	n.m, err = New(cfg)
 	if err != nil {
@@ -269,9 +278,11 @@ func TestPartitionQueuesAndResumes(t *testing.T) {
 
 	b.stop() // beta goes away
 	eventually(t, 10*time.Second, "alpha notices", func() bool { return len(a.m.Peers()) == 0 })
-	if e, _ := a.reg.Get(to); e == nil || e.Status != entity.StatusUnreachable {
-		t.Fatalf("beta's entity must stay, marked unreachable: %+v", e)
-	}
+	// the link drops out of Peers a moment before its sessions are marked
+	eventually(t, 5*time.Second, "beta's entity stays, marked unreachable", func() bool {
+		e, _ := a.reg.Get(to)
+		return e != nil && e.Status == entity.StatusUnreachable
+	})
 	for i := 0; i < 50; i++ {
 		if res, d := a.m.Send(to, from, line(fmt.Sprintf("p-%03d", i), fmt.Sprintf("part-%03d", i)), 0); res != ResultQueued {
 			t.Fatalf("send while away: %s %s", res, d)
@@ -355,7 +366,8 @@ func startOn(t *testing.T, w *world, n *node, peers []Peer) *Mesh {
 	t.Helper()
 	cfg := Config{
 		Machine: n.name, MeshID: n.id.MeshID, Build: "test", Registry: n.reg, Spool: n.sp, Dedup: n.dd,
-		Peers: peers, ClientTLS: n.id.ClientTLS, ServerTLS: n.id.ServerTLS(), PeerName: pki.PeerName,
+		Peers: peers, SignFrame: n.id.SignFrame, VerifyFrame: n.id.VerifyFrame,
+		ClientTLS: n.id.ClientTLS, ServerTLS: n.id.ServerTLS(), PeerName: pki.PeerName,
 		LinkOptions: link.Options{PingInterval: 200 * time.Millisecond, DeadTimeout: 1500 * time.Millisecond,
 			BackoffMin: 50 * time.Millisecond, BackoffMax: 300 * time.Millisecond},
 		RetryMin: 30 * time.Millisecond, RetryMax: 300 * time.Millisecond, RegistryEach: 300 * time.Millisecond,

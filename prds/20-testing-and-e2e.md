@@ -37,8 +37,8 @@ dependency (`claude --bg`) fails in ways unit tests do not show.
 - P20-R6. **Multi-machine e2e** (`tests/e2e.sh`, rewritten, still wiping its WORKDIR so it
   must never be edited while running): three or more machines on one host, each with its
   own `HOME` and `RSAP_HOME`, ports in a reserved range, installed by the real
-  installer with `--yes`. Uses Claude Code with `ANTHROPIC_BASE_URL=http://localhost:4000`,
-  `ANTHROPIC_AUTH_TOKEN=dummy` and model `gpt-6-luna`. Checks:
+  installer with `--yes`. Uses real Claude Code against the test
+  gateway. Checks:
   1. mesh forms through one seed; `rsap mesh ls` shows all machines `alive`;
   2. a real foreground `claude -p` calls `RemoteClaudeSession` (`--machine auto` and
      named) and `LocalClaudeSession`, and gets each reply;
@@ -58,7 +58,7 @@ dependency (`claude --bg`) fails in ways unit tests do not show.
 - P20-R9. **CI tiers.** PR: unit, race, fuzz smoke (30 s), simulation 200 seeds, lint
   (`go vet`, `staticcheck`, `govulncheck`). Nightly: simulation 10,000 seeds, fuzz 10 min,
   mesh load tests (PRD-19). Manual or weekly with credentials: Claude e2e against
-  the gateway (needs `localhost:4000`).
+  the gateway.
 - P20-R10. **Test speed.** PR tier finishes in < 10 min.
 - P20-R11. **Compatibility matrix.** The e2e runs against the pinned Claude Code version
   and the latest; the PRD-10/11 version guard decides pass/warn.
@@ -78,5 +78,5 @@ dependency (`claude --bg`) fails in ways unit tests do not show.
 
 ## Open questions
 
-- Whether CI has access to `localhost:4000` at all. If not, the Claude e2e runs on the
+- Whether CI has access to a gateway at all. If not, the Claude e2e runs on the
   maintainer's machine before each release.

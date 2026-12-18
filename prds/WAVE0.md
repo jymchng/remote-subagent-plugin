@@ -18,7 +18,7 @@ product).
 
 ## 1. HTTP hooks (PRD-14)
 
-Run: real `claude -p` 2.1.339 against the gateway at `localhost:4000`, with a Go HTTP server
+Run: real `claude -p` 2.1.339 against the test gateway, with a Go HTTP server
 as the hook target. Artefacts: `spikes/httphook/`.
 
 - **PreToolUse `type:"http"` works.** Request body fields: `session_id`, `transcript_path`,

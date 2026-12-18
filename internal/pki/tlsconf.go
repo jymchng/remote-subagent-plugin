@@ -46,12 +46,20 @@ func verifyMeshPeer(certs []*x509.Certificate, roots *x509.CertPool, meshID, exp
 }
 
 func (i *Identity) base() *tls.Config {
+	// The certificate is looked up per handshake, so a renewed one is used without a restart.
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		MaxVersion:   tls.VersionTLS13,
-		NextProtos:   []string{ALPN},
-		Certificates: []tls.Certificate{i.tlsCert()},
-		Time:         i.now,
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		NextProtos: []string{ALPN},
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			c := i.tlsCert()
+			return &c, nil
+		},
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			c := i.tlsCert()
+			return &c, nil
+		},
+		Time: i.now,
 	}
 }
 
@@ -65,7 +73,10 @@ func (i *Identity) ServerTLS() *tls.Config {
 	roots := i.pool()
 	c.VerifyConnection = func(cs tls.ConnectionState) error {
 		_, err := verifyMeshPeer(cs.PeerCertificates, roots, i.MeshID, "", x509.ExtKeyUsageClientAuth, i.now())
-		return err
+		if err != nil {
+			return err
+		}
+		return i.refuseRevokedSerial(cs)
 	}
 	return c
 }
@@ -83,7 +94,10 @@ func (i *Identity) ClientTLS(expectPeer string) *tls.Config {
 	roots := i.pool()
 	c.VerifyConnection = func(cs tls.ConnectionState) error {
 		_, err := verifyMeshPeer(cs.PeerCertificates, roots, i.MeshID, expectPeer, x509.ExtKeyUsageServerAuth, i.now())
-		return err
+		if err != nil {
+			return err
+		}
+		return i.refuseRevokedSerial(cs)
 	}
 	return c
 }
@@ -115,15 +129,17 @@ func (i *Identity) PeerName(state tls.ConnectionState) (string, error) {
 // (the joiner has no certificate yet). The CA certificate is sent in the chain so the
 // joiner can pin it by fingerprint.
 func (m *Mesh) JoinServerTLS() *tls.Config {
-	cert := m.Self.tlsCert()
-	cert.Certificate = [][]byte{m.Self.cert.Raw, m.Self.ca.Raw}
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		MaxVersion:   tls.VersionTLS13,
-		NextProtos:   []string{JoinALPN},
-		Certificates: []tls.Certificate{cert},
-		ClientAuth:   tls.NoClientCert,
-		Time:         m.now,
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		NextProtos: []string{JoinALPN},
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			c := m.Self.tlsCert()
+			c.Certificate = append(c.Certificate, m.Self.ca.Raw)
+			return &c, nil
+		},
+		ClientAuth: tls.NoClientCert,
+		Time:       m.now,
 	}
 }
 
@@ -154,4 +170,20 @@ func JoinClientTLS(token Token) *tls.Config {
 			return err
 		},
 	}
+}
+
+// ErrCertRevoked is returned when a peer presents a certificate whose serial is on the signed
+// revocation list (P04-R7). It is checked on every handshake, so a replaced machine's OLD
+// certificate stays rejected after its name was joined again (P04-R8).
+var ErrCertRevoked = errors.New("pki: peer certificate is revoked")
+
+func (i *Identity) refuseRevokedSerial(cs tls.ConnectionState) error {
+	if len(cs.PeerCertificates) == 0 {
+		return nil
+	}
+	l := i.LoadRevocations()
+	if len(l.Serials) > 0 && l.HasSerial(SerialHex(cs.PeerCertificates[0].SerialNumber)) {
+		return ErrCertRevoked
+	}
+	return nil
 }
