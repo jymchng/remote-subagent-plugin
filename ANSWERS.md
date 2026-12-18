@@ -2,6 +2,19 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-18 04:08 CET
+
+**Question:** merge into main and start Wave 4. Then: always run the full suite in CI, never on this machine, as a
+rule; have `dev` and `main` branches: feature branches merge into `dev`, then `dev` into `main`, then a tagged release.
+
+**Answer:** Wave 3 is released as 2.1.0, the latest stable release: `wave3-mesh` → `dev` (#10) → `main` (#11) →
+tag `v2.1.0`; the release workflow passed. Both rules are in `AGENTS.md` and `CLAUDE.md`, the `dev` branch exists,
+and CI runs on pushes to it. One slip: the release PR's `go` job had failed on a flaky test, and the merge and tag went
+ahead before I checked. The same commit had passed the full suite in the `dev` push run, and the rerun passed, so
+the release contents are tested. The flaky test is fixed in a pull request into `dev`. Wave 4 has started: four
+implementers (observability, security, simulation and fuzzing, performance), each on its own branch with a draft
+pull request into `dev`.
+
 ## 2026-12-17 19:39 CET
 
 **Question:** the website part of the old transcript is done; continue with the rest of the unfinished work.
