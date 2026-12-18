@@ -52,9 +52,13 @@ func fakeAdmin(t *testing.T, reply func(op string) any) {
 	}()
 }
 
+var topEpoch = time.Now()
+
 // simTop is a frame from a simulated 20-machine mesh.
 func simTop(n int) daemon.TopReply {
-	r := daemon.TopReply{Machine: "m00", TakenAt: time.Now(), LinkQueues: map[string]int{"ctrl": 0, "msg": 3, "rpc": 1},
+	// TakenAt advances exactly 1 s a frame, as the daemon's clock would at 1 Hz; the real clock made
+	// the rate depend on scheduling (998.3/s on a loaded CI runner).
+	r := daemon.TopReply{Machine: "m00", TakenAt: topEpoch.Add(time.Duration(n) * time.Second), LinkQueues: map[string]int{"ctrl": 0, "msg": 3, "rpc": 1},
 		RouterTotal: int64(1000 * n), SpawnTotal: uint64(n), Sessions: 40, LatencyP50ms: 0.4, LatencyP99ms: 6.4}
 	for i := 0; i < 20; i++ {
 		r.Members = append(r.Members, daemon.TopMember{Name: fmt.Sprintf("m%02d", i), Self: i == 0, Up: i != 7, RTTms: 0.3 + float64(i)/10, Queued: i % 3})

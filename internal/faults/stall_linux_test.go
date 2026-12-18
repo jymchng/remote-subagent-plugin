@@ -56,12 +56,11 @@ func TestSlowReadingReceiver(t *testing.T) {
 	fast := b.sink("fast")
 	a.knows(slow.id, 15*time.Second)
 	a.knows(fast.id, 15*time.Second)
-	var sentSlow, sentFast []sendResult
+	var sentSlow []sendResult
 	start := time.Now()
 	for i := 1; i <= 20; i++ {
 		sentSlow = append(sentSlow, a.send(slow.id, i, 64<<10))
 		r := a.send(fast.id, 100+i, 0)
-		sentFast = append(sentFast, r)
 		if !r.acked() {
 			t.Fatalf("send to the fast session %d: %+v", i, r)
 		}
