@@ -75,12 +75,12 @@ jobs:
       - name: install benchstat
         run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce
       - name: benchmarks, base against head
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           B="$RUNNER_TEMP/bench"; mkdir -p "$B"
-          git worktree add -q "$B/base" "$BASE_SHA"
+          # The checkout is the pull request merged into the current base branch; its first
+          # parent is that base. Comparing with it charges the PR only for its own changes.
+          git worktree add -q "$B/base" "$(git rev-parse HEAD^1)"
           for side in base head; do
             dir=.; [ "$side" = base ] && dir="$B/base"
             for p in $PKGS; do
@@ -96,7 +96,7 @@ jobs:
               for p in $PKGS; do
                 t="$B/$side-$(basename "$p").test"
                 [ -x "$t" ] || continue
-                (cd "$dir/$p" && "$t" -test.run '^$' -test.bench "$BENCH" -test.benchmem -test.benchtime=200ms) >> "$B/$side.txt"
+                (cd "$dir/$p" && "$t" -test.run '^$' -test.bench "$BENCH" -test.benchmem -test.benchtime=500ms) >> "$B/$side.txt"
               done
             done
           done
