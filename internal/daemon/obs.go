@@ -807,7 +807,7 @@ func (d *Daemon) SetLogLevel(s string) (string, error) {
 	if s != "" {
 		l, err := obs.ParseLevel(s)
 		if err != nil {
-			return ctl.Level.Level().String(), err
+			return strings.ToLower(ctl.Level.Level().String()), err
 		}
 		old := ctl.Level.Level()
 		ctl.Level.Set(l)

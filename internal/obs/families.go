@@ -1,6 +1,9 @@
 package obs
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Process-wide families shared by more than one package (P18-R3). Label values are bounded:
 // label is local|remote, result is "ok" or a stable error code, event and decision are fixed
@@ -28,6 +31,6 @@ func SpawnStarted(label string) func(result string) {
 		if result == "" {
 			result = "ok"
 		}
-		SpawnTotal.With(label, result).Inc()
+		SpawnTotal.With(strings.ToLower(label), result).Inc()
 	}
 }

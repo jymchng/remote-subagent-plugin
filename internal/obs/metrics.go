@@ -80,7 +80,7 @@ const (
 var HistogramBounds = func() []float64 {
 	out := make([]float64, 0, histPow2+1)
 	for i := 0; i < histPow2; i++ {
-		out = append(out, (histBase * time.Duration(1<<i)).Seconds())
+		out = append(out, float64(int64(50)<<i)/1e6) // exact decimal: 5e-05, 0.0001, ... 6.5536
 	}
 	return append(out, 10)
 }()

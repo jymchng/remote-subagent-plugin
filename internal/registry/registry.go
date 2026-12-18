@@ -147,8 +147,8 @@ func New(machine string) *Registry {
 	return r
 }
 
-func (r *Registry) Machine() string                         { return r.machine }
-func (r *Registry) Snapshot() *Snapshot                     { return r.snap.Load() }
+func (r *Registry) Machine() string     { return r.machine }
+func (r *Registry) Snapshot() *Snapshot { return r.snap.Load() }
 func (r *Registry) Get(id entity.ID) (*entity.Entity, bool) {
 	if sampleLookup() {
 		t0 := time.Now()

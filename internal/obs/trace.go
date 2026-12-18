@@ -124,6 +124,28 @@ func (t *Tracer) EmitAt(now time.Time, ev Event) {
 		slog.Int("bytes", ev.Bytes), slog.Int64("mono_ns", ev.MonoNS))
 }
 
+// Recent returns up to n of the newest events, oldest first.
+func (t *Tracer) Recent(n int) []Event {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	size := t.next
+	if t.full {
+		size = len(t.ring)
+	}
+	if n > size {
+		n = size
+	}
+	out := make([]Event, 0, n)
+	for i := 0; i < n; i++ {
+		idx := (t.next - n + i + len(t.ring)) % len(t.ring)
+		out = append(out, t.ring[idx])
+	}
+	return out
+}
+
 // Find returns the events whose trace ID or msg ID is one of ids, oldest first, plus the events
 // that share a trace or msg ID with those (so a msg_id finds its trace and the reverse).
 func (t *Tracer) Find(ids ...string) []Event {
