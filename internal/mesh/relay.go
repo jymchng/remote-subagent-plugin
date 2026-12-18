@@ -53,7 +53,7 @@ func (m *Mesh) knownMachine(name string) bool {
 }
 
 // relay forwards d, received from peer, to the owner of d.To over our own link to it.
-func (m *Mesh) relay(ctx context.Context, peer string, d meshproto.Deliver) ([]byte, error) {
+func (m *Mesh) relay(ctx context.Context, peer string, d deliverFrame) ([]byte, error) {
 	owner := machineOf(d.To)
 	if owner == peer || owner == "" { // never back to where it came from
 		return reply(meshproto.DeliverReply{Result: ResultUnknownDestination, Detail: "not owned here"})

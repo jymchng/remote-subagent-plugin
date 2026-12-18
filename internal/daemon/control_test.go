@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/mesh"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/pki"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 )
@@ -21,6 +23,13 @@ import (
 // twoDaemons starts a founder (alpha) and a joined member (beta), each a real daemon with its own
 // home, joined through the real join protocol, with the fake claude, and waits for the link.
 func twoDaemons(t *testing.T) (a, b *Daemon) {
+	t.Helper()
+	return twoDaemonsLogging(t, nil)
+}
+
+// twoDaemonsLogging is twoDaemons with each daemon's JSON log (the production logger, at debug
+// level) also written to logs when it is not nil.
+func twoDaemonsLogging(t *testing.T, logs io.Writer) (a, b *Daemon) {
 	t.Helper()
 	root, err := osMkdirTemp()
 	if err != nil {
@@ -48,9 +57,16 @@ func twoDaemons(t *testing.T) (a, b *Daemon) {
 		}
 	}
 	mk := func(machine, home, listen string) *Daemon {
+		logger := slog.New(slog.NewTextHandler(testWriter{t, machine}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		var ctl *obs.LogControl
+		if logs != nil {
+			ctl = &obs.LogControl{}
+			ctl.Level.Set(slog.LevelDebug)
+			logger, _ = obs.NewLogger(obs.LogOptions{Machine: machine, Out: io.MultiWriter(testWriter{t, machine}, logs), JSON: true, Control: ctl})
+		}
 		d, err := New(Config{Machine: machine, Home: home, ClaudeBin: fakeBin, ClaudeHome: filepath.Join(root, machine+"-claude"),
 			HookAddr: "127.0.0.1:0", NoDiscover: true, MeshListen: listen,
-			Logger: slog.New(slog.NewTextHandler(testWriter{t, machine}, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			Logger: logger, LogControl: ctl,
 			SpawnerConfig: func(c *spawn.Config) {
 				c.Env = append(c.Env, "FAKE_STATE="+filepath.Join(root, machine+"-state"), "FAKE_CLAUDE_HOME="+filepath.Join(root, machine+"-claude"))
 				c.Guard = func() error { return nil }

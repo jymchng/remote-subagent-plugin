@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/inventory"
 	"github.com/jymchng/remote-subagent-plugin/internal/mesh"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/peers"
 	"github.com/jymchng/remote-subagent-plugin/internal/pki"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
@@ -49,6 +51,12 @@ type Config struct {
 	HookAddr string // loopback address for the PreToolUse hook, default 127.0.0.1:47318; "127.0.0.1:0" picks a port
 
 	Logger *slog.Logger
+	// LogControl changes the logger's level and payload switch at runtime (`rsap log-level`); it
+	// must be the control the Logger was built with (obs.NewLogger). nil: a fresh one, which then
+	// only changes the level of nothing.
+	LogControl *obs.LogControl
+	LogFile    string      // the JSON log file, read by `rsap trace` for events no longer in memory
+	Obs        *obs.Config // observability settings; nil: read Home/config.json
 
 	// Mesh (W2). Mesh is used only when Home/pki holds this machine's identity (`rsap mesh init`
 	// or `rsap mesh join`); without it the daemon is a one-machine daemon, as in W1.
@@ -107,6 +115,17 @@ type Daemon struct {
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	started   time.Time
+
+	// observability (obs.go)
+	tracer        *obs.Tracer
+	metrics       *obs.Registry
+	routerLatency *obs.Histogram
+	talkers       *talkers
+	metricsLn     net.Listener
+	metricsSrv    *http.Server
+	otel          *obs.OTLP
+	clock         func() time.Time // tests: the time health and alerts see
+	spoolProbe    string           // tests: the directory the spool health check writes in
 }
 
 func New(cfg Config) (*Daemon, error) {
@@ -131,7 +150,15 @@ func New(cfg Config) (*Daemon, error) {
 	if err := os.MkdirAll(cfg.WorkDir, 0o755); err != nil { // the spawner's default cwd must exist
 		return nil, err
 	}
+	if cfg.Obs == nil {
+		oc, err := obs.LoadConfig(cfg.Home)
+		if err != nil {
+			cfg.Logger.Warn("config.json ignored", "component", "obs", "err", err)
+		}
+		cfg.Obs = &oc
+	}
 	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine)}
+	d.initObs()
 	d.Registry.OnAliasRenamed = func(e entity.Entity, old string) { d.aliasRenamed(e, old) }
 
 	sc := spawn.Config{
@@ -165,7 +192,7 @@ func New(cfg Config) (*Daemon, error) {
 
 	// Peers needs the router as its handler and the router needs Peers.SocketFor. SocketFor
 	// only joins a path, so a forwarding handler set after construction breaks the cycle.
-	fwd := &forwardHandler{log: d.log}
+	fwd := &forwardHandler{log: d.log, d: d}
 	d.Peers = peers.New(peers.Config{
 		Dir: cfg.PeersDir(), Machine: cfg.Machine,
 		MirrorLocal: true, // W1: a local session reaches another through its peer socket, see peers.Config
@@ -244,7 +271,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	if err := os.WriteFile(d.cfg.PIDFile(), []byte(fmt.Sprint(os.Getpid())+"\n"), 0o600); err != nil {
 		return err
 	}
-	d.hookSrv = &hook.Server{Handler: d.Hook, Token: d.token}
+	d.hookSrv = &hook.Server{Handler: d.Hook, Token: d.token, Health: d.healthJSON}
 
 	if err := d.Peers.Start(ctx); err != nil {
 		return fmt.Errorf("daemon: peers: %w", err)
@@ -281,6 +308,12 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.goRun(func() { d.Inventory.Run(ctx) })
 	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
+	if err := d.startMetrics(); err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	if err := d.startOTel(ctx); err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
 	// Last: from here on `rsap up` reports the daemon as up, so everything else is listening.
 	aln, err := listenAdmin(d.cfg.AdminSocket())
 	if err != nil {
@@ -320,6 +353,9 @@ func (d *Daemon) Close() {
 		}
 		if d.adminLn != nil {
 			_ = d.adminLn.Close()
+		}
+		if d.metricsSrv != nil {
+			_ = d.metricsSrv.Close()
 		}
 		d.wg.Wait()
 		if d.Mesh != nil {
@@ -396,14 +432,26 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	if st, err := os.Stat(cwd); cwd != "" && (err != nil || !st.IsDir()) {
 		cwd = "" // the caller's directory is gone or unreadable here: fall back to the work dir
 	}
+	// PRD-18: every spawn gets a trace ID and is counted on the machine that runs it.
+	trace := obs.NewTraceID()
+	done := obs.SpawnStarted(string(entity.LabelLocal))
+	a.d.tracer.Emit(obs.Event{Name: obs.SpanSpawnStart, TraceID: trace, Bytes: len(r.Task)})
 	res, err := a.d.Spawner.Spawn(ctx, spawn.Request{
 		Label: entity.LabelLocal, Alias: r.Alias, Prompt: r.Task,
 		Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
 		Parent: r.Parent, Wait: r.Wait,
 	})
 	if err != nil {
+		code := string(spawn.CodeOf(err))
+		if code == "" {
+			code = string(spawn.CodeSpawnFailed)
+		}
+		done(code)
+		a.d.tracer.Emit(obs.Event{Name: obs.SpanSpawnDone, TraceID: trace, Result: code})
 		return hook.SpawnResult{}, &codedErr{string(spawn.CodeOf(err)), err.Error()}
 	}
+	done("")
+	a.d.tracer.Emit(obs.Event{Name: obs.SpanSpawnDone, TraceID: trace, Entity: string(res.ID), Result: "ok"})
 	out := hook.SpawnResult{
 		Label: res.Label, Machine: a.d.cfg.Machine, Alias: res.Alias, ID: res.ID,
 		Model: res.Model, Agent: res.Agent, FirstReply: res.FirstReply, Status: entity.StatusIdle,
@@ -451,11 +499,14 @@ func parseClaudeVersion(out string) (string, error) {
 	return "", fmt.Errorf("no version number in `claude --version` output %q", strings.TrimSpace(out))
 }
 
-// forwardHandler lets peers.New be given its handler before the router exists.
+// forwardHandler lets peers.New be given its handler before the router exists. It also times
+// each line (rsap_router_latency_seconds) and traces lines for sessions on this machine (lines
+// for other machines are traced by the mesh from ingress on).
 type forwardHandler struct {
 	mu  sync.RWMutex
 	h   peers.Handler
 	log *slog.Logger
+	d   *Daemon
 }
 
 func (f *forwardHandler) set(h peers.Handler) { f.mu.Lock(); f.h = h; f.mu.Unlock() }
@@ -467,7 +518,11 @@ func (f *forwardHandler) Handle(ctx context.Context, dest string, line []byte) [
 	if h == nil {
 		return nil
 	}
+	t0 := time.Now()
 	res := h.Handle(ctx, dest, line)
+	if f.d != nil {
+		f.d.observeLine(t0, dest, line, res)
+	}
 	// Claude's own SendMessage treats any reply line on a peer socket as a failure: with a
 	// reply written it reports "Timed out sending" (W1 e2e, Claude Code 2.1.339), and with
 	// none it reports success. A session's real messaging socket never replies, so a peer

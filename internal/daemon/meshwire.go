@@ -88,6 +88,7 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 		if d.Mesh == nil {
 			return router.Unreachable, "mesh not started"
 		}
+		d.talkers.add(string(sender.ID))
 		res, detail := d.Mesh.Send(to.ID, sender.ID, line, hops)
 		return router.Code(res), detail
 	}
@@ -113,10 +114,11 @@ func (d *Daemon) buildMesh() error {
 		Machine: d.cfg.Machine, Spawner: d.Spawner, Registry: d.Registry, WorkRoot: d.cfg.WorkDir,
 		Inventory: d.inventoryLine,
 		Trust:     d.trustDir,
+		Tracer:    d.tracer,
 	})
 	cfg := mesh.Config{
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",
-		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log,
+		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log, Tracer: d.tracer,
 		Peers: peers, ListenAddr: listen, GrantsFile: d.cfg.GrantsFile(),
 		Revocations: func() []byte {
 			l := d.Identity.LoadRevocations()
@@ -156,7 +158,11 @@ func (d *Daemon) buildMesh() error {
 // deliverLocal hands a line that arrived from another machine to this machine's router, naming
 // the remote sender by entity ID, and reports the router's result code.
 func (d *Daemon) deliverLocal(ctx context.Context, to entity.ID, line []byte, env mesh.DeliverEnv) (string, string) {
+	t0 := time.Now()
 	out := d.Router.HandleEnv(ctx, string(to), line, router.Envelope{Hops: env.Hops, Sender: env.From})
+	d.routerLatency.Since(t0)
+	d.talkers.add(string(env.From))
+	d.talkers.add(string(to))
 	var r struct {
 		Result string `json:"result"`
 		Detail string `json:"detail"`
