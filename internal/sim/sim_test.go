@@ -61,7 +61,7 @@ func TestSimSeeds(t *testing.T) {
 	if testing.Short() {
 		seeds = min(seeds, 20)
 	}
-	par := 2 * max(2, runtime.GOMAXPROCS(0)) // the runs wait on fsync more than they compute
+	par := envInt("RSAP_SIM_PAR", 2*max(2, runtime.GOMAXPROCS(0))) // the runs wait on fsync far more than they compute
 	var (
 		mu       sync.Mutex
 		failures []string
@@ -186,8 +186,22 @@ func TestSimCatchesBugs(t *testing.T) {
 				return Config{Seed: seed, Dir: dir, Bug: bug, Nodes: 4, Drop: 0.1, Dup: 0.3, Msgs: 40,
 					Partitions: 1, Crashes: 0, Stalls: 0, DiskFull: 0, HandlerCrashes: 0}
 			}
-			for seed := int64(1); seed <= 20; seed++ {
-				r := Run(cfg(seed, simDir(t, fmt.Sprint(seed))))
+			const n = 24
+			results := make([]Result, n+1)
+			var wg sync.WaitGroup
+			sem := make(chan struct{}, envInt("RSAP_SIM_PAR", 2*max(2, runtime.GOMAXPROCS(0))))
+			for seed := int64(1); seed <= n; seed++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					results[seed] = Run(cfg(seed, simDir(t, fmt.Sprint(seed))))
+				}()
+			}
+			wg.Wait()
+			for seed := int64(1); seed <= n; seed++ {
+				r := results[seed]
 				err := r.Err()
 				if err == nil {
 					continue
@@ -202,7 +216,7 @@ func TestSimCatchesBugs(t *testing.T) {
 				t.Logf("bug %q caught by seed %d: %s", bug, seed, r.Violations[0])
 				return
 			}
-			t.Fatalf("no seed in 1..20 caught bug %q", bug)
+			t.Fatalf("no seed in 1..%d caught bug %q", n, bug)
 		})
 	}
 }

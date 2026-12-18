@@ -359,21 +359,13 @@ func (n *node) pump() {
 	if !n.up {
 		return
 	}
-	heads := map[string]spool.Message{}
-	var machines []string
+	var last string
 	for _, d := range n.sp.Dests() {
 		m, _, _ := d.Split()
-		if _, seen := heads[m]; seen || m == "" {
-			continue
+		if m == last || m == "" {
+			continue // Dests is sorted: the first destination of a machine holds its oldest pending head
 		}
-		p := n.sp.Pending(d, 1)
-		if len(p) == 0 {
-			continue
-		}
-		heads[m] = p[0]
-		machines = append(machines, m)
-	}
-	for _, m := range machines {
+		last = m
 		if n.inflight[m] != nil || w.now < n.retryAt[m] {
 			continue
 		}
@@ -381,7 +373,9 @@ func (n *node) pump() {
 		if t == nil || !w.linked[n.idx][t.idx] {
 			continue
 		}
-		n.deliver(t, heads[m])
+		if p := n.sp.Pending(d, 1); len(p) > 0 {
+			n.deliver(t, p[0])
+		}
 	}
 }
 
@@ -501,9 +495,11 @@ func mkLine(from, name, msgID, body string) []byte {
 
 // ---------------------------------------------------------------- registry (mesh.go, regrelay.go)
 
-func (n *node) own() []entity.Entity {
+func (n *node) own() []entity.Entity { return n.ownIn(n.reg.Snapshot()) }
+
+func (n *node) ownIn(snap *registry.Snapshot) []entity.Entity {
 	var out []entity.Entity
-	for _, e := range n.reg.Snapshot().All() {
+	for _, e := range snap.All() {
 		if e.Machine == n.name {
 			out = append(out, *e)
 		}
@@ -524,15 +520,22 @@ func (n *node) markDirty() {
 }
 
 func (n *node) broadcastRegistry() {
-	for _, o := range n.linkedPeers() {
-		n.sendRegistry(o)
+	peers := n.linkedPeers()
+	if len(peers) == 0 {
+		return
+	}
+	ents := n.own()
+	for _, o := range peers {
+		n.sendFrame(o, ents)
 	}
 }
 
-func (n *node) sendRegistry(o *node) {
+func (n *node) sendRegistry(o *node) { n.sendFrame(o, n.own()) }
+
+func (n *node) sendFrame(o *node, ents []entity.Entity) {
 	n.regSeq++
 	ver := [2]uint64{uint64(n.ep), n.regSeq}
-	ents, inc, from := n.own(), n.reg.Incarnation(), n.name
+	inc, from := n.reg.Incarnation(), n.name
 	n.w.send(n, o, "registry", func() { o.handleRegistry(from, ver, inc, ents) })
 }
 
@@ -551,11 +554,14 @@ func (n *node) handleRegistry(peer string, ver [2]uint64, inc uint64, ents []ent
 			in[i].Status = entity.StatusIdle
 		}
 	}
-	before := aliasesOf(n.own())
+	old := n.reg.Snapshot()
 	if c := n.reg.ReplaceMachineInc(peer, inc, in); len(c) > 0 {
 		n.w.trace("%s: alias conflict in frame from %s: %v", n.name, peer, c)
 	}
-	if after := aliasesOf(n.own()); after != before {
+	if cur := n.reg.Snapshot(); cur == old {
+		return // nothing changed (snapshots are copy-on-write)
+	}
+	if before, after := aliasesOf(n.ownIn(old)), aliasesOf(n.own()); after != before {
 		n.w.trace("%s: own aliases now %s", n.name, after)
 		n.save()
 		n.markDirty()
