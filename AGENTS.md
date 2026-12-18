@@ -41,7 +41,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `scripts/install.sh` | downloads a signed GitHub release binary, joins or creates a mesh, installs plugin and service |
 | `tests/*.sh` | installer, launcher and README-command tests (run in CI); `w1_*`/`w2_*` are live runs against a gateway |
 | `tools/loadtest` | load test: real daemons, sessions as threads of stub hosts, network shaper, S3 to S12 report; `benchgate` for CI |
-| `tools/` | `termshot.py` (terminal capture to PNG), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends) |
+| `tools/` | `termshot.py` (terminal capture to PNG), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends), `benchgate.sh` (the benchmark gate of CI and the release), `release-notes.sh` (a version's CHANGELOG section, the release notes) |
 | `spikes/` | Wave 0 experiments, own Go module |
 | `website/` | the marketing site: Next.js App Router, Tailwind v4, shadcn/ui and some CPNUI components; `src/lib/site-data.ts` holds the copy that must match the repository, and `src/lib/site.ts` the one place the domain is named |
 | `website-screenshots/` | renders of the site at desktop, tablet and phone widths, plus the generated social card |
@@ -52,7 +52,9 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 - Go stdlib plus pebble and `golang.org/x/*` only; static binaries (`CGO_ENABLED=0`).
 - Releases: push tag `vX.Y.Z` equal to `.claude-plugin/plugin.json`'s version. `release.yml` builds four targets on
   runners (never cross-compile locally), builds twice and compares (`-buildvcs=false` keeps that stable), signs
-  `SHA256SUMS` with cosign keyless, attaches an SBOM. A tag with a suffix (`-rc3`) is a pre-release, which
+  `SHA256SUMS` with cosign keyless, attaches an SBOM. It first runs the benchmark gate against the previous stable
+  tag and takes its notes from the version's `CHANGELOG.md` section (none: no release). `install-smoke.yml` then
+  installs the release with the README command on clean Linux and macOS runners. A tag with a suffix (`-rc3`) is a pre-release, which
   GitHub's `releases/latest` skips, so `install.sh` and `rsap upgrade` need `--version` to reach one; a plain
   `vX.Y.Z` tag is a stable release and becomes the latest.
 - CI actions are pinned to commit SHAs. `go.mod` pins a `toolchain` that govulncheck accepts: raise it when
@@ -100,7 +102,8 @@ it in a tracked file.
   3. Tag the merge commit on `main` as `v<version>` and push that tag to `origin`. Never move or force-push an
      existing tag.
   4. Check that `.github/workflows/release.yml` succeeds and publishes the GitHub release; investigate and report
-     any failure. The tag push triggers builds for Linux and macOS on amd64 and arm64.
+     any failure. The tag push triggers builds for Linux and macOS on amd64 and arm64. Then check that
+     `install-smoke.yml`, which follows it, passes on both runners.
 
 ### Progress log
 

@@ -5,6 +5,24 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+Wave 5: release and cutover.
+
+### Added
+- The release runs the benchmark gate against the previous stable release (more than 10% slower, or more
+  allocations, on a hot path stops the release), and its notes are the version's section of `CHANGELOG.md`; a
+  missing section stops it too (`tools/release-notes.sh`, `tools/benchgate.sh`, shared with CI's gate).
+- `install-smoke.yml`: the README's one-line install on clean GitHub-hosted Linux and macOS runners with Claude
+  Code from npm, after every release, weekly and on installer changes: `rsap status` green within 60 s, a second run
+  that changes no identity, and `rsap uninstall --purge`.
+
+### Fixed
+- Re-running the installer on a machine whose daemon runs failed at its last step (`rsap up`: already running, exit
+  3), so a re-run could not upgrade (P17-R6). It now restarts the daemon onto the new binary; sessions keep running.
+  Found by the new install smoke test.
+
+### Changed
+- `scripts/install.sh` is back under its 300-line budget (PRD-17).
+
 ## [2.2.0] - 2026-12-18
 
 Wave 4: hardening. Known gaps against PRD-19 (docs/PERFORMANCE.md): S6 throughput (6,082 msg/s), S10

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# RSAP installer: downloads the rsap binary from a GitHub release, verifies it,
-# installs it and sets up this machine.
+# RSAP installer: downloads, verifies and installs the rsap binary from a GitHub release, then sets
+# up this machine. Run with --help for the flags.
 #   curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh | bash -s -- --yes
-# Run with --help for the flags.
 set -euo pipefail
 
 REPO="${RSAP_REPO:-jymchng/remote-subagent-plugin}"
@@ -26,19 +25,16 @@ Usage: install.sh [options]
   --skip-claude-check      do not require `claude` on PATH
   -y, --yes                ask nothing, use defaults
 Environment: RSAP_REPO, RSAP_RELEASE_BASE, RSAP_HOME.
-On Linux the systemd user service gets a drop-in, rsap.service.d/10-hardening.conf:
-NoNewPrivileges, ProtectSystem=strict and a read-write allow-list (your home, /tmp,
-/var/tmp, the runtime dir, RSAP_HOME and every --project). Sessions the service starts
-cannot write anywhere else or use sudo: add paths to the drop-in, or use --no-harden.
+On Linux the systemd user service gets a sandbox, rsap.service.d/10-hardening.conf: sessions it
+starts can write only to your home, /tmp, /var/tmp, the runtime dir, RSAP_HOME and each --project,
+and cannot use sudo. Add paths to that drop-in, or use --no-harden.
 EOF
 }
 
 err() { printf 'install.sh: %s\n' "$*" >&2; }
 info() { printf '==> %s\n' "$*"; }
 die() { err "$*"; exit 1; }
-
 have_tty() { { : </dev/tty; } 2>/dev/null; }
-
 # ask VAR PROMPT DEFAULT: prompt on /dev/tty; without --yes or a tty use DEFAULT.
 ask() {
   local ans=""
@@ -88,14 +84,9 @@ write_hardening() {
     echo "# Written by RSAP's install.sh (PRD-22 P22-R5). To turn it off, delete this file and run"
     echo "# 'systemctl --user daemon-reload', or re-run the installer with --no-harden."
     echo "# Sessions the daemon starts inherit this sandbox: add the directories they must write to."
-    echo "[Service]"
-    echo "NoNewPrivileges=true"
-    echo "ProtectSystem=strict"
-    echo "ReadWritePaths=-%h -/tmp -/var/tmp -%t"
+    printf '%s\n' "[Service]" "NoNewPrivileges=true" "ProtectSystem=strict" "ReadWritePaths=-%h -/tmp -/var/tmp -%t"
     [ -z "$rw" ] || echo "ReadWritePaths=${rw# }"
-    echo "RestrictSUIDSGID=true"
-    echo "LockPersonality=true"
-    echo "RestrictRealtime=true"
+    printf '%s\n' "RestrictSUIDSGID=true" "LockPersonality=true" "RestrictRealtime=true"
   } > "$tmp" || { rm -f "$tmp"; return 1; }
   chmod 644 "$tmp" && mv -f "$tmp" "$dir/10-hardening.conf"
 }
@@ -274,7 +265,10 @@ main() {
     fi
     step "install service" "$RSAP" install-service
   fi
-  step "start rsap" "$RSAP" up
+  # A re-run finds the daemon running (exit 3): restart it so the new binary serves (P17-R6; sessions keep running).
+  local up_rc=0; info "start rsap"; "$RSAP" up </dev/null || up_rc=$?
+  if [ "$up_rc" = 3 ]; then step "restart rsap" "$RSAP" restart
+  elif [ "$up_rc" != 0 ]; then err "step 'start rsap' failed (exit $up_rc): $RSAP up"; exit "$up_rc"; fi
 
   # 7. summary
   echo
