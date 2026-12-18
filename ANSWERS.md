@@ -10,7 +10,9 @@ next; widen the tested Claude Code range to 2.1.352 after `rsap doctor --wire`.
 **Answer:** `rsap doctor --wire` passed every wire check against this machine's Claude Code (session files of
 2.1.351, binary 2.1.353); the tested range is now 2.1.332 to 2.1.352 (`discover.TestedMax`, with tests that fail on the
 old bound), AGENTS.md and PRD-16 say so. The soak criterion is recorded as accepted at 3 h. 2.3.0 is released from
-`dev` through `main` with tag `v2.3.0` (details in the next entry of `PROGRESS.md`). The PRD-16 commands come next.
+`dev` through `main` with tag `v2.3.0`, but that tag's release workflow failed on a flaky test, so nothing was
+published; tags are never moved, so the fix shipped as **2.3.1**, now the latest release (install smoke green on Linux
+and macOS; the website shows the new screenshots). The PRD-16 commands come next.
 
 ## 2026-12-18 19:40 CET
 
