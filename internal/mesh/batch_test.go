@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -165,5 +166,31 @@ func BenchmarkMeshDeliver1000(b *testing.B) {
 			}
 			b.ReportMetric(float64(n*b.N)/b.Elapsed().Seconds(), "msgs/s")
 		})
+	}
+}
+
+// A worker that has left must release its context. Workers start and exit with the traffic, and
+// an uncancelled child stays registered with the mesh's context: the 5.5 h soak (run
+// 50261614266) grew each daemon's heap by about 1 GB this way.
+func TestWorkerReleasesItsContext(t *testing.T) {
+	done := make(chan error, 16)
+	workerDoneHook = func(machine string, ctx context.Context) {
+		if machine == "beta" {
+			done <- ctx.Err()
+		}
+	}
+	t.Cleanup(func() { workerDoneHook = nil })
+	a, b, to, from := knownPair(t)
+	if res, _ := a.m.Send(to, from, line("one", "one"), 0); res != ResultQueued {
+		t.Fatal(res)
+	}
+	eventually(t, 5*time.Second, "delivered", func() bool { return len(b.lines()) == 1 })
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the worker for beta left with its context still live: it leaks")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker for beta never left")
 	}
 }

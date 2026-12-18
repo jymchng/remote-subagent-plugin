@@ -130,6 +130,13 @@ func (m *Mesh) senderLoop(ctx context.Context) {
 				mu.Lock()
 				delete(workers, mach)
 				mu.Unlock()
+				// Release wctx: an uncancelled child stays registered with the mesh's context
+				// for good. Workers come and go with the traffic, so the 5.5 h soak grew the
+				// heap by about 1 GB per daemon this way.
+				cancel()
+				if workerDoneHook != nil {
+					workerDoneHook(mach, wctx)
+				}
 				// A message spooled after the worker found nothing, but before it left the map,
 				// woke this loop while the worker still looked alive: look again now, or the
 				// message would wait for the next poll (a 1 s tail, docs/PERFORMANCE.md finding 2).
@@ -213,6 +220,10 @@ const (
 // workerExitHook, when set (tests only), runs after a machine worker returns and before it leaves
 // the worker table: the window in which a lost wake-up can happen.
 var workerExitHook func(machine string)
+
+// workerDoneHook, when set (tests only), runs when a machine worker has left the worker table,
+// with the context it ran under.
+var workerDoneHook func(machine string, ctx context.Context)
 
 // offerBatch is false only in tests that play a build from before deliver_batch.
 var offerBatch = true
