@@ -79,7 +79,7 @@ other), Claude Code 2.1.339, model `gpt-6-luna`. Each machine's foreground `clau
 > **Messaging between sessions was tested but not recorded.** `SendMessage` in both directions, replies across the
 > mesh, and a remote session writing a file at a foreground session's request were all exercised in that run and
 > read from terminal captures; only the spawning, the session lists and the mesh state were saved as screenshots.
-> Recorded runs of the messaging are planned for 2.1.0. Caveats of that run: the gateway rejected fields Claude Code
+> Recorded runs of the messaging are planned for a later release. Caveats of that run: the gateway rejected fields Claude Code
 > sends, so a small shim (`tools/stripproxy.py`) sat in front of it, and a reply sometimes needed several attempts (up
 > to five) because Claude Code's auto-mode safety check, which calls the same model, failed until the shim stripped
 > `stop_sequences`. Details: [prds/PARITY.md](prds/PARITY.md).

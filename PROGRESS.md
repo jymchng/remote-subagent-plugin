@@ -129,7 +129,7 @@ and `rsap spawn remote`. Verified against real Claude Code with two real daemons
 10k/s target), link CTRL latency under a saturated message class (p99 about 100 ms vs 20 ms), link throughput
 (82k one-way frames/s vs 200k/s). **Finding:** Claude Code drops cross-session messages that arrive faster
 than about 1/s (a plain session with no mesh kept 42 of 200), so delivery to the socket is all RSAP can
-guarantee. Not done: regenerated screenshots; wider messaging runs (2.1.0).
+guarantee. Not done: regenerated screenshots; wider messaging runs (a later release).
 
 ## What to do next
 

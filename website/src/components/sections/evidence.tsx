@@ -102,8 +102,8 @@ export function Evidence() {
               <span className="font-mono text-[13px] text-foreground/85">SendMessage</span> went
               both ways, replies crossed the mesh, and a remote session wrote a file at a
               foreground session&rsquo;s request; only spawning, the session lists and the mesh
-              state were saved as screenshots. Recorded runs of the messaging are planned for
-              2.1.0. The gateway in front of that run also rejected fields Claude Code sends, so a
+              state were saved as screenshots. Recorded runs of the messaging are planned for a
+              later release. The gateway in front of that run also rejected fields Claude Code sends, so a
               small shim sat in front of it, and a reply sometimes needed several attempts.
             </p>
           </div>

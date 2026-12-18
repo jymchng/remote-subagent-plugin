@@ -54,7 +54,7 @@ Any machine reaches any other. A joiner needs only one seed.
 - The run used a Messages-API gateway through `tools/stripproxy.py`, which takes `STRIP_API_KEY` so the key stays in
   the proxy's environment and not in any client config or log.
 - **Not covered live:** many messages, a real-daemon spawn through two relays, `revoke` then `join --replace`, and SWIM
-  probing; these are tested at package level. Wider messaging runs are planned for 2.1.0.
+  probing; these are tested at package level. Wider messaging runs are planned for a later release.
 
 ## Exit
 
