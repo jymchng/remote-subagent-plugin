@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/mesh"
 	"github.com/jymchng/remote-subagent-plugin/internal/pki"
+	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 )
 
