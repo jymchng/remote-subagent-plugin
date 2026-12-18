@@ -129,8 +129,8 @@ release), and installed both machines of the two-Codespace run. The release runs
 previous release and takes its notes from `CHANGELOG.md` (#28). Screenshots regenerated on Claude Code 2.1.352,
 messaging and the URL shortener (P20-R7) included ([PARITY.md](PARITY.md) section 3). Two bugs found and fixed: a
 re-run of the installer failed on a running daemon (#28), and a remote session could not answer a message in auto
-mode (#29). Not in this wave, though PRD-16 lists them: `rsap machines|resume|tail|alias|resolve|spool|config`,
-`completion` (P16-R9), and a confirmation for `mesh revoke` (P16-R10).
+mode (#29). The PRD-16 commands this wave left out (`rsap machines|resume|tail|alias|resolve|spool|config`,
+`completion`, the `mesh revoke` confirmation) were built after 2.3.1 (PRD-16, W6 implementation notes).
 
 ## Cross-wave rules
 

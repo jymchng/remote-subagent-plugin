@@ -5,6 +5,16 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
 
 ## Log
 
+### 2026-12-18 22:00 CET
+
+- **PRD-16 commands built** (branch `w6-cli-commands`): `rsap machines [--detail]`, `resolve`, `alias set|rm|ls`
+  (owner-only, reserved mesh-wide), `resume`, `tail` (new `Tracer.Subscribe`), `spool ls|stats|purge`, `config
+  show`, `completion bash|zsh|fish`; `mesh revoke` and `spool purge` ask (P16-R10). Tests: five daemon tests on
+  three real daemons, CLI tests on the real binary with fake sessions, completion kept equal to `Run` by a test;
+  seven mutants all killed. `go test` of cli, daemon, obs, audit and the revoke fault tests pass. README, website
+  (re-rendered), CHANGELOG, PRD-16 notes, WAVES updated.
+- **Next:** S6 (throughput) redesign.
+
 ### 2026-12-18 21:00 CET
 
 - **Released 2.3.1** (Wave 5): #31 (tested Claude Code range to 2.1.352, soak accepted at 3 h by the owner, 2.3.0) and

@@ -24,7 +24,7 @@ func TestRevokedCertificate(t *testing.T) {
 	if r := a.send(s.id, 1, 0); !r.acked() {
 		t.Fatalf("send before revoking: %+v", r)
 	}
-	a.must("mesh", "revoke", "c")
+	a.must("mesh", "revoke", "c", "--yes")
 	ms.waitLink("a", "c", "down", 10*time.Second)
 	ms.waitLink("b", "c", "down", 10*time.Second)
 	r := a.send(s.id, 2, 0)
@@ -80,7 +80,7 @@ func TestExpiredCertificate(t *testing.T) {
 		t.Fatal("a accepted a link from b's expired certificate")
 	}
 
-	a.must("mesh", "revoke", "b")
+	a.must("mesh", "revoke", "b", "--yes")
 	tok := strings.TrimSpace(a.must("mesh", "token", "--host", a.listen, "--replace", "b"))
 	b.signal(syscall.SIGTERM)
 	b.must("mesh", "join", tok, "--name", "b", "--listen", b.listen, "--replace")

@@ -119,6 +119,36 @@ Built in `internal/cli` (`cmds.go`, `doctor.go`, `doctor_hooks.go`) and `interna
   7 refused (foreground session, no confirmation), 8 timeout, 1 anything else. `--json`
   errors carry the stable `code`.
 
+## W6 implementation notes
+
+Built after 2.3.1: admin ops in `internal/daemon/adminops.go`, commands in `internal/cli/opscmds.go` and
+`completion.go`, tests in `adminops_test.go` (three real daemons) and `opscmds_test.go` (the real binary).
+
+- `rsap machines [--detail] [--json]`: one row per member: free and total RAM and disk, load, sessions
+  busy/idle/other (counted from the shared registry, so they match `rsap ls`), tags. `--detail` adds effective CPUs,
+  CPU use, load 1/5/15, OS and arch, Claude version and SWIM round-trip time. A member whose inventory has not
+  arrived yet is listed as such.
+- `rsap resolve <addr> [--json]`: the session an address leads to (ID, alias, machine, label, role, status, `uds:`
+  address, whether it is local), or broadcast and `@machine:` targets. Not found exits 6.
+- `rsap alias ls|set <addr> <alias>|rm <addr> [--json]`: only the machine that owns a session changes its alias
+  (another exits 7 and names the owner). A new alias is validated like `--name` (exit 2), refused when a registry
+  holds it, and reserved through the same mesh-wide quorum as a spawn (P07-R4); the registry change then reaches
+  every member. Recorded as `alias_set` in the audit trail. The Claude session's own `--name` is not changed.
+- `rsap resume <addr> [message] [--json]`: a stopped background session is sent the message (default: a note that
+  it was resumed); the router's waker on its owner runs `claude --bg --resume` (P11-R7). A session that is not
+  stopped is left alone (exit 0); a foreground session exits 7.
+- `rsap tail [<addr>] [-n N] [--json]`: streams the span events of `Tracer` (ingress, spooled, link_sent,
+  owner_recv, delivered, acked, spawn_start, spawn_done) from `Tracer.Subscribe`, a non-blocking watcher list (a
+  slow watcher loses events, the emitter never waits). Only metadata: IDs, peers, results and sizes, never a line.
+- `rsap spool ls|stats [--json]`, `rsap spool purge (<addr>|--all) [--yes] [--json]`: the durable queue of
+  messages for other machines. Outside a mesh there is none (exit 5). Purge first counts (a dry run), then asks
+  (P16-R10), then drops; a session that is gone can still be named by its ID. Recorded as `spool_purge`.
+- `rsap config show [--json]`: every environment setting the daemon and CLI read, its value and its source
+  (env, file or default), plus `claude-settings.json` and `mesh.json`. There is no `config.toml` yet (P16-R4).
+- `rsap completion bash|zsh|fish` (P16-R9), generated from one command table that a test keeps equal to `Run`.
+- `rsap mesh revoke` asks like `stop` (P16-R10); `unrevoke` only lifts a block and does not ask.
+- Exit codes added: 5 not in a mesh (spool); 7 also for `not_owner` and a missing confirmation.
+
 ## Risks
 
 - Large CLI surface. The e2e covers each command at least once.

@@ -108,8 +108,12 @@ type adminRequest struct {
 	Tags    []string `json:"tags"`
 	Exclude []string `json:"exclude"`
 
-	// stop
+	// stop, spool purge
 	DryRun bool `json:"dry_run"` // resolve and check only
+
+	// alias, spool: the subcommand; spool purge --all
+	Sub string `json:"sub"`
+	All bool   `json:"all"`
 
 	// observability: log-level, trace, pprof
 	Level   string  `json:"level"`
@@ -162,6 +166,18 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.meshStatus())
 	case "stop":
 		reply(c, d.stop(ctx, req.To, req.DryRun))
+	case "machines":
+		reply(c, d.machines())
+	case "resolve":
+		reply(c, d.resolveOp(req.To))
+	case "alias":
+		reply(c, d.aliasOp(ctx, req))
+	case "resume":
+		reply(c, d.resumeOp(ctx, req.To, req.Text))
+	case "tail":
+		d.tailOp(ctx, c, req.To)
+	case "spool":
+		reply(c, d.spoolOp(req))
 	case "metrics":
 		reply(c, map[string]string{"text": string(d.MetricsText())})
 	case "health":

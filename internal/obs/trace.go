@@ -79,6 +79,55 @@ type Tracer struct {
 	full bool
 
 	sink atomic.Pointer[func(Event)] // optional exporter (OTLP), called after the ring
+
+	subMu sync.Mutex
+	subs  atomic.Pointer[[]chan Event] // `rsap tail` watchers; nil when there are none
+}
+
+// SubscriberCount is the number of watchers (for tests and `rsap status`).
+func (t *Tracer) SubscriberCount() int {
+	if p := t.subs.Load(); p != nil {
+		return len(*p)
+	}
+	return 0
+}
+
+// Subscribe returns a channel that receives every event emitted from now on, until cancel is
+// called. A watcher that falls behind loses events (the send never blocks the emitter); buf is
+// the channel's capacity. This is what `rsap tail` reads (PRD-16).
+func (t *Tracer) Subscribe(buf int) (<-chan Event, func()) {
+	if buf <= 0 {
+		buf = 256
+	}
+	c := make(chan Event, buf)
+	t.subMu.Lock()
+	var cur []chan Event
+	if p := t.subs.Load(); p != nil {
+		cur = *p
+	}
+	next := append(append([]chan Event(nil), cur...), c)
+	t.subs.Store(&next)
+	t.subMu.Unlock()
+	var once sync.Once
+	return c, func() {
+		once.Do(func() {
+			t.subMu.Lock()
+			defer t.subMu.Unlock()
+			var keep []chan Event
+			if p := t.subs.Load(); p != nil {
+				for _, x := range *p {
+					if x != c {
+						keep = append(keep, x)
+					}
+				}
+			}
+			if len(keep) == 0 {
+				t.subs.Store(nil)
+			} else {
+				t.subs.Store(&keep)
+			}
+		})
+	}
 }
 
 // SetSink sends every recorded event to f as well (nil: stop). f must not block.
@@ -125,6 +174,14 @@ func (t *Tracer) EmitAt(now time.Time, ev Event) {
 	t.mu.Unlock()
 	if f := t.sink.Load(); f != nil {
 		(*f)(ev)
+	}
+	if p := t.subs.Load(); p != nil {
+		for _, c := range *p {
+			select {
+			case c <- ev:
+			default: // a slow watcher loses events, the emitter never waits
+			}
+		}
 	}
 	lvl := slog.LevelDebug
 	if ev.Name == SpanSpawnStart || ev.Name == SpanSpawnDone || (ev.Result != "" && ev.Result != "delivered" && ev.Result != "queued" && ev.Result != "ok") {
