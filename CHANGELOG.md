@@ -52,6 +52,11 @@ Wave 4: hardening.
   cause of the p99 near 1 s at light load).
 - Router: a sender's first message is found through a socket-path index instead of a registry scan (53.8 ms to
   microseconds at 10,000 sessions).
+- Discovery: driven by inotify on the sessions directory (polling elsewhere), with a cheap pid check every 5 s and a
+  full re-verify every 60 s, instead of probing every session on every tick (idle CPU, S10).
+- Start: reconcile with `claude agents` and the first discovery scan run beside the start, and ready waits for them
+  at most 500 ms (start time, S11). The daemon logs how long each start phase took.
+- Registry: lookup latency is sampled off the message path (S7).
 
 ### Fixed (security)
 - A token holder could join under a name already in use, the founder's included (S-1).
@@ -67,6 +72,8 @@ Wave 4: hardening.
   refused as `unreachable`.
 - The line parser let a number that is not JSON through, and read invalid UTF-8 in `from` differently from Claude
   Code (found by fuzzing).
+- The nightly load test starved its 4-vCPU runner until the runner lost contact with GitHub, so nothing was
+  reported; it now runs at the documented Codespace scale under `nice`.
 - The alias-rename notice reached the session as escaped text instead of a cross-session message (S-14), and a peer
   socket wrote an error line for an oversize line (S-15).
 
