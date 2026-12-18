@@ -79,6 +79,7 @@ run --yes --version v1.2.3 --prefix "$PFX" --name Box_1 --project "$CASE/proj" -
 check "success: exit 0" test "$RC" = 0 || bad "output" "$OUT"
 check "success: binary installed executable" test -x "$BIN"
 check "success: mode 755" test "$(stat -c %a "$BIN")" = 755
+check "success: RSAP_HOME is private (700)" test "$(stat -c %a "$RSAP_HOME")" = 700
 expected="trust $CASE/proj $RSAP_HOME/work
 mesh init --name box-1 --listen :9443
 install-plugin
@@ -184,6 +185,39 @@ OUT=$(cat "$INSTALL" | PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w bash -s
 new_case piped2
 OUT=$(cat "$INSTALL" | PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w bash -s -- --version v1.2.3 --prefix "$PFX" 2>&1); RC=$?
 [ "$RC" = 0 ] && contains "$OUT" "no terminal to ask on" && ok "piped without --yes: uses defaults, says so" || bad "piped2 rc=$RC" "$OUT"
+
+# 12. service sandbox (PRD-22 P22-R5) ----------------------------------------------------------
+new_case harden; mkdir -p "$CASE/my proj%1"
+run --yes --version v1.2.3 --prefix "$PFX" --name a --project "$CASE/my proj%1"
+DROPIN="$HOME/.config/systemd/user/rsap.service.d/10-hardening.conf"
+if [ "$RC" = 0 ] && [ -f "$DROPIN" ]; then ok "harden: linux service gets the systemd drop-in"; else bad "harden rc=$RC" "$OUT"; fi
+D="$(cat "$DROPIN" 2>/dev/null)"
+for want in "[Service]" "NoNewPrivileges=true" "ProtectSystem=strict" "ReadWritePaths=-%h -/tmp -/var/tmp -%t" \
+  "\"-$RSAP_HOME\"" "\"-$CASE/my proj%%1\"" "\"-$RSAP_HOME/work\""; do
+  contains "$D" "$want" && ok "harden: drop-in has $want" || bad "harden: drop-in lacks $want" "$D"
+done
+[ "$(stat -c %a "$DROPIN" 2>/dev/null)" = 644 ] && ok "harden: drop-in mode 644" || bad "drop-in mode"
+compgen -G "$(dirname "$DROPIN")/.10-hardening.*" >/dev/null && bad "harden: temp file left" || ok "harden: no temp file left"
+grep -q '^install-service$' "$FAKE_LOG" && ok "harden: install-service still runs" || bad "install-service missing" "$(log)"
+if command -v systemd-analyze >/dev/null 2>&1; then
+  mkdir -p "$CASE/unit/rsap.service.d"
+  printf '[Unit]\nDescription=t\n[Service]\nExecStart=/bin/true\n' > "$CASE/unit/rsap.service"
+  cp "$DROPIN" "$CASE/unit/rsap.service.d/"
+  V=$(systemd-analyze verify --man=no "$CASE/unit/rsap.service" 2>&1); VRC=$?
+  if [ "$VRC" = 0 ] && ! grep -q "10-hardening.conf" <<<"$V"; then ok "harden: systemd-analyze verify accepts the drop-in"; else bad "systemd-analyze verify" "$V"; fi
+fi
+run --yes --version v1.2.3 --prefix "$PFX" --name a --no-harden
+[ "$RC" = 0 ] && [ ! -e "$DROPIN" ] && contains "$OUT" "removed the service sandbox" && ok "--no-harden: removes the drop-in" || bad "no-harden rc=$RC" "$OUT"
+new_case harden-nosvc
+run --yes --version v1.2.3 --prefix "$PFX" --name a --no-service
+[ "$RC" = 0 ] && [ ! -e "$HOME/.config/systemd/user/rsap.service.d" ] && ok "harden: no service, no drop-in" || bad "nosvc rc=$RC" "$OUT"
+new_case harden-mac; export RSAP_UNAME_S=Darwin RSAP_UNAME_M=arm64
+build_mac() { local v=1.2.3; cp "$REL/rsap_${v}_linux_amd64" "$REL/rsap_${v}_darwin_arm64"; ( cd "$REL" && sha256sum rsap_${v}_linux_amd64 rsap_${v}_linux_arm64 rsap_${v}_darwin_arm64 > SHA256SUMS ); }
+build_mac
+run --yes --version v1.2.3 --prefix "$PFX" --name a
+[ "$RC" = 0 ] && [ ! -e "$HOME/.config/systemd" ] && ok "harden: macOS writes no systemd drop-in" || bad "mac rc=$RC" "$OUT"
+rm -f "$REL"/rsap_1.2.3_darwin_*; build_release 1.2.3
+export RSAP_UNAME_S=Linux RSAP_UNAME_M=x86_64
 
 echo
 echo "passed: $pass  failed: $fail"

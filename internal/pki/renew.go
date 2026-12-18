@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 )
 
 // Certificate renewal (PRD-04 P04-R5). Once 2/3 of its certificate's lifetime has passed, a machine
@@ -66,7 +68,12 @@ func (i *Identity) RenewRequest() ([]byte, error) {
 // HandleRenew runs on the signer. The presented certificate must be a valid, unrevoked certificate
 // of this mesh that is due for renewal, and the CSR must be signed with its key.
 func (m *Mesh) HandleRenew(body []byte) ([]byte, error) {
-	no := func(why string) ([]byte, error) { return nil, fmt.Errorf("%w: %s", ErrRenewRejected, why) }
+	machine := ""
+	no := func(why string) ([]byte, error) {
+		_ = audit.For(m.dir).Record(audit.Event{Op: audit.OpRenew, Result: audit.ResultRefused, Machine: m.Self.Machine,
+			ActorMachine: machine, Target: machine, Detail: why})
+		return nil, fmt.Errorf("%w: %s", ErrRenewRejected, why)
+	}
 	var req renewRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return no("malformed request")
@@ -76,7 +83,7 @@ func (m *Mesh) HandleRenew(body []byte) ([]byte, error) {
 		return no("malformed certificate")
 	}
 	now := m.now()
-	machine, err := verifyMeshPeer([]*x509.Certificate{old}, m.Self.pool(), m.meshID, "", x509.ExtKeyUsageClientAuth, now)
+	machine, err = verifyMeshPeer([]*x509.Certificate{old}, m.Self.pool(), m.meshID, "", x509.ExtKeyUsageClientAuth, now)
 	if err != nil {
 		return no(err.Error())
 	}
@@ -119,6 +126,8 @@ func (m *Mesh) HandleRenew(body []byte) ([]byte, error) {
 	if revoked() {
 		return no("revoked")
 	}
+	_ = audit.For(m.dir).Record(audit.Event{Op: audit.OpRenew, Machine: m.Self.Machine, ActorMachine: machine, Target: machine,
+		Serials: []string{SerialHex(old.SerialNumber), SerialHex(c.SerialNumber)}})
 	return json.Marshal(renewResponse{Cert: der})
 }
 

@@ -20,11 +20,16 @@ Usage: install.sh [options]
   --host ADDR              address other machines reach this one at (for the next-machine command)
   --project DIR            trust DIR for background sessions (repeatable)
   --no-service             do not install the background service
+  --no-harden              install the service without the systemd sandbox (see below)
   --no-plugin              do not install the Claude Code plugin
   --no-verify-signature    skip the cosign check of SHA256SUMS
   --skip-claude-check      do not require `claude` on PATH
   -y, --yes                ask nothing, use defaults
 Environment: RSAP_REPO, RSAP_RELEASE_BASE, RSAP_HOME.
+On Linux the systemd user service gets a drop-in, rsap.service.d/10-hardening.conf:
+NoNewPrivileges, ProtectSystem=strict and a read-write allow-list (your home, /tmp,
+/var/tmp, the runtime dir, RSAP_HOME and every --project). Sessions the service starts
+cannot write anywhere else or use sudo: add paths to the drop-in, or use --no-harden.
 EOF
 }
 
@@ -65,6 +70,36 @@ sha256_of() {
   else die "need sha256sum or shasum to verify the download"; fi
 }
 
+# systemd_quote PATH: one quoted ReadWritePaths= word; the leading "-" ignores a missing path.
+systemd_quote() {
+  local p="$1"
+  p=${p//\\/\\\\}; p=${p//\"/\\\"}; p=${p//%/%%}
+  printf '"-%s"' "$p"
+}
+
+# write_hardening DIR PATH...: the systemd drop-in that sandboxes the user service (PRD-22 P22-R5).
+write_hardening() {
+  local dir="$1" rw="" p tmp
+  shift
+  for p in "$@"; do rw="$rw $(systemd_quote "$p")"; done
+  mkdir -p "$dir" || return 1
+  tmp=$(mktemp "$dir/.10-hardening.XXXXXX") || return 1
+  {
+    echo "# Written by RSAP's install.sh (PRD-22 P22-R5). To turn it off, delete this file and run"
+    echo "# 'systemctl --user daemon-reload', or re-run the installer with --no-harden."
+    echo "# Sessions the daemon starts inherit this sandbox: add the directories they must write to."
+    echo "[Service]"
+    echo "NoNewPrivileges=true"
+    echo "ProtectSystem=strict"
+    echo "ReadWritePaths=-%h -/tmp -/var/tmp -%t"
+    [ -z "$rw" ] || echo "ReadWritePaths=${rw# }"
+    echo "RestrictSUIDSGID=true"
+    echo "LockPersonality=true"
+    echo "RestrictRealtime=true"
+  } > "$tmp" || { rm -f "$tmp"; return 1; }
+  chmod 644 "$tmp" && mv -f "$tmp" "$dir/10-hardening.conf"
+}
+
 # step NAME CMD...: run a setup step; name it and stop if it fails.
 step() {
   local name="$1" rc=0
@@ -76,7 +111,7 @@ step() {
 
 main() {
   local VERSION=latest PREFIX="${PREFIX:-$HOME/.local}" NAME="" TOKEN="" LISTEN="" HOST=""
-  local NO_SERVICE=0 NO_PLUGIN=0 VERIFY=1 CLAUDE_CHECK=1 YES=0
+  local NO_SERVICE=0 NO_PLUGIN=0 VERIFY=1 CLAUDE_CHECK=1 YES=0 HARDEN=1
   local PROJECTS=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -94,6 +129,7 @@ main() {
         esac
         shift 2 ;;
       --no-service) NO_SERVICE=1; shift ;;
+      --no-harden) HARDEN=0; shift ;;
       --no-plugin) NO_PLUGIN=1; shift ;;
       --no-verify-signature) VERIFY=0; shift ;;
       --skip-claude-check) CLAUDE_CHECK=0; shift ;;
@@ -210,6 +246,8 @@ main() {
       trust_dirs+=("$(cd "$p" && pwd)")
     done
   fi
+  # the home holds keys, the spool and the audit trail: private before anything is written in it
+  mkdir -p "$RSAP_HOME" && chmod 700 "$RSAP_HOME" || die "cannot create $RSAP_HOME"
   mkdir -p "$RSAP_HOME/work"
   trust_dirs+=("$RSAP_HOME/work")
   step "trust project directories" "$RSAP" trust "${trust_dirs[@]}"
@@ -225,7 +263,17 @@ main() {
     info "mesh identity already exists in $RSAP_HOME: leaving it alone"
   fi
   if [ "$NO_PLUGIN" = 0 ]; then step "install Claude Code plugin" "$RSAP" install-plugin; fi
-  if [ "$NO_SERVICE" = 0 ]; then step "install service" "$RSAP" install-service; fi
+  if [ "$NO_SERVICE" = 0 ]; then
+    # the drop-in goes first, so the daemon-reload that install-service runs picks it up
+    local dropin="$HOME/.config/systemd/user/rsap.service.d"
+    if [ "$os" = linux ] && [ "$HARDEN" = 1 ]; then
+      step "harden service (systemd sandbox)" write_hardening "$dropin" "$RSAP_HOME" "${trust_dirs[@]}"
+    elif [ "$os" = linux ] && [ -f "$dropin/10-hardening.conf" ]; then
+      rm -f "$dropin/10-hardening.conf"
+      info "removed the service sandbox (--no-harden)"
+    fi
+    step "install service" "$RSAP" install-service
+  fi
   step "start rsap" "$RSAP" up
 
   # 7. summary
