@@ -119,6 +119,9 @@ cite them by name (for example `REQUIREMENTS.md #14`).
 
 ### Answers to the owner
 
+- **Never ask the owner a question unless the owner asks for one** (owner instruction, 2026-12-19). Decide from the
+  rules, the PRDs and sensible defaults, say what you decided in the report, and carry on.
+
 - Every answer to the owner goes both in the chat and in `ANSWERS.md` (private) at the repository root of the
   owner's checkout. Add a new entry at the top with the date and time, the owner's question (quoted or briefly
   restated), and the answer as given in the chat. It is not committed.
