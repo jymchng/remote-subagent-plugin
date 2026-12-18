@@ -766,7 +766,9 @@ func (o *orch) drive(hosts []*machine, rate, seconds float64, target string, dur
 // idle is S10: every daemon's RSS and CPU with the whole mesh's sessions registered and no load.
 func (o *orch) idle() error {
 	time.Sleep(5 * time.Second)
+	o.signalDaemons(syscall.SIGUSR1) // a CPU profile of the idle window alone
 	fp := o.sampleDaemons(20 * time.Second)
+	o.signalDaemons(syscall.SIGUSR1)
 	o.result("idle", map[string]any{"entities_per_registry": o.cfg.Machines * o.cfg.Sessions, "footprint": fp})
 	return nil
 }
@@ -1082,4 +1084,12 @@ func lastReadyLine(path string) string {
 		}
 	}
 	return ""
+}
+
+func (o *orch) signalDaemons(sig syscall.Signal) {
+	for _, m := range o.ms {
+		if m.daemon != nil && m.daemon.Process != nil {
+			_ = m.daemon.Process.Signal(sig)
+		}
+	}
 }
