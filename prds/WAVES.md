@@ -99,6 +99,16 @@ Prove it holds under load and failure.
 **Exit:** all SLOs met in a recorded run. Simulation passes 10,000 seeds. 24 h soak is
 flat. No finding of high severity open.
 
+**Status (2026-12-18):** the work is merged into `dev`; the exit is not met in full.
+
+- Simulation passes 10,000 seeds: **met** ([WAVE4-sim.md](WAVE4-sim.md)).
+- No finding of high severity open: **met**; S-1, S-2 and S-4 are fixed ([WAVE4-security.md](WAVE4-security.md)).
+- All SLOs met in a recorded run: **not met.** S3 (tail latency), S6 (throughput), S10 (idle CPU) and S11 at
+  10,000 entities miss; S5 (50 machines) is not shown. The causes and fixes are named in
+  [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md): chiefly one message in flight per machine pair.
+- 24 h soak flat: **not run.** GitHub-hosted jobs stop at 6 h; a 5.5 h soak was started on the perf branch. A 24 h
+  run needs a self-hosted runner (owner decision).
+
 ## Wave 5: Release and cutover
 
 | Work | PRD |
