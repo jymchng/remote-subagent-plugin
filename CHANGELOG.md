@@ -5,6 +5,11 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-18
+
+Wave 3: the mesh. Upgrade every machine of a 2.0.0 mesh, the founder included, before its certificates expire
+(90 days after they were issued): 2.0.0 does not renew them.
+
 ### Added (certificates)
 - **Automatic certificate renewal (P04-R5).** Machine certificates last 90 days and nothing replaced them, so a mesh
   stopped linking 90 days after it was made. The daemon now renews its own certificate after 60 days: the founder
