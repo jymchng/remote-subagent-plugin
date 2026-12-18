@@ -205,10 +205,20 @@ func (m *Mesh) deliverOne(ctx context.Context, c *link.Conn, msg spool.Message) 
 	if m.cfg.Tracer != nil {
 		trace = m.traces.get(msg.MsgID)
 	}
-	body, err := json.Marshal(deliverFrame{Deliver: meshproto.Deliver{
+	d := meshproto.Deliver{
 		MsgID: msg.MsgID, Seq: msg.Seq, From: msg.From, To: msg.Dest, Hops: msg.Hops,
 		Line: msg.Line, Origin: m.cfg.Machine,
-	}, Trace: trace})
+	}
+	if c.Peer().Machine != machineOf(msg.Dest) && m.cfg.SignFrame != nil {
+		// through a relay: sign, so the owner can tell this machine sent it (S-4). The trace ID
+		// is observability metadata outside the signed bytes, like Hops.
+		sig, cert, err := m.cfg.SignFrame(d.SignedBytes())
+		if err != nil {
+			return false
+		}
+		d.Sig, d.Cert = sig, cert
+	}
+	body, err := json.Marshal(deliverFrame{Deliver: d, Trace: trace})
 	if err != nil {
 		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID) // cannot ever be sent
 		m.traces.done(msg.MsgID)
@@ -294,8 +304,19 @@ func (m *Mesh) handleDeliver(peer string) link.Handler {
 		if machineOf(d.From) != origin { // a machine can only send as one of its own entities
 			return nil, coded("forbidden", "deliver from "+string(d.From)+" claims origin "+origin)
 		}
-		if origin != peer && !m.knownMachine(origin) { // relayed: the relay speaks for a machine we know
-			return nil, coded("forbidden", "deliver relayed by "+peer+" for unknown origin "+origin)
+		if m.IsRevoked(origin) {
+			return nil, coded("forbidden", "deliver from revoked machine "+origin)
+		}
+		if origin != peer { // relayed: only the origin's own signature proves who sent it (S-4)
+			if !m.knownMachine(origin) {
+				return nil, coded("forbidden", "deliver relayed by "+peer+" for unknown origin "+origin)
+			}
+			if m.cfg.VerifyFrame == nil {
+				return nil, coded("forbidden", "relayed deliver refused: no way to verify origin "+origin)
+			}
+			if err := m.cfg.VerifyFrame(origin, d.SignedBytes(), d.Sig, d.Cert); err != nil {
+				return nil, coded("forbidden", "deliver relayed by "+peer+" is not signed by "+origin+": "+err.Error())
+			}
 		}
 		if machineOf(d.To) != m.cfg.Machine {
 			return m.relay(ctx, peer, d)

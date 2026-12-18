@@ -430,8 +430,14 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	if env.Sender != "" {
 		if e, ok := r.cfg.Registry.Get(env.Sender); ok {
 			sender = *e
+		} else if m, _, ok := env.Sender.Split(); ok && m != r.cfg.Machine {
+			// Not in this registry (not synced yet, or an ext sender, which is never replicated):
+			// name it by the ID the mesh vouched for. Never guess it from the line's from path: the
+			// remote writer controls that path, and it may name a LOCAL session's socket (threat
+			// review S-2).
+			sender = entity.Entity{ID: env.Sender, Machine: m, Role: entity.RoleExt, Status: entity.StatusIdle}
 		} else {
-			sender, code, detail = r.senderFor(from)
+			code, detail = Malformed, "bad sender id "+string(env.Sender)
 		}
 	} else {
 		sender, code, detail = r.senderFor(from)
