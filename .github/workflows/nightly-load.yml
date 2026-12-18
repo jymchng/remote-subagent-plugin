@@ -59,13 +59,17 @@ jobs:
         run: |
           go test -run '^$' -bench '^BenchmarkLookupP99$' -benchmem ./internal/registry | tee "$RUNNER_TEMP/bench.txt"
           go test -run '^$' -bench '^(BenchmarkSpoolAppend1024|BenchmarkFsync)$' -benchtime 20000x -benchmem ./internal/spool | tee -a "$RUNNER_TEMP/bench.txt"
+      # The scale of docs/PERFORMANCE.md's Codespace column (4 vCPU, 16 GiB, the same size as
+      # this runner). 10 machines, 1,000 sessions and 20,000 msg/s starved the runner until it
+      # lost contact with GitHub (run 50261629633), so nothing was reported. Under nice, the
+      # runner's own agent keeps the CPU it needs.
       - name: load test (S4-S6 at the runner's scale, all scenarios)
         run: |
           ulimit -n 1048576 || ulimit -n "$(ulimit -Hn)"
-          "$RUNNER_TEMP/loadtest" run -machines 10 -sessions 1000 \
+          nice -n 10 "$RUNNER_TEMP/loadtest" run -machines 5 -sessions 200 \
             -scenarios idle,startup,latency,fanin,chatter,spawn,churn,partition \
-            -seconds 60 -rate 20000 -fanin-rate 5000 -spawn-rate 50 -latency-rate 50 \
-            -rtt 2ms -jitter 500us -loss 0.001 -split 60 \
+            -seconds 30 -rate 2000 -fanin-rate 1000 -spawn-rate 20 -latency-rate 50 \
+            -rtt 2ms -jitter 500us -loss 0.001 -split 30 \
             -work "$RUNNER_TEMP/lt" -out "$RUNNER_TEMP/out"
       - name: report
         if: always()
@@ -121,7 +125,7 @@ jobs:
             echo "GitHub-hosted runners stop a job at 6 h: soak capped at 5.5 h (asked: $h h)" | tee -a "$GITHUB_STEP_SUMMARY"
             h=5.5
           fi
-          "$RUNNER_TEMP/loadtest" run -machines 5 -sessions 200 -scenarios soak \
+          nice -n 10 "$RUNNER_TEMP/loadtest" run -machines 5 -sessions 200 -scenarios soak \
             -soak-hours "$h" -soak-rate "$RATE" -soak-every 1m \
             -work "$RUNNER_TEMP/lt" -out "$RUNNER_TEMP/out"
       - name: verdict
