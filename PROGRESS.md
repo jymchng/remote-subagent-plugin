@@ -5,6 +5,17 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
 
 ## Log
 
+### 2026-12-18 21:00 CET
+
+- **Released 2.3.1** (Wave 5): #31 (tested Claude Code range to 2.1.352, soak accepted at 3 h by the owner, 2.3.0) and
+  #32 (`dev` → `main`) were tagged `v2.3.0`, whose release workflow failed in verify on a flaky test
+  (`TestAliasQuorumMajority` asked during the alias conflict it creates); nothing was published and the tag stays. #33
+  fixed the test and set 2.3.1, #34 merged `dev` into `main` (`e63203a`), tag `v2.3.1`: release run 50371315978
+  passed (gate against v2.3.0, tests, four builds, cosign, SBOM), 8 assets, the latest stable release, notes from
+  the CHANGELOG. The install smoke that follows it passed on Linux and macOS (2 s each). The website serves the new
+  screenshots.
+- **Next:** the PRD-16 commands not built yet (owner: build them next), then S6.
+
 ### 2026-12-18 19:40 CET
 
 - **Landed in `dev`:** #28 (release gate against the previous release, notes from `CHANGELOG.md`,
