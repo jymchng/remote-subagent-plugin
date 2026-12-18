@@ -57,6 +57,7 @@ const (
 	KindRegistryPart  = "registry_part"  // ClassReg, one-way: the buckets of a registry frame that differ from the copy the receiver holds
 	KindRegistryRelay = "registry_relay" // ClassReg, one-way: another machine's registry frame, passed on by a common neighbour
 	KindDeliver       = "deliver"        // ClassMsg,  request/reply: one message line for an entity on the receiver
+	KindDeliverBatch  = "deliver_batch"  // ClassMsg,  request/reply: messages for entities on the receiver, applied in order (P19, S6)
 	KindSpawn         = "spawn"          // ClassRPC,  request/reply
 	KindStop          = "stop"           // ClassRPC,  request/reply
 	KindInventory     = "inventory"      // ClassRPC,  request/reply
@@ -137,6 +138,13 @@ type DeliverReply struct {
 	Result string `json:"result"`
 	Detail string `json:"detail,omitempty"`
 	Dup    bool   `json:"dup,omitempty"` // true when the receiver had already delivered this msg_id
+}
+
+// DeliverBatchReply answers a deliver_batch: one result per message, in the request's order. The
+// receiver stops at the first message that did not finish (neither delivered nor unknown
+// destination), so Results may be shorter than the request; the rest were not attempted.
+type DeliverBatchReply struct {
+	Results []DeliverReply `json:"results"`
 }
 
 // SpawnRequest asks the receiver to start a session on its machine (PRD-13 P13-R7).
