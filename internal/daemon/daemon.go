@@ -47,6 +47,10 @@ type Config struct {
 	Tags []string // operator tags of this machine; they ride in its inventory (`--tag`, `--machine auto`)
 
 	MaxEntities int // refuse spawns once the registry holds this many sessions; 0 = spawn.DefaultMaxEntities
+	// SpoolMinFree is the free disk below which the spool refuses new messages (disk_low); 0 =
+	// the spool's default, 512 MiB. RSAP_SPOOL_MIN_FREE sets it (fault injection: a value above
+	// the free space makes the disk count as full).
+	SpoolMinFree uint64
 
 	HookAddr string // loopback address for the PreToolUse hook, default 127.0.0.1:47318; "127.0.0.1:0" picks a port
 
@@ -147,6 +151,12 @@ func New(cfg Config) (*Daemon, error) {
 	if err := os.MkdirAll(cfg.Home, 0o700); err != nil {
 		return nil, err
 	}
+	// The spool, dedup store and registry are private only because the home is (S-3).
+	if changed, err := SecureHome(cfg.Home); err != nil {
+		return nil, err
+	} else if changed {
+		cfg.Logger.Warn("RSAP_HOME was readable by others; made it 0700", "component", "daemon", "home", cfg.Home)
+	}
 	if err := os.MkdirAll(cfg.WorkDir, 0o755); err != nil { // the spawner's default cwd must exist
 		return nil, err
 	}
@@ -164,6 +174,7 @@ func New(cfg Config) (*Daemon, error) {
 	sc := spawn.Config{
 		Machine: cfg.Machine, Registry: d.Registry,
 		ClaudeBin: cfg.ClaudeBin, ClaudeHome: cfg.ClaudeHome, SettingsFile: cfg.SettingsFile, Cwd: cfg.WorkDir, MaxEntities: cfg.MaxEntities,
+		Audit: AuditFor(cfg.Home, cfg.Machine),
 	}
 	// P07-R4: a local spawn asks the other members to hold the alias before it starts the session.
 	// d.Mesh exists by the time a spawn runs; a machine outside a mesh skips the round.
@@ -307,6 +318,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		}
 	}
 	d.goRun(func() { d.Inventory.Run(ctx) })
+	d.goRun(func() { d.auditLoop(ctx) })
 	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
 	if err := d.startMetrics(); err != nil {
 		return fmt.Errorf("daemon: %w", err)

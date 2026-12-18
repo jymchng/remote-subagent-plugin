@@ -40,7 +40,9 @@ var ErrTokenPerm = errors.New("hook: token file must not be readable by group or
 // LoadToken reads the bearer token from path. It refuses a file that is not a regular file,
 // that group or others can access, or whose token is shorter than 32 characters.
 func LoadToken(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	// O_NOFOLLOW: a symlink at the token path is refused, not followed to a file whose mode
+	// is then checked (threat review S-6).
+	f, err := os.OpenFile(path, os.O_RDONLY|oNoFollow, 0)
 	if err != nil {
 		return nil, err
 	}

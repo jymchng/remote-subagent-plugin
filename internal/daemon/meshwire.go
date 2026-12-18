@@ -76,7 +76,7 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 		sm.Self = id
 		d.signer = sm
 	}
-	d.Spool, err = spool.Open(d.cfg.SpoolDir(), spool.Options{})
+	d.Spool, err = spool.Open(d.cfg.SpoolDir(), spool.Options{MinFreeDisk: d.cfg.SpoolMinFree})
 	if err != nil {
 		return fmt.Errorf("daemon: spool: %w", err)
 	}
@@ -284,19 +284,40 @@ func (d *Daemon) listenJoin() (net.Listener, *pki.Mesh, error) {
 func (d *Daemon) serveJoin(ctx context.Context, ln net.Listener, m *pki.Mesh) {
 	d.goRun(func() { <-ctx.Done(); ln.Close() })
 	cfg := m.JoinServerTLS()
+	// Each connection is served on its own, at most joinConcurrency at once, so a client that
+	// connects and sends nothing no longer holds up every other join (threat review S-5).
+	sem := make(chan struct{}, joinConcurrency)
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		_ = c.SetDeadline(time.Now().Add(15 * time.Second))
-		s := tls.Server(c, cfg)
-		if err := m.ServeJoin(s); err != nil {
-			d.log.Debug("join connection", "err", err)
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			c.Close()
+			return
 		}
-		s.Close()
+		d.goRun(func() {
+			defer func() { <-sem }()
+			stop := context.AfterFunc(ctx, func() { c.Close() }) // shutdown does not wait out a silent client
+			defer stop()
+			_ = c.SetDeadline(time.Now().Add(joinDeadline))
+			s := tls.Server(c, cfg)
+			if err := m.ServeJoin(s); err != nil {
+				d.log.Debug("join connection", "err", err)
+			}
+			s.Close()
+		})
 	}
 }
+
+// joinConcurrency bounds the join connections served at once; joinDeadline is the time one has
+// for its handshake, request and reply.
+const (
+	joinConcurrency = 8
+	joinDeadline    = 10 * time.Second
+)
 
 // JoinListenAddr is the address join requests are accepted on ("" if not a founder).
 func (d *Daemon) JoinListenAddr() string { return d.joinAddr }

@@ -194,6 +194,7 @@ func daemonConfig() daemon.Config {
 		HookAddr:     os.Getenv("RSAP_HOOK_ADDR"),
 		Tags:         splitTags(os.Getenv("RSAP_TAGS")),
 		MaxEntities:  maxEntities(os.Getenv("RSAP_MAX_ENTITIES")),
+		SpoolMinFree: uint64(maxEntities(os.Getenv("RSAP_SPOOL_MIN_FREE"))),
 	}
 }
 
@@ -221,6 +222,11 @@ func cmdServe(args []string, stderr io.Writer) int {
 		return ExitGeneric
 	}
 	defer closeLog()
+	// Process hardening (P22-R5): only here, in the daemon process itself; it changes the whole
+	// process, so in-process test daemons never call it.
+	for _, step := range daemon.Harden() {
+		cfg.Logger.Info("hardening", "component", "daemon", "step", step)
+	}
 	d, err := daemon.New(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "rsap serve:", err)

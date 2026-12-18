@@ -16,17 +16,12 @@ on:
       fuzztime:
         description: "time per fuzz target"
         default: "10m"
-  # A workflow that is not on the default branch yet cannot be dispatched; a push to the branch that
-  # adds it, with [nightly] in the commit message, runs it there once.
-  push:
-    branches: [w4-sim]
 
 permissions:
   contents: read
 
 jobs:
   sim:
-    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[nightly]')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -48,7 +43,6 @@ jobs:
           RSAP_SIM_FIRST=$first RSAP_SIM_SEEDS=$SEEDS go test ./internal/sim -run '^TestSimSeeds$' -count=1 -v -timeout 110m
 
   fuzz:
-    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[nightly]')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

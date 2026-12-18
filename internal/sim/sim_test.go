@@ -237,3 +237,44 @@ func TestSimReplaySeed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Clock jumps (P20-R3): every run moves two nodes' wall clocks by 1 min to 2 h, forward or back,
+// on top of the usual faults. The registry's claim order, the spool's timestamps and the dedup
+// table all read that clock; every property must still hold.
+func TestSimClockJumps(t *testing.T) {
+	seeds := envInt("RSAP_SIM_JUMP_SEEDS", 40)
+	if testing.Short() {
+		seeds = min(seeds, 8)
+	}
+	base := baseDir(t)
+	var mu sync.Mutex
+	var failures []string
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, envInt("RSAP_SIM_PAR", 2*max(2, runtime.GOMAXPROCS(0))))
+	for i := range seeds {
+		seed := int64(500_000 + i)
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			dir := filepath.Join(base, fmt.Sprint(seed))
+			var tr strings.Builder
+			r := Run(Config{Seed: seed, Dir: dir, Drop: -1, Dup: -1, Partitions: -1, Crashes: -1, Stalls: -1,
+				DiskFull: -1, HandlerCrashes: -1, Msgs: -1, ClockJumps: 2, Trace: &tr})
+			_ = os.RemoveAll(dir)
+			mu.Lock()
+			defer mu.Unlock()
+			if err := r.Err(); err != nil {
+				failures = append(failures, err.Error())
+			}
+			if !strings.Contains(tr.String(), "clock jump") {
+				failures = append(failures, fmt.Sprintf("seed %d: no clock jump was injected", seed))
+			}
+		}()
+	}
+	wg.Wait()
+	for _, f := range failures {
+		t.Error(f)
+	}
+	t.Logf("%d seeds with 2 clock jumps each: %d failures", seeds, len(failures))
+}

@@ -93,6 +93,9 @@ func twoDaemonsLogging(t *testing.T, logs io.Writer) (a, b *Daemon) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if beforeJoin != nil {
+		beforeJoin(a.JoinListenAddr())
+	}
 	joinOver(t, a.JoinListenAddr(), tok, "beta", bh, mb, ma)
 	b = mk("beta", bh, mb)
 	if err := b.Start(context.Background()); err != nil {
@@ -166,6 +169,9 @@ func TestControlCommandsAcrossTheMesh(t *testing.T) {
 
 // Noticef is the marker every denied-call reply starts with.
 func Noticef() string { return hook.Notice }
+
+// beforeJoin, when set, runs in twoDaemons after the founder is up and before beta joins.
+var beforeJoin func(joinAddr string)
 
 func removeAll(p string) { _ = os.RemoveAll(p) }
 

@@ -109,6 +109,25 @@ type Deliver struct {
 	Hops   int       `json:"hops,omitempty"`   // router hop count (PRD-08 P08-R9)
 	Line   []byte    `json:"line"`             // the original NDJSON line, without the trailing newline
 	Origin string    `json:"origin,omitempty"` // origin machine name
+	// Sig and Cert let a machine that receives this frame THROUGH a relay check that Origin sent it
+	// (threat review S-4): Sig is the origin's signature over SignedBytes, Cert its mesh certificate.
+	// A direct link proves the sender, so a frame sent directly carries neither.
+	Sig  []byte `json:"sig,omitempty"`
+	Cert []byte `json:"cert,omitempty"`
+}
+
+// SignedBytes is what the origin signs: every field a relay must not change. Hops is left out
+// (each relay increments it) and so are Sig and Cert.
+func (d Deliver) SignedBytes() []byte {
+	b, _ := json.Marshal(struct {
+		MsgID  string    `json:"msg_id"`
+		Seq    uint64    `json:"seq"`
+		From   entity.ID `json:"from"`
+		To     entity.ID `json:"to"`
+		Line   []byte    `json:"line"`
+		Origin string    `json:"origin"`
+	}{d.MsgID, d.Seq, d.From, d.To, d.Line, d.Origin})
+	return append([]byte("rsap-deliver/1\n"), b...)
 }
 
 // DeliverReply is the answer to Deliver. Result is a router result code ("delivered",

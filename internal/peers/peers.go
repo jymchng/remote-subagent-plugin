@@ -721,8 +721,9 @@ func (p *Peers) serve(s *sock, c net.Conn) {
 		line, err := readLine(br, p.cfg.MaxLine)
 		var tl tooLongError
 		if errors.As(err, &tl) {
-			b, _ := json.Marshal(map[string]any{"ok": false, "error": "line_too_long", "max": p.cfg.MaxLine})
-			p.write(c, b)
+			// Log and close: a peer socket never writes a line of its own (Claude Code's SendMessage
+			// would read it as a reply and report a timeout; threat review S-15).
+			p.cfg.Logf("peer socket %s: line longer than %d bytes, connection closed", s.dest, p.cfg.MaxLine)
 			return
 		}
 		if len(line) > 0 {
