@@ -31,6 +31,9 @@ type Config struct {
 	Drop, Dup                      float64
 	Partitions, Crashes, Stalls    int
 	DiskFull, HandlerCrashes, Msgs int
+	// ClockJumps moves one node's wall clock forward or back by up to 2 h for a while (P20-R3, the
+	// clock jump of real processes needs root; here the real registry, spool and dedup read it).
+	ClockJumps int
 
 	// Bug deliberately breaks one rule so tests can prove the checker catches it:
 	// "no-dedup" (the receiver skips the duplicate filter), "ack-early" (the sender removes a message
@@ -185,9 +188,10 @@ func (w *world) setup() {
 	if c.KillPhase <= 0 {
 		c.KillPhase = 40 * time.Second
 	}
-	if c.Drop == 0 && c.Dup == 0 && c.Partitions == 0 && c.Crashes == 0 && c.Stalls == 0 && c.DiskFull == 0 && c.HandlerCrashes == 0 && c.Msgs == 0 {
+	if c.Drop == 0 && c.Dup == 0 && c.Partitions == 0 && c.Crashes == 0 && c.Stalls == 0 && c.DiskFull == 0 && c.HandlerCrashes == 0 && c.Msgs == 0 && c.ClockJumps == 0 {
 		c.Drop, c.Dup = -1, -1
 		c.Partitions, c.Crashes, c.Stalls, c.DiskFull, c.HandlerCrashes, c.Msgs = -1, -1, -1, -1, -1, -1
+		c.ClockJumps = -1
 	}
 	c.Drop = w.pickF(c.Drop, 0.15)
 	c.Dup = w.pickF(c.Dup, 0.10)
@@ -197,17 +201,18 @@ func (w *world) setup() {
 	c.DiskFull = w.pick(c.DiskFull, 0, 2)
 	c.HandlerCrashes = w.pick(c.HandlerCrashes, 0, 2)
 	c.Msgs = w.pick(c.Msgs, 20, 60)
+	c.ClockJumps = w.pick(c.ClockJumps, 0, 2)
 	w.stats.Nodes = c.Nodes
-	w.trace("config nodes=%d drop=%.3f dup=%.3f part=%d crash=%d stall=%d disk=%d hcrash=%d msgs=%d bug=%q",
-		c.Nodes, c.Drop, c.Dup, c.Partitions, c.Crashes, c.Stalls, c.DiskFull, c.HandlerCrashes, c.Msgs, c.Bug)
+	w.trace("config nodes=%d drop=%.3f dup=%.3f part=%d crash=%d stall=%d disk=%d hcrash=%d msgs=%d jumps=%d bug=%q",
+		c.Nodes, c.Drop, c.Dup, c.Partitions, c.Crashes, c.Stalls, c.DiskFull, c.HandlerCrashes, c.Msgs, c.ClockJumps, c.Bug)
 	w.side = make([]int, c.Nodes)
 	w.linked = make([][]bool, c.Nodes)
 	for i := range w.linked {
 		w.linked[i] = make([]bool, c.Nodes)
 	}
 	for i := 0; i < c.Nodes; i++ {
-		n := &node{w: w, idx: i, name: fmt.Sprintf("n%d", i), dir: filepath.Join(c.Dir, fmt.Sprintf("n%d", i)),
-			skew: time.Duration(w.rng.IntN(400)-200) * time.Millisecond}
+		n := &node{w: w, idx: i, name: fmt.Sprintf("n%d", i), dir: filepath.Join(c.Dir, fmt.Sprintf("n%d", i))}
+		n.skew.Store(int64(time.Duration(w.rng.IntN(400)-200) * time.Millisecond))
 		if err := os.MkdirAll(n.dir, 0o700); err != nil {
 			w.violate("setup: %v", err)
 			return
@@ -279,7 +284,7 @@ func (w *world) violate(format string, a ...any) {
 }
 
 // wall is the virtual wall clock a node reads (with its own skew).
-func (w *world) wall(n *node) time.Time { return epoch.Add(w.now + n.skew) }
+func (w *world) wall(n *node) time.Time { return epoch.Add(w.now + time.Duration(n.skew.Load())) }
 
 // ---------------------------------------------------------------- network
 
@@ -495,6 +500,16 @@ func (w *world) planFaults() {
 		n := w.nodes[w.rng.IntN(c.Nodes)]
 		w.schedule(at, nil, func() { n.diskFull.Store(true); w.trace("disk full %s", n.name) })
 		w.schedule(at+d, nil, func() { n.diskFull.Store(false); w.trace("disk ok %s", n.name) })
+	}
+	for i := 0; i < c.ClockJumps; i++ {
+		at, d := span(time.Second, 20*time.Second)
+		n := w.nodes[w.rng.IntN(c.Nodes)]
+		jump := time.Minute + time.Duration(w.rng.Int64N(int64(2*time.Hour-time.Minute)))
+		if w.rng.IntN(2) == 0 {
+			jump = -jump
+		}
+		w.schedule(at, nil, func() { n.skew.Add(int64(jump)); w.trace("clock jump %s %v", n.name, jump) })
+		w.schedule(at+d, nil, func() { n.skew.Add(-int64(jump)); w.trace("clock back %s", n.name) })
 	}
 	for i := 0; i < c.HandlerCrashes; i++ {
 		at := time.Duration(w.rng.Int64N(int64(c.FaultPhase)))

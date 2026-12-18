@@ -6,7 +6,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -19,6 +22,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
+	"github.com/jymchng/remote-subagent-plugin/internal/mesh"
+	"github.com/jymchng/remote-subagent-plugin/internal/pki"
 	"github.com/jymchng/remote-subagent-plugin/internal/wire"
 )
 
@@ -172,8 +178,8 @@ func (m *machine) log() string {
 	return string(b)
 }
 
-// mesh is a set of machines on one host; the first is the founder.
-type mesh struct {
+// cluster is a set of machines on one host; the first is the founder.
+type cluster struct {
 	t    *testing.T
 	root string
 	m    map[string]*machine
@@ -189,15 +195,118 @@ func freeAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
-// newMesh starts a founder and joins the others to it, then waits until every machine sees every
-// other one up. Socket paths must stay under 104 bytes, so the root is short.
-func newMesh(t *testing.T, names ...string) *mesh {
+// emptyMesh is a mesh with no machines yet (add them with add).
+func emptyMesh(t *testing.T) *cluster {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "flt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms := &mesh{t: t, root: root, m: map[string]*machine{}}
+	ms := &cluster{t: t, root: root, m: map[string]*machine{}}
+	t.Cleanup(func() {
+		for _, m := range ms.m {
+			if m.running() {
+				_ = m.cmd.Process.Signal(syscall.SIGCONT)
+				_ = m.cmd.Process.Kill()
+				<-m.exited
+			}
+		}
+		if t.Failed() {
+			for _, m := range ms.m {
+				t.Logf("---- %s serve log (tail)\n%s", m.name, m.log())
+			}
+		}
+		os.RemoveAll(root)
+	})
+	return ms
+}
+
+// expireCert re-signs m's machine certificate with the founder's CA key, unchanged but for its
+// dates: issued at issued, valid 90 days. The daemon must be stopped.
+func expireCert(t *testing.T, founder, m *machine, issued time.Time) {
+	t.Helper()
+	read := func(home, name, typ string) []byte {
+		b, err := os.ReadFile(filepath.Join(home, "pki", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		blk, _ := pem.Decode(b)
+		if blk == nil || blk.Type != typ {
+			t.Fatalf("%s: no %s block", name, typ)
+		}
+		return blk.Bytes
+	}
+	caCert, err := x509.ParseCertificate(read(founder.home(), "ca.crt", "CERTIFICATE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := x509.ParsePKCS8PrivateKey(read(founder.home(), "ca.key", "PRIVATE KEY"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(read(m.home(), "machine.crt", "CERTIFICATE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := *cert
+	tmpl.NotBefore, tmpl.NotAfter = issued, issued.Add(90*24*time.Hour)
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, caCert, cert.PublicKey, k.(*ecdsa.PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.home(), "pki", "machine.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// foundIn makes m the founder of a new mesh, as `rsap mesh init` does, with the clock at now.
+func foundIn(t *testing.T, m *machine, now time.Time) {
+	t.Helper()
+	if _, err := pki.Init(m.home(), m.name, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.SaveMeshConfig(filepath.Join(m.home(), "mesh.json"), daemon.MeshConfig{Listen: m.listen}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// joinIn joins m to founder's mesh in-process, as `rsap mesh join` does minus the join port.
+func joinIn(t *testing.T, founder, m *machine) {
+	t.Helper()
+	fm, err := pki.LoadMesh(founder.home())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokStr, err := fm.NewToken(time.Hour, 1, []string{founder.listen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := pki.ParseToken(tokStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := pki.Join(tok, m.name, fm.HandleJoin)
+	if err != nil {
+		t.Fatalf("join %s: %v", m.name, err)
+	}
+	if err := id.Save(m.home()); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.SaveMeshConfig(filepath.Join(m.home(), "mesh.json"), daemon.MeshConfig{Listen: m.listen,
+		Peers: []mesh.Peer{{Addr: founder.listen}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newMesh starts a founder and joins the others to it, then waits until every machine sees every
+// other one up. Socket paths must stay under 104 bytes, so the root is short.
+func newMesh(t *testing.T, names ...string) *cluster {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "flt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := &cluster{t: t, root: root, m: map[string]*machine{}}
 	t.Cleanup(func() {
 		for _, m := range ms.m {
 			if m.running() {
@@ -233,7 +342,7 @@ func newMesh(t *testing.T, names ...string) *mesh {
 	return ms
 }
 
-func (ms *mesh) add(name string) *machine {
+func (ms *cluster) add(name string) *machine {
 	dir := filepath.Join(ms.root, name)
 	for _, d := range []string{dir, filepath.Join(dir, ".claude", "sessions"), filepath.Join(dir, "fake")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -246,7 +355,7 @@ func (ms *mesh) add(name string) *machine {
 }
 
 // link is how machine a sees peer b in `rsap mesh ls` ("up", "left", "down", ...).
-func (ms *mesh) link(a, b string) string {
+func (ms *cluster) link(a, b string) string {
 	o, _, _ := ms.m[a].rsap("mesh", "ls")
 	for _, l := range strings.Split(o, "\n") {
 		if f := strings.Fields(l); len(f) >= 2 && f[0] == b {
@@ -256,7 +365,7 @@ func (ms *mesh) link(a, b string) string {
 	return ""
 }
 
-func (ms *mesh) waitLink(a, b, state string, d time.Duration) {
+func (ms *cluster) waitLink(a, b, state string, d time.Duration) {
 	ms.t.Helper()
 	if !waitUntil(d, func() bool { return ms.link(a, b) == state }) {
 		ms.t.Fatalf("%s never saw %s as %s (saw %q)", a, b, state, ms.link(a, b))

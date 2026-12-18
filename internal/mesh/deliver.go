@@ -44,6 +44,11 @@ func (m *Mesh) Send(to, from entity.ID, line []byte, hops int) (result, detail s
 	if _, ok := m.cfg.Registry.Get(to); !ok {
 		return ResultUnknownDestination, "no such entity: " + string(to)
 	}
+	if m.IsRevoked(owner) {
+		// Its sessions stay listed as orphaned (P04-R8), but nothing can reach them: refuse rather
+		// than acknowledge a message that would wait in the spool until it expires.
+		return ResultUnreachable, "machine " + owner + " is revoked"
+	}
 	msgID := ""
 	if sc, err := wire.Scan(line); err == nil {
 		msgID = sc.MsgID()

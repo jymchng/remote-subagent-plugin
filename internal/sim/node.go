@@ -56,7 +56,7 @@ type node struct {
 	idx  int
 	name string
 	dir  string
-	skew time.Duration
+	skew atomic.Int64 // wall-clock offset in ns: a small fixed skew, plus a clock jump while one lasts
 
 	up           bool
 	ep           int // run number: bumped by every start, so timers and packets of a dead run are dropped
@@ -120,7 +120,7 @@ func (n *node) start() {
 	n.up = true
 	n.stalledUntil = 0
 	n.crashInHandler = false
-	wall := func() time.Time { return epoch.Add(time.Duration(w.nowA.Load()) + n.skew) }
+	wall := func() time.Time { return epoch.Add(time.Duration(w.nowA.Load()) + time.Duration(n.skew.Load())) }
 	var err error
 	n.sp, err = spool.Open(filepath.Join(n.dir, "spool"), spool.Options{Now: wall, FreeDisk: func(string) (uint64, error) {
 		if n.diskFull.Load() {
