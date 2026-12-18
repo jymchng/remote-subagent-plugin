@@ -33,6 +33,7 @@ type hostConfig struct {
 	Machine    string
 	Index      int // machine index, the first two hex digits of every session id
 	Sessions   int
+	First      int
 	ClaudeHome string
 	SockDir    string
 	Ctl        string // control socket
@@ -53,6 +54,7 @@ type host struct {
 	mu       sync.Mutex
 	sessions []*session
 	next     int
+	spawned  int
 
 	recv    atomic.Int64
 	lat     *histogram
@@ -72,6 +74,7 @@ func runHost(args []string) error {
 	fs.StringVar(&c.Machine, "machine", "", "machine name")
 	fs.IntVar(&c.Index, "index", 0, "machine index")
 	fs.IntVar(&c.Sessions, "sessions", 10, "sessions to start")
+	fs.IntVar(&c.First, "first", 0, "number of this host's first session (ids stay unique per machine)")
 	fs.StringVar(&c.ClaudeHome, "claude-home", "", "the machine's ~/.claude")
 	fs.StringVar(&c.SockDir, "sock-dir", "", "directory for messaging sockets")
 	fs.StringVar(&c.Ctl, "ctl", "", "control socket")
@@ -80,7 +83,7 @@ func runHost(args []string) error {
 		return err
 	}
 	debug.SetMaxThreads(100000)
-	h := &host{cfg: c, lat: newHistogram()}
+	h := &host{cfg: c, lat: newHistogram(), next: c.First}
 	if err := os.MkdirAll(filepath.Join(c.ClaudeHome, "sessions"), 0o700); err != nil {
 		return err
 	}
@@ -102,7 +105,7 @@ func runHost(args []string) error {
 			go func() {
 				defer wg.Done()
 				for i := range next {
-					if _, err := h.newSession(); err != nil {
+					if _, err := h.newSession(false); err != nil {
 						select {
 						case errc <- fmt.Errorf("session %d: %w", i, err):
 						default:
@@ -133,10 +136,20 @@ func runHost(args []string) error {
 }
 
 // newSession starts one session thread and writes its session file. Safe for concurrent use.
-func (h *host) newSession() (*session, error) {
+// spawnBase starts the ids of spawned sessions, above any host's static range (only the first
+// host of a machine takes spawns).
+const spawnBase = 0x800000
+
+func (h *host) newSession(spawned bool) (*session, error) {
 	h.mu.Lock()
-	k := h.next
-	h.next++
+	var k int
+	if spawned {
+		k = spawnBase + h.spawned
+		h.spawned++
+	} else {
+		k = h.next
+		h.next++
+	}
 	h.mu.Unlock()
 	short := fmt.Sprintf("%02x%06x", h.cfg.Index&0xff, k)
 	s := &session{
@@ -297,7 +310,7 @@ func (h *host) serveCtl(c net.Conn) {
 func (h *host) do(r ctlReq) ctlResp {
 	switch r.Op {
 	case "spawn": // from the stub `claude --bg`
-		s, err := h.newSession()
+		s, err := h.newSession(true)
 		if err != nil {
 			return ctlResp{Error: err.Error()}
 		}

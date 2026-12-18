@@ -31,6 +31,7 @@ type runConfig struct {
 	LatRate   float64
 	SpawnRate float64
 	Conns     int
+	PerHost   int
 	Work      string
 	Out       string
 	BasePort  int
@@ -46,8 +47,10 @@ type machine struct {
 	idx                              int
 	name, dir, home, rsapHome, cHome string
 	listen                           string
-	admin, ctl                       string
-	daemon, host                     *exec.Cmd
+	admin, ctl                       string   // ctl: the first session host's (the stub's spawns go there)
+	ctls                             []string // every session host's control socket
+	hosts                            []*exec.Cmd
+	daemon                           *exec.Cmd
 	daemonExit                       chan error
 }
 
@@ -73,7 +76,8 @@ func runOrchestrator(args []string) error {
 	fs.Float64Var(&c.FaninRate, "fanin-rate", 500, "fanin: messages/s into the one receiver")
 	fs.Float64Var(&c.LatRate, "latency-rate", 20, "latency: messages/s across the mesh (light load, for S3)")
 	fs.Float64Var(&c.SpawnRate, "spawn-rate", 20, "spawn: spawns/s across the mesh")
-	fs.IntVar(&c.Conns, "conns", 64, "concurrent writers per host")
+	fs.IntVar(&c.Conns, "conns", 64, "concurrent writers per machine")
+	fs.IntVar(&c.PerHost, "per-host", 100, "sessions per session-host process (Linux reads /proc/<tid>/stat in time linear in the process's thread count, so one process per 100 sessions keeps discovery's cost that of real sessions)")
 	fs.StringVar(&c.Work, "work", "", "work directory (wiped); default $TMPDIR/rsap-loadtest")
 	fs.StringVar(&c.Out, "out", "loadtest-out", "results directory")
 	fs.IntVar(&c.BasePort, "base-port", 31000, "first mesh port (two per machine)")
@@ -216,7 +220,10 @@ func (o *orch) setup() error {
 		m.cHome = filepath.Join(m.dir, ".claude")
 		m.listen = fmt.Sprintf("127.0.0.1:%d", c.BasePort+2*i)
 		m.admin = filepath.Join(m.rsapHome, "rsapd.sock")
-		m.ctl = filepath.Join(m.dir, "ctl.sock")
+		for j := 0; j*c.PerHost < c.Sessions || j == 0; j++ {
+			m.ctls = append(m.ctls, filepath.Join(m.dir, fmt.Sprintf("ctl%d.sock", j)))
+		}
+		m.ctl = m.ctls[0]
 		for _, d := range []string{m.rsapHome, filepath.Join(m.cHome, "sessions")} {
 			if err := os.MkdirAll(d, 0o700); err != nil {
 				return err
@@ -379,39 +386,43 @@ func (o *orch) stopDaemon(m *machine) {
 }
 
 func (o *orch) startHost(m *machine) error {
-	logf, err := os.Create(filepath.Join(m.dir, "host.out"))
-	if err != nil {
-		return err
+	for j, path := range m.ctls {
+		n := o.cfg.Sessions - j*o.cfg.PerHost
+		if n > o.cfg.PerHost {
+			n = o.cfg.PerHost
+		}
+		logf, err := os.Create(filepath.Join(m.dir, fmt.Sprintf("host%d.out", j)))
+		if err != nil {
+			return err
+		}
+		cmd := exec.Command(o.claude, "loadtest-host", "-machine", m.name, "-index", strconv.Itoa(m.idx),
+			"-first", strconv.Itoa(j*o.cfg.PerHost), "-sessions", strconv.Itoa(n), "-claude-home", m.cHome,
+			"-sock-dir", filepath.Join(m.dir, "s"), "-ctl", path, "-admin", m.admin)
+		cmd.Env = o.env(m)
+		cmd.Stdout, cmd.Stderr = logf, logf
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		m.hosts = append(m.hosts, cmd)
 	}
-	cmd := exec.Command(o.claude, "loadtest-host", "-machine", m.name, "-index", strconv.Itoa(m.idx),
-		"-sessions", strconv.Itoa(o.cfg.Sessions), "-claude-home", m.cHome,
-		"-sock-dir", filepath.Join(m.dir, "s"), "-ctl", m.ctl, "-admin", m.admin)
-	cmd.Env = o.env(m)
-	cmd.Stdout, cmd.Stderr = logf, logf
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	m.host = cmd
 	for t0 := time.Now(); time.Since(t0) < 15*time.Minute; time.Sleep(200 * time.Millisecond) {
 		if r, err := ctl(m, ctlReq{Op: "stats"}); err == nil && r.Sessions >= o.cfg.Sessions {
 			return nil
 		}
-		if cmd.ProcessState != nil {
-			break
-		}
 	}
-	b, _ := os.ReadFile(filepath.Join(m.dir, "host.out"))
-	return fmt.Errorf("session host %s did not start its %d sessions: %s", m.name, o.cfg.Sessions, b)
+	return fmt.Errorf("session hosts of %s did not start their %d sessions (see %s/host*.out)", m.name, o.cfg.Sessions, m.dir)
 }
 
 func (o *orch) stopAll() {
 	for _, m := range o.ms {
 		o.stopDaemon(m)
-		if m.host != nil && m.host.Process != nil {
-			_ = m.host.Process.Kill()
-			_, _ = m.host.Process.Wait()
-			m.host = nil
+		for _, h := range m.hosts {
+			if h.Process != nil {
+				_ = h.Process.Kill()
+				_, _ = h.Process.Wait()
+			}
 		}
+		m.hosts = nil
 	}
 }
 
@@ -519,8 +530,47 @@ func (o *orch) waitEntities(want int, limit time.Duration) error {
 	return fmt.Errorf("registries did not reach %d sessions in %v", want, limit)
 }
 
+// ctl sends r to every session host of m and adds up the answers: a load's rate and writers
+// are split between the hosts.
 func ctl(m *machine, r ctlReq) (ctlResp, error) {
-	c, err := net.DialTimeout("unix", m.ctl, 5*time.Second)
+	n := len(m.ctls)
+	if r.Op == "load" {
+		r.Rate /= float64(n)
+		if r.Conns = r.Conns / n; r.Conns < 4 {
+			r.Conns = 4
+		}
+	}
+	out := make([]ctlResp, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i, p := range m.ctls {
+		wg.Add(1)
+		go func(i int, p string) {
+			defer wg.Done()
+			out[i], errs[i] = ctlOne(p, r)
+		}(i, p)
+	}
+	wg.Wait()
+	var sum ctlResp
+	for i := range out {
+		if errs[i] != nil {
+			return sum, errs[i]
+		}
+		sum.Sent += out[i].Sent
+		sum.SendErr += out[i].SendErr
+		sum.Recv += out[i].Recv
+		sum.Bad += out[i].Bad
+		sum.Sessions += out[i].Sessions
+		sum.Lat.merge(out[i].Lat)
+		if i == 0 {
+			sum.Targets, sum.At = out[i].Targets, out[i].At
+		}
+	}
+	return sum, nil
+}
+
+func ctlOne(path string, r ctlReq) (ctlResp, error) {
+	c, err := net.DialTimeout("unix", path, 5*time.Second)
 	if err != nil {
 		return ctlResp{}, err
 	}
