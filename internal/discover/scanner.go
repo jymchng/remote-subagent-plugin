@@ -105,6 +105,7 @@ type fileState struct {
 
 	sf       sessionFile
 	parseErr error
+	needRead bool // the file changed since it was last read
 	warned   bool // the parse error was logged
 
 	ticks     uint64 // /proc stat start time seen when last verified
@@ -411,7 +412,7 @@ func (s *Scanner) refresh(pid int, name string, info fs.FileInfo) {
 	}
 	if !fsd.mtime.Equal(info.ModTime()) || fsd.size != info.Size() || fsd.sf.SessionID == "" && fsd.parseErr == nil {
 		fsd.mtime, fsd.size = info.ModTime(), info.Size()
-		fsd.sf, fsd.parseErr = readSessionFile(s.dir, name)
+		fsd.needRead = true                                                   // read and parsed by a check worker, in parallel
 		fsd.haveTicks, fsd.claudeOK, fsd.probedAt = false, false, time.Time{} // new content: re-verify
 		fsd.staggered, fsd.regd = false, false
 	}
@@ -468,6 +469,10 @@ func (s *Scanner) checkAll(ctx context.Context, all []*fileState, now time.Time)
 // Between full checks the cached verdict is reused, so a vanished process, a reused pid or
 // a dead socket is noticed within ProbeEvery (5 s), or at once if the file itself changes.
 func (s *Scanner) check(ctx context.Context, fsd *fileState, now time.Time) {
+	if fsd.needRead {
+		fsd.sf, fsd.parseErr = readSessionFile(s.dir, fsd.name)
+		fsd.needRead = false
+	}
 	fsd.live, fsd.reason = false, ""
 	if fsd.parseErr != nil {
 		fsd.reason = "unparseable"
@@ -559,6 +564,9 @@ func (s *Scanner) check(ctx context.Context, fsd *fileState, now time.Time) {
 // needFull reports whether fsd is due a full verification: first sight, a changed file, a
 // failed cheap check, or ProbeEvery since the last one.
 func (s *Scanner) needFull(fsd *fileState, now time.Time) bool {
+	if fsd.needRead {
+		return true
+	}
 	if fsd.parseErr != nil || fsd.sf.MessagingSocketPath == "" {
 		return false
 	}

@@ -160,7 +160,7 @@ type debugInfo struct {
 type readyAndWarn struct{ slog.Handler }
 
 func (h readyAndWarn) Handle(ctx context.Context, r slog.Record) error {
-	if r.Level < slog.LevelWarn && r.Message != "daemon ready" {
+	if r.Level < slog.LevelWarn && r.Message != "daemon ready" && r.Message != "discovery settled" {
 		return nil
 	}
 	return h.Handler.Handle(ctx, r)
