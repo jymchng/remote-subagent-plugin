@@ -2,6 +2,25 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-18 19:40 CET
+
+**Questions:** continue with the next wave; remember to take screenshots; where did the LLM endpoint come from;
+replace the website screenshots with the new ones. Decision asked mid-wave: two Codespaces at most, so stop the soak
+(the owner chose to stop it).
+
+**Answer:** Wave 5 (release and cutover) is done; its exit is met. The release now runs the benchmark gate against the
+previous release and takes its notes from `CHANGELOG.md`; a new workflow runs the README install on clean Linux and
+macOS runners (2 s and 5 s to a green status). It found that re-running the installer failed on a running daemon
+(fixed, #28). On two Codespaces, both installed with the README commands, Claude Code 2.1.352 started sessions in both
+directions, a `SendMessage` round trip was recorded, and a session on the other machine built the URL shortener (3
+tests, 95% coverage, checked by me with `pytest --cov`). The run found that a remote session's reply was refused by
+Claude Code's auto-mode check because the session was never told it would be messaged (fixed, #29, verified live).
+Eleven screenshots replace the old five in `evidences/`, the README and the website, whose renders were regenerated.
+The endpoint: the gateway `http://localhost:4000` with model `gpt-6-luna`, as `PRIVATE_RULES.md` prescribes; the
+Codespaces reached it through an ssh reverse tunnel (`-R 4000:localhost:4000`), and its settings lived only in their
+`~/.claude/settings.json`; both are deleted. The soak was stopped at 3.0 h: flat after warm-up and nothing lost, but
+too short for the 12 h rule, so the 24 h soak is still owed. Not released yet.
+
 ## 2026-12-18 17:00 CET
 
 **Question:** finish the work left in the previous session's transcript, and ask the owner questions. The owner

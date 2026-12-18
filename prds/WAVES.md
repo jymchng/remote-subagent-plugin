@@ -109,8 +109,9 @@ flat. No finding of high severity open.
   the 50,000 the margin needs; S10 idles at 2.9% CPU (2% allowed); S3's p99 is 41 ms on the Codespace (20 allowed),
   7.2 ms on the CI runner. The owner released 2.2.0 with these as known gaps; the S6 redesign follows. Details:
   [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md).
-- 24 h soak flat: the 5.5 h soak on GitHub found a memory leak (one context per mesh machine worker; fixed in #23).
-  The 24 h soak runs on a Codespace on `04597ec`; its result goes into `PROGRESS.md`.
+- 24 h soak flat: **not met.** The 5.5 h soak on GitHub found a memory leak (one context per mesh machine worker;
+  fixed in #23). The soak of the fixed code was stopped by the owner at 3.0 h (flat after warm-up, nothing lost;
+  [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md)); a 24 h run is still owed.
 
 ## Wave 5: Release and cutover
 
@@ -121,6 +122,15 @@ flat. No finding of high severity open.
 | Regenerate screenshots, update `README.md`, `AGENTS.md`, `CLAUDE.md`, `REQUIREMENTS.md`, `CHANGELOG.md` | 20 P20-R7 |
 
 **Exit:** the one-line install works on clean Linux and Python is gone (done: it was deleted, not migrated).
+
+Status (2026-12-18): **exit met.** The README's one-line install reaches a green `rsap status` in 2 s on a clean
+GitHub-hosted Linux runner and 5 s on macOS, re-runs and uninstalls cleanly (`install-smoke.yml`, after every
+release), and installed both machines of the two-Codespace run. The release runs the benchmark gate against the
+previous release and takes its notes from `CHANGELOG.md` (#28). Screenshots regenerated on Claude Code 2.1.352,
+messaging and the URL shortener (P20-R7) included ([PARITY.md](PARITY.md) section 3). Two bugs found and fixed: a
+re-run of the installer failed on a running daemon (#28), and a remote session could not answer a message in auto
+mode (#29). Not in this wave, though PRD-16 lists them: `rsap machines|resume|tail|alias|resolve|spool|config`,
+`completion` (P16-R9), and a confirmation for `mesh revoke` (P16-R10).
 
 ## Cross-wave rules
 
