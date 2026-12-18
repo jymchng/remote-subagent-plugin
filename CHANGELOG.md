@@ -5,6 +5,13 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Fixed
+- A remote session could not answer a message: Claude Code's auto-mode check denied its `SendMessage` back as an
+  unrequested write to an unknown address, so the request was carried out on the other machine and the reply never
+  left. A spawned session runs with `RSAP_DISABLE=1` and so never learned that it would be messaged. The hook now
+  ends every spawned session's task with a short note: who started it, that it may receive further requests, and
+  that it answers each with `SendMessage` to the message's `from`. Found by the Wave 5 two-machine run.
+
 ## [2.2.0] - 2026-12-18
 
 Wave 4: hardening. Known gaps against PRD-19 (docs/PERFORMANCE.md): S6 throughput (6,082 msg/s), S10

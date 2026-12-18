@@ -114,9 +114,27 @@ func TestPreToolUseGoldenDeny(t *testing.T) {
 	}
 	r := sp.last()
 	if r.Kind != KindLocal || r.Alias != "builder" || r.Model != "claude-sonnet-5-5" || r.Agent != "Explore" || r.Mode != "auto" ||
-		r.Task != "Build X" || r.Parent != callerID || r.CallerSession != "fg-session" || r.CallerCwd != "/work" ||
+		r.Task != "Build X"+ReplyNote("main (box/0a1b2c3d)") || r.Parent != callerID || r.CallerSession != "fg-session" || r.CallerCwd != "/work" ||
 		r.CallerAddress != "uds:/home/u/.rsap/peers/box-0a1b2c3d.sock" || r.Wait != DefaultWait {
 		t.Fatalf("unexpected request: %+v", r)
+	}
+}
+
+// A spawned session must be told that it will be messaged and how to answer: without it, Claude
+// Code's auto-mode check denied its replies (Wave 5 two-machine run).
+func TestSpawnedTaskCarriesReplyNote(t *testing.T) {
+	sp := &fakeSpawner{res: goodResult}
+	h := newHandler(sp)
+	h.PreToolUse(context.Background(), agentPayload("LocalClaudeSession", "Build X"))
+	task := sp.last().Task
+	if !strings.HasPrefix(task, "Build X\n\n[RSAP] ") || !strings.Contains(task, "main (box/0a1b2c3d)") ||
+		!strings.Contains(task, `SendMessage(to="<the from address of that message>"`) {
+		t.Fatalf("task without the reply note: %q", task)
+	}
+	h.Session = nil // the caller is unknown: the note is still there, without a name
+	h.PreToolUse(context.Background(), agentPayload("LocalClaudeSession", "Build Y"))
+	if task = sp.last().Task; task != "Build Y"+ReplyNote("") || !strings.Contains(task, "The session that started you may send") {
+		t.Fatalf("task without caller: %q", task)
 	}
 }
 
