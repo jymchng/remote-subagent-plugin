@@ -16,6 +16,11 @@ Wave 5: release and cutover.
   that changes no identity, and `rsap uninstall --purge`.
 
 ### Fixed
+- A remote session could not answer a message: Claude Code's auto-mode check denied its `SendMessage` back as an
+  unrequested write to an unknown address, so the request was carried out on the other machine and the reply never
+  left. A spawned session runs with `RSAP_DISABLE=1` and so never learned that it would be messaged. The hook now
+  ends every spawned session's task with a short note: who started it, that it may receive further requests, and
+  that it answers each with `SendMessage` to the message's `from`. Found by the Wave 5 two-machine run.
 - Re-running the installer on a machine whose daemon runs failed at its last step (`rsap up`: already running, exit
   3), so a re-run could not upgrade (P17-R6). It now restarts the daemon onto the new binary; sessions keep running.
   Found by the new install smoke test.
