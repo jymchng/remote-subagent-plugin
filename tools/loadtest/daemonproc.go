@@ -7,8 +7,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -76,6 +78,7 @@ func runDaemon(args []string) error {
 		d.Close()
 		return err
 	}
+	go serveDebug(filepath.Join(*home, "lt-debug.sock"))
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
@@ -96,4 +99,31 @@ func runDaemon(args []string) error {
 		}
 	}
 	return nil
+}
+
+// serveDebug answers every connection with one JSON line: goroutines and Go heap figures, so
+// the soak can watch for goroutine growth in the daemon process.
+func serveDebug(path string) {
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return
+	}
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		b, _ := json.Marshal(debugInfo{Goroutines: runtime.NumGoroutine(), HeapInuse: ms.HeapInuse, Sys: ms.Sys})
+		c.Write(append(b, '\n'))
+		c.Close()
+	}
+}
+
+type debugInfo struct {
+	Goroutines int    `json:"goroutines"`
+	HeapInuse  uint64 `json:"heap_inuse"`
+	Sys        uint64 `json:"sys"`
 }

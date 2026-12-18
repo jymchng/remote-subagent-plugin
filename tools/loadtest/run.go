@@ -28,6 +28,7 @@ type runConfig struct {
 	Seconds   float64
 	Rate      float64 // chatter: messages/s across the mesh
 	FaninRate float64
+	LatRate   float64
 	SpawnRate float64
 	Conns     int
 	Work      string
@@ -36,6 +37,9 @@ type runConfig struct {
 	Shape     Shape
 	ChurnPer  int     // machines that leave and rejoin per minute
 	SplitFor  float64 // partition length, seconds
+	SoakHours float64
+	SoakRate  float64
+	SoakEvery time.Duration
 }
 
 type machine struct {
@@ -63,10 +67,11 @@ func runOrchestrator(args []string) error {
 	fs := newFlags("run")
 	fs.IntVar(&c.Machines, "machines", 3, "daemons (machines) in the mesh")
 	fs.IntVar(&c.Sessions, "sessions", 20, "sessions per machine")
-	fs.StringVar(&c.Scenarios, "scenarios", "idle,startup,fanin,chatter,spawn,churn,partition", "comma-separated scenarios")
+	fs.StringVar(&c.Scenarios, "scenarios", "idle,startup,latency,fanin,chatter,spawn,churn,partition", "comma-separated scenarios")
 	fs.Float64Var(&c.Seconds, "seconds", 20, "load duration per scenario")
 	fs.Float64Var(&c.Rate, "rate", 1000, "chatter: messages/s across the mesh")
 	fs.Float64Var(&c.FaninRate, "fanin-rate", 500, "fanin: messages/s into the one receiver")
+	fs.Float64Var(&c.LatRate, "latency-rate", 20, "latency: messages/s across the mesh (light load, for S3)")
 	fs.Float64Var(&c.SpawnRate, "spawn-rate", 20, "spawn: spawns/s across the mesh")
 	fs.IntVar(&c.Conns, "conns", 64, "concurrent writers per host")
 	fs.StringVar(&c.Work, "work", "", "work directory (wiped); default $TMPDIR/rsap-loadtest")
@@ -78,6 +83,9 @@ func runOrchestrator(args []string) error {
 	fs.Int64Var(&c.Shape.Bandwidth, "bandwidth", 0, "shaped bandwidth per link and direction, bytes/s (0 = unlimited)")
 	fs.IntVar(&c.ChurnPer, "churn", 5, "churn: machines that leave and rejoin per minute")
 	fs.Float64Var(&c.SplitFor, "split", 30, "partition: seconds the mesh stays split")
+	fs.Float64Var(&c.SoakHours, "soak-hours", 24, "soak: hours of load")
+	fs.Float64Var(&c.SoakRate, "soak-rate", 10000, "soak: offered messages/s across the mesh (10% of S6)")
+	fs.DurationVar(&c.SoakEvery, "soak-every", time.Minute, "soak: sampling interval")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -111,12 +119,16 @@ func runOrchestrator(args []string) error {
 			err = o.fanin()
 		case "chatter":
 			err = o.chatter()
+		case "latency":
+			err = o.latency()
 		case "spawn":
 			err = o.spawnStorm()
 		case "churn":
 			err = o.churn()
 		case "partition":
 			err = o.partition()
+		case "soak":
+			err = o.soak()
 		default:
 			err = fmt.Errorf("unknown scenario %q", sc)
 		}
@@ -734,6 +746,16 @@ func (o *orch) fanin() error {
 	return nil
 }
 
+// latency is S3: light all-pairs load (LatRate), so the latency is the path's own, not queueing.
+func (o *orch) latency() error {
+	if err := o.refreshTargets(o.cfg.Machines > 1); err != nil {
+		return err
+	}
+	r := o.drive(o.ms, o.cfg.LatRate, o.cfg.Seconds, "", nil)
+	o.result("latency", r)
+	return nil
+}
+
 // chatter: every host sends to random sessions on other machines.
 func (o *orch) chatter() error {
 	if err := o.refreshTargets(o.cfg.Machines > 1); err != nil {
@@ -878,4 +900,119 @@ func (o *orch) partition() error {
 	})
 	o.result("partition", map[string]any{"split_seconds": o.cfg.SplitFor, "load": r, "heal_convergence_seconds": heal})
 	return nil
+}
+
+type soakSample struct {
+	At         float64 `json:"t_hours"`
+	RSSMiB     float64 `json:"rss_mib"` // sum over daemons
+	Goroutines int     `json:"goroutines"`
+	HeapMiB    float64 `json:"heap_inuse_mib"`
+	Received   int64   `json:"received"`
+	Sent       int64   `json:"sent"`
+}
+
+func debugOf(m *machine) (debugInfo, error) {
+	var d debugInfo
+	c, err := net.DialTimeout("unix", filepath.Join(m.rsapHome, "lt-debug.sock"), 5*time.Second)
+	if err != nil {
+		return d, err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	err = json.NewDecoder(c).Decode(&d)
+	return d, err
+}
+
+// soak is the 24 h run of PRD-19's acceptance: chatter at SoakRate (10% of S6) for SoakHours,
+// sampling every daemon's RSS and goroutine count. It passes when RSS stays flat (the median of
+// the last tenth within 5% of the median of the second tenth, after warm-up) and the goroutine
+// count does not grow (last tenth's maximum within 10% of the second tenth's).
+func (o *orch) soak() error {
+	if err := o.refreshTargets(o.cfg.Machines > 1); err != nil {
+		return err
+	}
+	dur := time.Duration(o.cfg.SoakHours * float64(time.Hour))
+	var samples []soakSample
+	t0 := time.Now()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		per := o.cfg.SoakRate / float64(len(o.ms))
+		for _, m := range o.ms {
+			wg.Add(1)
+			go func(m *machine) {
+				defer wg.Done()
+				_, _ = ctl(m, ctlReq{Op: "load", Rate: per, Seconds: dur.Seconds(), Conns: o.cfg.Conns})
+			}(m)
+		}
+		wg.Wait()
+	}()
+	tick := time.NewTicker(o.cfg.SoakEvery)
+	defer tick.Stop()
+	for loop := true; loop; {
+		select {
+		case <-done:
+			loop = false
+		case <-tick.C:
+		}
+		var s soakSample
+		s.At = time.Since(t0).Hours()
+		for _, m := range o.ms {
+			if m.daemon == nil {
+				continue
+			}
+			_, rss, _ := procStat(m.daemon.Process.Pid)
+			s.RSSMiB += float64(rss) / (1 << 20)
+			if d, err := debugOf(m); err == nil {
+				s.Goroutines += d.Goroutines
+				s.HeapMiB += float64(d.HeapInuse) / (1 << 20)
+			}
+		}
+		s.Sent, _, s.Received, _ = o.collect()
+		samples = append(samples, s)
+		o.result("soak.samples", samples)
+		o.save()
+	}
+	o.result("soak", soakVerdict(samples))
+	return nil
+}
+
+func soakVerdict(ss []soakSample) map[string]any {
+	n := len(ss)
+	if n < 20 {
+		return map[string]any{"verdict": "too few samples", "samples": n}
+	}
+	tenth := n / 10
+	early, late := ss[tenth:2*tenth], ss[n-tenth:]
+	med := func(xs []soakSample, f func(soakSample) float64) float64 {
+		v := make([]float64, len(xs))
+		for i, x := range xs {
+			v[i] = f(x)
+		}
+		sort.Float64s(v)
+		return v[len(v)/2]
+	}
+	maxG := func(xs []soakSample) int {
+		m := 0
+		for _, x := range xs {
+			if x.Goroutines > m {
+				m = x.Goroutines
+			}
+		}
+		return m
+	}
+	rss := func(x soakSample) float64 { return x.RSSMiB }
+	e, l := med(early, rss), med(late, rss)
+	drift := (l - e) / e * 100
+	ge, gl := maxG(early), maxG(late)
+	ok := drift <= 5 && drift >= -5 && float64(gl) <= float64(ge)*1.10
+	last := ss[n-1]
+	return map[string]any{
+		"hours": last.At, "samples": n,
+		"rss_early_mib": e, "rss_late_mib": l, "rss_drift_percent": drift,
+		"goroutines_early_max": ge, "goroutines_late_max": gl,
+		"sent": last.Sent, "received": last.Received,
+		"pass": ok,
+	}
 }
