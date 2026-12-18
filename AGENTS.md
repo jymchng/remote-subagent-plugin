@@ -83,13 +83,18 @@ it in a tracked file.
   included, and push right after each commit, at least every ~15 minutes of work. Never leave work uncommitted or
   unpushed while continuing. Implementers push their worktree branch: `git push -u origin HEAD` after the first
   commit, then `git push` after every commit. Never force-push.
-- Implementers never push to or merge into `main`. The integration owner reviews each branch, merges it into
-  `main`, runs the full checks, and **commits and pushes `main` to the remote regularly**.
-- For every merge into `main`, the integration owner must:
-  1. Increment `version` in `.claude-plugin/plugin.json` to the next appropriate semantic version, and ensure the
-     corresponding `v<version>` tag does not exist.
-  2. Run the acceptance checks, commit the version increment on `main`, and push `main` to the remote.
-  3. Tag the resulting commit as `v<version>` and push that tag to `origin`. Never move or force-push an existing tag.
+- **Branches: feature → `dev` → `main` → tag** (owner instruction, 2026-12-18). Feature branches (one per
+  implementer, or per piece of work) are merged into `dev` through a pull request. When `dev` is ready to release,
+  it is merged into `main` through a pull request, and the merge commit on `main` is tagged as the release. Nothing
+  is committed straight to `main`, and `main` only ever receives `dev`. New feature branches start from `dev`.
+- Implementers never push to or merge into `dev` or `main`. The integration owner reviews each feature branch,
+  merges it into `dev` once its CI passes, and **pushes `dev` to the remote regularly**.
+- For every release (a merge of `dev` into `main`), the integration owner must:
+  1. On `dev`, increment `version` in `.claude-plugin/plugin.json` to the next appropriate semantic version, move
+     `CHANGELOG.md`'s `[Unreleased]` entries under that version, and ensure the `v<version>` tag does not exist.
+  2. Open a pull request from `dev` into `main`, wait for its CI (the full suite) to pass, and merge it.
+  3. Tag the merge commit on `main` as `v<version>` and push that tag to `origin`. Never move or force-push an
+     existing tag.
   4. Check that `.github/workflows/release.yml` succeeds and publishes the GitHub release; investigate and report
      any failure. The tag push triggers builds for Linux and macOS on amd64 and arm64.
 
@@ -104,7 +109,7 @@ it in a tracked file.
 
 - Every answer to the owner goes both in the chat and in `ANSWERS.md` at the repository root. Add a new entry at
   the top with the date and time, the owner's question (quoted or briefly restated), and the answer as given in the
-  chat. Commit it and push it with the next push of `main`.
+  chat. Commit it and push it with the next push of `dev`.
 - This applies to the integration owner, who talks to the owner. Subagents report to the integration owner, not to
   `ANSWERS.md`.
 
@@ -117,10 +122,12 @@ it in a tracked file.
 
 ### Acceptance checks
 
-- `gofmt -l .` prints nothing; `go vet ./...`, `go build ./...` and `go test ./...` pass.
-- Implementers test only what they changed: the packages of the files they changed, plus the end-to-end scripts of
-  their feature. They never run the full `go test ./...`, and they cancel any such long run. The integration owner
-  runs the full suite once when merging into `main`.
+- **The full test suite runs in CI, never on this machine** (owner instruction, 2026-12-18). Nobody, the
+  integration owner included, runs the full `go test ./...` or `go test -race ./...` locally; cancel any such run.
+  The full suite (vet, race tests, shell tests, staticcheck, govulncheck, cross-builds) runs in GitHub Actions on
+  every pull request and every push to `dev` and `main`. A merge waits for that CI run to pass.
+- Locally: `gofmt -l .` prints nothing, `go vet ./...` and `go build ./...` pass, and `go test` passes for the
+  packages of the files changed, plus the end-to-end scripts of the feature.
 - Implementers finish the job: a final report has no "left undone" list except explicit owner decisions.
 
 ## Facts about `claude --bg` that the code relies on
@@ -149,8 +156,8 @@ Verified against Claude Code 2.1.337 to 2.1.339:
 
 ## Testing
 
-- `go vet ./... && go test -race ./...` (about 5 minutes; `internal/cli` and `internal/daemon` run the real binary),
-  `staticcheck ./...`, `govulncheck ./...`.
+- The full suite runs in CI only (see Acceptance checks): `go vet ./... && go test -race ./...`, `staticcheck ./...`,
+  `govulncheck ./...`, and the shell tests below. Locally, test only the packages you changed.
 - `bash tests/install_test.sh`, `tests/launcher_test.sh`, `tests/readme_test.sh` (runs the README's install, join,
   upgrade and uninstall commands against a local release of the checkout), `tests/pii_test.sh` (no names, emails,
   hostnames, home paths or keys in tracked files).

@@ -12,10 +12,11 @@
 
 ## Go specifics
 
-- Build and test: `go vet ./... && go test -race ./...` (about 5 minutes; `internal/cli` and `internal/daemon`
-  run the real binary). Pre-release checks: `staticcheck ./...`, `govulncheck ./...`.
+- Build and test locally: `go vet ./...`, `go build ./...` and `go test` for the packages you changed. The full
+  suite (`go test -race ./...`, staticcheck, govulncheck) runs in CI only, never on this machine.
 - Install a build into a throwaway home to try it: `HOME=/tmp/h RSAP_HOME=/tmp/h/.rsap bash scripts/install.sh
   --yes --name test --no-service`, then `rsap down` and delete `/tmp/h`.
 - The development environment (gateway, model, machines, temporary files) is described in `PRIVATE_RULES.md`.
-- Releasing: bump `.claude-plugin/plugin.json`, merge, then `git tag -a vX.Y.Z` and push the tag. If the workflow
-  fails, nothing is published; fix, merge and re-push the tag.
+- Branches: feature branches → `dev` → `main`. Releasing: bump `.claude-plugin/plugin.json` on `dev`, merge `dev`
+  into `main` by pull request, then `git tag -a vX.Y.Z` on that merge and push the tag. If the workflow fails,
+  nothing is published; fix on `dev`, merge again and tag the new commit.
