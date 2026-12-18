@@ -10,6 +10,8 @@ const sample = `,base.txt,,head.txt,,,
 FrameEncode-4,4.0e-07,1%,4.9e-07,2%,+22.50%,p=0.002 n=8
 FrameDecode-4,8.0e-07,1%,8.4e-07,9%,~,p=0.3 n=8
 ShardIndex-4,9.0e-08,1%,9.5e-08,1%,+5.56%,p=0.002 n=8
+Tiny-4,7.0e-09,1%,1.25e-08,1%,+78.57%,p=0.002 n=8
+Edge-4,1.5e-08,1%,2.5e-08,1%,+66.67%,p=0.002 n=8
 OnlyBase-4,1e-06,1%,,,,
 geomean,1,,1,,+1%,
 
@@ -26,18 +28,19 @@ func TestBenchGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if checked != 6 {
-		t.Fatalf("checked %d, want 6", checked)
+	if checked != 8 {
+		t.Fatalf("checked %d, want 8", checked)
 	}
 	var got []string
 	for _, b := range bad {
 		got = append(got, b.Name+" "+b.Unit)
 	}
-	want := "FrameEncode-4 sec/op|FrameDecode-4 allocs/op|ShardIndex-4 allocs/op"
+	// Tiny-4 is under the alignment floor on both sides; Edge-4 crosses it and is judged.
+	want := "FrameEncode-4 sec/op|Edge-4 sec/op|FrameDecode-4 allocs/op|ShardIndex-4 allocs/op"
 	if strings.Join(got, "|") != want {
 		t.Fatalf("findings %q, want %q", strings.Join(got, "|"), want)
 	}
-	if bad, _, _ := benchGate(strings.NewReader(sample), 30); len(bad) != 2 {
-		t.Fatalf("threshold 30: %d findings, want the 2 alloc ones", len(bad))
+	if bad, _, _ := benchGate(strings.NewReader(sample), 30); len(bad) != 3 {
+		t.Fatalf("threshold 30: %d findings, want Edge-4 and the 2 alloc ones", len(bad))
 	}
 }

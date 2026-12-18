@@ -38,6 +38,8 @@ Wave 4: hardening.
   S12 report); a benchmark gate on every pull request (more than 10% slower or any new allocation fails, self-tested
   with an injected regression); a nightly load test and an on-demand soak (`nightly-load.yml`); a standard-library
   goroutine-leak check; a GOMAXPROCS=1 CI run. Results: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+  The gate does not judge the time of a benchmark under 20 ns on both sides (code alignment alone moves those by
+  2x), only its allocations.
 - `rsap serve` raises the open-file limit to 65,536 (or the hard limit) at start and logs it.
 
 ### Changed (performance)
@@ -55,8 +57,10 @@ Wave 4: hardening.
 - Discovery: driven by inotify on the sessions directory (polling elsewhere), with a cheap pid check every 5 s and a
   full re-verify every 60 s, instead of probing every session on every tick (idle CPU, S10).
 - Start: reconcile with `claude agents` and the first discovery scan run beside the start, and ready waits for them
-  at most 500 ms (start time, S11). The daemon logs how long each start phase took.
+  at most 200 ms (start time, S11). The daemon logs how long each start phase took.
 - Registry: lookup latency is sampled off the message path (S7).
+- Registry: every machine's digest is cached per snapshot, so anti-entropy rounds on an unchanged registry cost
+  nothing (a fifth of an idle daemon's CPU at 10,000 entities, S10).
 
 ### Fixed (security)
 - A token holder could join under a name already in use, the founder's included (S-1).
