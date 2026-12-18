@@ -5,6 +5,27 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
 
 ## Log
 
+### 2026-12-18 10:45 CET
+
+- **Landed in `dev`:** Wave 4. `w4-obs` (#13), `w4-security` (#12), `w4-sim` (#16), the integration branch
+  `w4-integrate` (#17) and `w4-perf` (#15). The four implementers had stopped on a rate limit; the work was finished
+  by the integration owner and one implementer (perf).
+- **Integration (#17):** security S-2 and S-4 (patches from the review), S-5, S-6, S-13, S-14, S-15 fixed, and S-3,
+  hardening and the audit trail wired, each with a test that fails without it. Two `wire` parser bugs found by the
+  first nightly fuzz run, fixed. Fault injection on real daemons (`internal/faults`, nine faults), which found that a
+  send to a revoked machine's session was acknowledged (fixed). A clock-jump fault in the simulation. Two flaky
+  tests fixed (`rsap top` rate, a port race in the fault tests).
+- **Tests:** CI green on every merged PR, including the benchmark gate and the GOMAXPROCS=1 job. Nightly simulation:
+  10,000 seeds pass; 10 of 12 fuzz targets clean for 10 min, the other two found the `wire` bugs and then ran 10 min
+  clean locally after the fix.
+- **In flight:** the nightly load run (runs/50261629633) and a 5.5 h soak (runs/50261614266), both on the perf branch.
+- **Slip:** the first docs PR (#18) also committed the owner's session transcript (`CLAUDE_UW_*.txt`: home paths
+  and the work log, no keys). The PII check in CI caught it; the PR was closed, its branch deleted, and the file
+  pattern is now in `.gitignore`. The commit stays reachable through the closed PR on GitHub.
+- **Blockers or decisions:** the Wave 4 exit is not met in full: S3, S6, S10 and S11 at 10,000 miss and S5 is not
+  shown (fixes named in `docs/PERFORMANCE.md`); a 24 h soak needs a self-hosted runner; whether the dedup "delivered"
+  record may skip fsync.
+
 ### 2026-12-18 04:08 CET
 
 - **Landed:** `wave3-mesh` merged into the new `dev` branch (#10, `d293694`), then `dev` into `main` (#11, `9bbc1d3`),

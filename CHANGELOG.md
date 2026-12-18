@@ -33,6 +33,21 @@ Wave 4: hardening.
   expired and revoked certificates, slow receiver. Results: [prds/WAVE4-sim.md](prds/WAVE4-sim.md).
 - Fuzz targets for every parser (12, nightly for 10 minutes each) and golden tests of Claude Code 2.1.352's formats.
 
+### Added (performance, PRD-19)
+- Microbenchmarks of the hot paths; `tools/loadtest` (real daemons, simulated sessions, a network shaper, the S3 to
+  S12 report); a benchmark gate on every pull request (more than 10% slower or any new allocation fails, self-tested
+  with an injected regression); a nightly load test and an on-demand soak (`nightly-load.yml`); a standard-library
+  goroutine-leak check; a GOMAXPROCS=1 CI run. Results: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+- `rsap serve` raises the open-file limit to 65,536 (or the hard limit) at start and logs it.
+
+### Changed (performance)
+- Spool: an in-memory index of pending messages; delete-only batches (acks, expiry) and the receiver's "seen" record
+  are no longer fsynced (appends and "delivered" still are). Spool appends 2x faster.
+- Link: per-class handler workers instead of a goroutine per frame; one allocation per received frame (one-way
+  frames/s +67%).
+- Router: a sender's first message is found through a socket-path index instead of a registry scan (53.8 ms to
+  microseconds at 10,000 sessions).
+
 ### Fixed (security)
 - A token holder could join under a name already in use, the founder's included (S-1).
 - A remote sender unknown to the registry was named from the line's path, which could name a local session (S-2).
