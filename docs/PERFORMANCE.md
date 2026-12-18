@@ -22,23 +22,31 @@ host, a lower bound for latency"); it is not a substitute for real machines.
 
 ## S3 to S12
 
-Measured 2026-12-18 on branch `w4-perf`.
+Re-measured 2026-12-18 on `dev` at `04597ec` (after #20 to #23), Codespace column; the CI column
+is the nightly load job of #21 (run 50306884689) on a GitHub-hosted runner. The owner accepts a
+result within a 200% margin of its target (2026-12-18): an upper bound may be exceeded up to 3x
+(S3 p99 under 30 ms, idle CPU under 3%), a lower bound must reach a third (S5 at least 17
+machines, S6 at least 33,333 msg/s). Both verdicts are given.
 
-| ID | Objective | Target | Codespace | Shared host | Verdict |
-|---|---|---|---|---|---|
-| S3 | Cross-machine message overhead over RTT (p99) | < 10 ms | p50 4.6 ms, **p99 786 ms** (5 machines, 50 msg/s); shaped RTT 20 ms ± 2 ms, 1% loss: p50 overhead 4.3 ms, **p99 219 ms** | p50 82 ms, p99 328 ms | **missed** (p50 met; the tail, see finding 2) |
-| S4 | Sessions in the mesh | 10,000 | 10,000 (2 machines x 5,000), registered on both in 6.2 s | 10,000, registered in 140 s | met (registration); see S10 |
-| S5 | Machines in the mesh | 50 | 50 daemons on the one 4-vCPU Codespace (load average 64): all joined in 22 s, but the full mesh of links (2,450 directed) was not complete after 2 min | not run | **not shown**: needs the 32-core host P19-R5 names, or real machines |
-| S6 | Aggregate throughput | 100,000 msg/s | **1,588 msg/s** (5 machines, 2,000 offered, all delivered) | 307 msg/s | **missed** (finding 1) |
-| S7 | Registry lookup p99 | < 1 µs, 0 allocs | 78 ns p99 (10,000 entities), 0 allocs | - | met |
-| S8 | Membership convergence | <= 5 s | rejoin 2.5 s, heal after a 30 s partition 0.01 s | rejoin 5.0 and 8.8 s, heal 11.7 s | met (Codespace) |
-| S9 | Spool appends, 1,024 in flight | >= 10k/s; p99 <= 4 x fsync p99 | 208k appends/s; at 10k/s p99 4.0 ms (median of 6) against fsync p99 1.0 ms | 13.0k appends/s; at 10k/s p99 149 ms against fsync p99 78 ms | met (Codespace on the edge of the p99 bound) |
-| S10 | Idle footprint, 10k entities | < 150 MiB, < 1% CPU | 127 MiB, **12% CPU** (5,000 of them local sessions); 1,000 entities / 200 local: 41 MiB, 1.05% | 118 MiB at 10k | RSS met, **CPU missed** (finding 3) |
-| S11 | Start to ready | < 1 s (1M-message spool < 10 s) | 0.07 s with 1,000 entities; **1.0 to 1.2 s** with 10,000; 1M-message spool opens in 0.98 s | 0.7 to 1.2 s with 1,000 entities | met at 1,000, **missed at 10,000** (finding 4) |
-| S12 | Spawn overhead added by RSAP | < 100 ms | p50 18 ms, p99 75 ms at 20 spawns/s over 5 machines | saturated: 9.6 spawns/s achieved of 20 | met (Codespace) |
+| ID | Objective | Target | Codespace, `04597ec` | CI runner | Before (`w4-perf`) | Strict | Within 200% |
+|---|---|---|---|---|---|---|---|
+| S3 | Cross-machine overhead over RTT (p99) | < 10 ms | p50 6.1 ms, **p99 41 ms** (5 machines, 50 msg/s); 1% loss: p99 219 ms (a lost segment costs Linux's 200 ms minimum RTO) | p50 1.6 ms, p99 7.2 ms | p99 786 ms | missed (met on CI) | **missed on the Codespace** (41 against 30 ms), met on CI |
+| S4 | Sessions in the mesh | 10,000 | 10,000 (2 x 5,000), registered on both | - | same | met | met |
+| S5 | Machines in the mesh | 50 | 17 daemons on one 4-vCPU Codespace: full mesh of links in 1.5 s; 25: in 3.8 s; every session on every machine, all messages delivered | - | not shown | not shown (50) | **met** (25 shown) |
+| S6 | Aggregate throughput | 100,000 msg/s | 6,082 msg/s delivered at 20,000 offered (5 machines; a backlog builds); 1,985 of 2,000 offered | 1,986 of 2,000 offered | 1,588 msg/s | **missed** | **missed** (needs 33,333) |
+| S7 | Registry lookup p99 | < 1 µs, 0 allocs | 79 ns, 0 allocs | 31 ns, 0 allocs | 78 ns | met | met |
+| S8 | Membership convergence | <= 5 s | 2.3 s (worst rejoin or heal) | 31.2 s (10 machines x 1,000 sessions, an overloaded runner, before #21's scale change) | 2.5 s | met | met |
+| S9 | Spool appends, 1,024 in flight | >= 10k/s; p99 <= 4 x fsync p99 | 205k appends/s; at 10k/s p99 5.2 ms against fsync p99 1.1 ms (4.7x) | 159k/s; p99 16.9 ms against 0.4 ms | 208k/s, 4.0x | missed by a hair (4.7x) | met |
+| S10 | Idle footprint, 10k entities | < 150 MiB, < 1% CPU | 118 MiB, **2.9% CPU** (5,000 of them local sessions); 1,000 entities: 51 MiB, 0.5% | 56 MiB, 0.5% (1,000) | 127 MiB, 12% | CPU missed | **met** (2.9% < 3%) |
+| S11 | Start to ready | < 1 s | 0.32 s worst of 3 with 10,000 entities; 0.13 s with 1,000 | 0.07 s (1,000) | 1.0 to 1.2 s at 10,000 | met | met |
+| S12 | Spawn overhead added by RSAP | < 100 ms | p50 22 ms, p99 81 ms at 20 spawns/s | p50 13 ms, p99 208 ms (shared runner) | p99 75 ms | met | met |
 
-How each column was produced (the Codespace column; the shared-host runs used the same
-commands):
+Soak (P19-R10): the 5.5 h soak on GitHub (run 50261614266, `w4-perf`, 500 msg/s over 5 machines)
+delivered all 9.9 million messages with flat goroutines, but RSS grew from 2.4 to 9.6 GiB: every
+machine worker of the mesh sender left its context registered with the mesh's (fixed in #23). The
+24 h soak runs on a Codespace on `04597ec`; its result is recorded in `PROGRESS.md`.
+
+How the Codespace column was produced (each run waits for a load average under 2):
 
 ```
 loadtest run -machines 5 -sessions 200 -scenarios idle,startup,latency,fanin,chatter,spawn,churn,partition \
@@ -46,6 +54,8 @@ loadtest run -machines 5 -sessions 200 -scenarios idle,startup,latency,fanin,cha
 loadtest run -machines 5 -sessions 200 -scenarios latency,chatter -seconds 30 -rate 2000 \
     -latency-rate 50 -rtt 20ms -jitter 2ms -loss 0.01
 loadtest run -machines 2 -sessions 5000 -scenarios idle,startup,latency -seconds 30 -latency-rate 20
+loadtest run -machines 5 -sessions 200 -scenarios chatter -seconds 30 -rate 20000      # S6 ceiling
+loadtest run -machines 17 -sessions 20 -scenarios latency -seconds 30 -latency-rate 20  # S5; also 25
 go test -bench 'BenchmarkLookupP99' ./internal/registry
 go test -bench 'BenchmarkSpoolAppend1024|BenchmarkFsync' -benchtime 20000x ./internal/spool
 RSAP_SPOOL_BIG=1 go test -run TestBigReplay -v ./internal/spool
@@ -112,6 +122,16 @@ What changed:
 | link LinkMsg1KiB paced 20k/s, no BULK / 10% BULK | p50 75 µs, p99 135 µs / p50 76 µs, p99 159 µs | 1 | P19-R2 |
 
 ## Findings that need work outside the perf-owned packages
+
+Status on `04597ec`: 1 is done in part (batches of up to 64 with one fsync, #20; about 900 msg/s
+between two machines against 135, but S6 still misses), 2 is fixed (#20: S3's p99 786 to 41 ms),
+3 is done (inotify-driven discovery and a 60 s re-verify, #21, plus cached registry digests, #22:
+12% to 2.9% CPU), 4 is done (reconcile and the first scan beside the start, at most 200 ms of
+waiting, #21 and #22: 1.12 to 0.32 s), 5 is open. What S6 still needs: the five daemons spend
+about 390 µs of CPU per message in all, a fifth of it in pebble point reads (the ack's lookup of
+the message and the receiver's dedup check) and a tenth in dialling the session's socket per
+message; reaching 33,333 msg/s on 4 vCPU needs about 5.5 times less.
+
 
 1. **Cross-machine delivery is one message at a time per destination machine**
    (`internal/mesh/deliver.go`, `machineWorker`/`deliverOne`). Each message waits for the round
@@ -183,8 +203,9 @@ What changed:
 - **Goroutine leaks** (P19-R8): `internal/leakcheck` (standard library only) runs after every
   test of `link`, `router` and `spool` (`leakcheck.Main`); `leakcheck.Check(t)` does the same
   for one test. It found a drain goroutine a router test never stopped.
-- **Nightly** (`nightly-load.yml`): 10 machines x 1,000 sessions, every scenario, shaped
-  2 ms RTT; the table in the job summary, profiles as artifacts, an issue on a miss. **Soak**
+- **Nightly** (`nightly-load.yml`): 5 machines x 200 sessions (the Codespace scale: 10 x 1,000
+  starved the 4-vCPU runner until it lost contact with GitHub), every scenario, shaped 2 ms RTT,
+  under `nice`; the table in the job summary, profiles as artifacts, an issue on a miss. **Soak**
   on demand: chatter for 24 h (5.5 h on GitHub-hosted runners, which stop a job at 6 h; the
   full 24 h needs a self-hosted runner), passing when RSS stays within 5% and goroutines do not
   grow.

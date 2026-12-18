@@ -103,11 +103,13 @@ flat. No finding of high severity open.
 
 - Simulation passes 10,000 seeds: **met** ([WAVE4-sim.md](WAVE4-sim.md)).
 - No finding of high severity open: **met**; S-1, S-2 and S-4 are fixed ([WAVE4-security.md](WAVE4-security.md)).
-- All SLOs met in a recorded run: **not met.** S3 (tail latency), S6 (throughput), S10 (idle CPU) and S11 at
-  10,000 entities miss; S5 (50 machines) is not shown. The causes and fixes are named in
-  [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md): chiefly one message in flight per machine pair.
-- 24 h soak flat: **not run.** GitHub-hosted jobs stop at 6 h; a 5.5 h soak was started on the perf branch. A 24 h
-  run needs a self-hosted runner (owner decision).
+- All SLOs met in a recorded run (re-measured on `dev` `04597ec`; the owner accepts a result within a 200% margin
+  of its target, 2026-12-18): **met within the margin except S6 and S3 on the Codespace.** S4, S5 (25 machines on
+  one Codespace), S7 to S12 are met within the margin (S7, S8, S11, S12 strictly). S6 is 6,082 msg/s against the
+  33,333 the margin needs. S3's p99 is 41 ms on the Codespace (30 allowed), 7.2 ms on the CI runner. Details and
+  what S6 needs: [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md).
+- 24 h soak flat: the 5.5 h soak on GitHub found a memory leak (one context per mesh machine worker; fixed in #23).
+  The 24 h soak runs on a Codespace on `04597ec`; its result goes into `PROGRESS.md`.
 
 ## Wave 5: Release and cutover
 
