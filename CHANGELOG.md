@@ -55,8 +55,10 @@ Wave 4: hardening.
 - Discovery: driven by inotify on the sessions directory (polling elsewhere), with a cheap pid check every 5 s and a
   full re-verify every 60 s, instead of probing every session on every tick (idle CPU, S10).
 - Start: reconcile with `claude agents` and the first discovery scan run beside the start, and ready waits for them
-  at most 500 ms (start time, S11). The daemon logs how long each start phase took.
+  at most 200 ms (start time, S11). The daemon logs how long each start phase took.
 - Registry: lookup latency is sampled off the message path (S7).
+- Registry: every machine's digest is cached per snapshot, so anti-entropy rounds on an unchanged registry cost
+  nothing (a fifth of an idle daemon's CPU at 10,000 entities, S10).
 
 ### Fixed (security)
 - A token holder could join under a name already in use, the founder's included (S-1).
