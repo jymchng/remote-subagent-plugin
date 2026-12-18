@@ -175,7 +175,9 @@ func TestWithoutIndirectProbesTheBrokenPathSuspects(t *testing.T) {
 	defer func() { a.stop(); b.stop(); g.stop() }()
 	eventually(t, 10*time.Second, "alpha tracks gamma", func() bool { st, _ := a.m.memberState("gamma"); return st == "alive" })
 	a.m.swim.blocked.Store("gamma", true)
-	eventually(t, 10*time.Second, "alpha suspects gamma", func() bool { return health(a, "gamma") == "suspect" })
+	// Count suspicions rather than poll gamma's state: gamma refutes within milliseconds, so a poll can miss
+	// the short time it is "suspect" (this made the test fail now and then on a busy CI runner).
+	eventually(t, 10*time.Second, "alpha suspects gamma", func() bool { return a.m.swim.suspected.Load() > 0 })
 }
 
 // P05-R6: a dead machine is kept for DeadTTL, then forgotten; one that comes back with a higher
