@@ -99,9 +99,11 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
 - Linux only (amd64, arm64); not tested on macOS or Windows.
 - Every machine links to every other, which suits a handful of machines. Messages, registry updates and spawn/stop
   calls can go through up to two other machines when there is no direct link. Any mesh member is trusted.
-- Three performance targets were missed, measured on a shared, heavily loaded host: spool appends (3.2 to 4.6k/s
-  against 10k/s), control-message latency while the link is saturated (p99 about 100 ms against 20 ms), and link
-  throughput (82k frames/s against 200k/s). Not re-measured on a quiet host. Details: [prds/WAVE2.md](prds/WAVE2.md).
+- Performance, measured on a 4-vCPU Codespace: delivery between two machines is one message at a time, so
+  aggregate throughput is about 1,600 msg/s across 5 machines (target 100,000) and p99 latency reaches about
+  0.8 s under load (target 10 ms over RTT); an idle daemon with 5,000 local sessions uses 12% CPU. A 50-machine
+  mesh has not been shown. Spool, link, lookup, spawn and convergence targets are met. Details:
+  [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - Machine certificates last 90 days. Version 2.0.0 does not renew them, so a mesh made with it stops linking after 90
   days; later versions renew after 60 while the founder (the machine that made the mesh) is reachable.
 - Claude Code drops cross-session messages sent faster than about one per second, so a sender must pace itself.

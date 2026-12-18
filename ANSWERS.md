@@ -2,6 +2,23 @@
 
 Newest first. See "Answers to the owner" in `AGENTS.md`.
 
+## 2026-12-18 10:45 CET
+
+**Question:** finish the unfinished work of the previous session (Wave 4, whose four implementers stopped on a rate
+limit), with at most one subagent besides the integration owner.
+
+**Answer:** Wave 4 is merged into `dev`, done by me and one subagent (performance). Observability, security and
+simulation were nearly complete and merged as they were (#13, #12, #16). The integration PR (#17) fixed every
+security finding the review had left open in other files (the High ones S-2 and S-4 included), wired the audit trail,
+process hardening and the private home, and added fault injection on real daemons: nine faults, which found that a
+message to a revoked machine's session was acknowledged and then never delivered (fixed). The first nightly run passed
+10,000 simulation seeds and its fuzzing found two parser bugs (fixed). Performance (#15) met the three targets Wave 2
+missed (on a Codespace) and added the load test, a benchmark gate and nightly load runs. The Wave 4 exit is not met
+in full: throughput, tail latency, idle CPU and start time at 10,000 sessions miss their targets, a 50-machine mesh is
+not shown, and a 24 h soak needs a self-hosted runner. Not released: `dev` has not been merged into `main`.
+Decisions for you: a self-hosted runner for the soak, a larger host for S5, and whether the receiver's "delivered"
+record may skip fsync.
+
 ## 2026-12-18 04:08 CET
 
 **Question:** merge into main and start Wave 4. Then: always run the full suite in CI, never on this machine, as a
