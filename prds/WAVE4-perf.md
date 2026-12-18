@@ -57,4 +57,5 @@ profiles: `docs/PERFORMANCE.md`, "Findings".
 - Spool deletes and the dedup "seen" record are no longer synced (see `docs/PERFORMANCE.md`).
   Appends and the dedup "delivered" record still are, so persist-before-ack and duplicate
   suppression after a crash hold.
-- The 50-machine run shares one 4-vCPU Codespace (P19-R5 asks for a 32-core host).
+- The 50-machine run shared one 4-vCPU Codespace (P19-R5 asks for a 32-core host): all 50 joined in
+  22 s, but the links were not all up after 2 min at a load average of 64, so S5 is not shown.

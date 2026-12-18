@@ -28,7 +28,7 @@ Measured 2026-12-18 on branch `w4-perf`.
 |---|---|---|---|---|---|
 | S3 | Cross-machine message overhead over RTT (p99) | < 10 ms | p50 4.6 ms, **p99 786 ms** (5 machines, 50 msg/s); shaped RTT 20 ms ± 2 ms, 1% loss: p50 overhead 4.3 ms, **p99 219 ms** | p50 82 ms, p99 328 ms | **missed** (p50 met; the tail, see finding 2) |
 | S4 | Sessions in the mesh | 10,000 | 10,000 (2 machines x 5,000), registered on both in 6.2 s | 10,000, registered in 140 s | met (registration); see S10 |
-| S5 | Machines in the mesh | 50 | see "50 machines" below | not run | see below |
+| S5 | Machines in the mesh | 50 | 50 daemons on the one 4-vCPU Codespace (load average 64): all joined in 22 s, but the full mesh of links (2,450 directed) was not complete after 2 min | not run | **not shown**: needs the 32-core host P19-R5 names, or real machines |
 | S6 | Aggregate throughput | 100,000 msg/s | **1,588 msg/s** (5 machines, 2,000 offered, all delivered) | 307 msg/s | **missed** (finding 1) |
 | S7 | Registry lookup p99 | < 1 µs, 0 allocs | 78 ns p99 (10,000 entities), 0 allocs | - | met |
 | S8 | Membership convergence | <= 5 s | rejoin 2.5 s, heal after a 30 s partition 0.01 s | rejoin 5.0 and 8.8 s, heal 11.7 s | met (Codespace) |
