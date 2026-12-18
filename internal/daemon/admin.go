@@ -253,7 +253,9 @@ func (d *Daemon) send(ctx context.Context, addr, text string) SendReply {
 		"message": map[string]any{"role": "user", "content": fmt.Sprintf(
 			`<cross-session-message from=%q from-name="rsap">%s</cross-session-message>`, from, escapeBody(text))},
 	})
+	t0 := time.Now()
 	res := d.Router.Handle(ctx, dest, body)
+	d.observeLine(t0, dest, body, res)
 	var r struct {
 		Result string `json:"result"`
 		Detail string `json:"detail"`
