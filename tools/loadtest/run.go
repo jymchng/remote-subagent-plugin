@@ -312,29 +312,40 @@ func (o *orch) readShape() Shape {
 }
 
 func (o *orch) join(m *machine) error {
+	var last error
+	for attempt := 0; attempt < 5; attempt++ { // a founder busy with dozens of joins may drop one
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * time.Second)
+		}
+		tok, err := o.token()
+		if err != nil {
+			last = err
+			continue
+		}
+		out, err := o.rsap(m, "mesh", "join", tok, "--name", m.name, "--listen", m.listen)
+		if err != nil {
+			last = fmt.Errorf("mesh join %s: %v\n%s", m.name, err, out)
+			continue
+		}
+		_, err = o.startDaemon(m)
+		return err
+	}
+	return last
+}
+
+// token issues one join token from the founder; `rsap mesh token` rewrites the founder's token
+// store, so one at a time.
+func (o *orch) token() (string, error) {
 	f := o.ms[0]
-	var tok string
-	o.tokMu.Lock() // `rsap mesh token` rewrites the founder's token store: one at a time
+	o.tokMu.Lock()
 	defer o.tokMu.Unlock()
-	for try := 0; try < 5 && tok == ""; try++ {
-		out, err := o.rsap(f, "mesh", "token", "--host", f.listen)
-		for _, l := range strings.Split(out, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(l), "rsap1.") {
-				tok = strings.TrimSpace(l)
-			}
-		}
-		if tok == "" {
-			if try == 4 {
-				return fmt.Errorf("mesh token for %s: %v\n%s", m.name, err, out)
-			}
-			time.Sleep(500 * time.Millisecond)
+	out, err := o.rsap(f, "mesh", "token", "--host", f.listen)
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "rsap1.") {
+			return strings.TrimSpace(l), nil
 		}
 	}
-	if out, err := o.rsap(m, "mesh", "join", tok, "--name", m.name, "--listen", m.listen); err != nil {
-		return fmt.Errorf("mesh join %s: %v\n%s", m.name, err, out)
-	}
-	_, err := o.startDaemon(m)
-	return err
+	return "", fmt.Errorf("mesh token: %v\n%s", err, out)
 }
 
 // startDaemon starts the machine's daemon and returns how long it took to be ready (its admin
