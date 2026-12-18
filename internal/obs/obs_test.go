@@ -2,8 +2,12 @@ package obs
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -230,5 +234,50 @@ func BenchmarkTracerEmit(b *testing.B) {
 	tr := NewTracer("m", nil, 0)
 	for i := 0; i < b.N; i++ {
 		tr.Emit(Event{Name: SpanIngress, TraceID: "t", MsgID: "m"})
+	}
+}
+
+func TestOTLPExport(t *testing.T) {
+	got := make(chan []byte, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/traces" || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("request %s %s", r.URL.Path, r.Header.Get("Content-Type"))
+		}
+		b, _ := io.ReadAll(r.Body)
+		got <- b
+	}))
+	defer srv.Close()
+	x, err := NewOTLP(srv.URL, "alpha", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.every = 20 * time.Millisecond
+	tr := NewTracer("alpha", nil, 16)
+	tr.SetSink(x.Push)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { x.Run(ctx); close(done) }()
+	id := NewTraceID()
+	tr.Emit(Event{Name: SpanIngress, TraceID: id, MsgID: "m1", Bytes: 9})
+	tr.Emit(Event{Name: SpanSpooled}) // no trace ID: not exportable, skipped
+	var body []byte
+	select {
+	case body = <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing exported")
+	}
+	cancel()
+	<-done
+	s := string(body)
+	for _, want := range []string{`"traceId":"` + strings.ReplaceAll(id, "-", "") + `"`, `"name":"ingress"`, `"rsap.msg_id"`, `"service.name"`, `"intValue":"9"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("export lacks %s: %s", want, s)
+		}
+	}
+	if strings.Contains(s, `"name":"spooled"`) || x.Exported.Load() != 2 {
+		t.Errorf("exported %d: %s", x.Exported.Load(), s)
+	}
+	if _, err := NewOTLP("collector:4318", "a", nil); err == nil {
+		t.Error("an endpoint without a scheme was accepted")
 	}
 }

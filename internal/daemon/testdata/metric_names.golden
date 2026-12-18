@@ -13,6 +13,7 @@ rsap_mesh_deliveries_total
 rsap_mesh_members
 rsap_mesh_retries_total
 rsap_mesh_suspicions_total
+rsap_otel_spans_total
 rsap_process_open_fds
 rsap_registry_entities
 rsap_registry_lookup_seconds

@@ -123,6 +123,7 @@ type Daemon struct {
 	talkers       *talkers
 	metricsLn     net.Listener
 	metricsSrv    *http.Server
+	otel          *obs.OTLP
 	clock         func() time.Time // tests: the time health and alerts see
 	spoolProbe    string           // tests: the directory the spool health check writes in
 }
@@ -308,6 +309,9 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.goRun(func() { d.Inventory.Run(ctx) })
 	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
 	if err := d.startMetrics(); err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	if err := d.startOTel(ctx); err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
 	// Last: from here on `rsap up` reports the daemon as up, so everything else is listening.

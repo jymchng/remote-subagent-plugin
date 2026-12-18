@@ -154,6 +154,14 @@ func (d *Daemon) initObs() {
 		}
 		e(0)
 	})
+	r.CounterFunc("rsap_otel_spans_total", "Span events sent to otel.endpoint, by result (exported, failed, dropped).", []string{"result"}, func(e obs.Emit) {
+		if d.otel == nil {
+			return
+		}
+		e(float64(d.otel.Exported.Load()), "exported")
+		e(float64(d.otel.Failed.Load()), "failed")
+		e(float64(d.otel.Dropped.Load()), "dropped")
+	})
 	r.GaugeFunc("rsap_registry_entities", "Sessions in the registry, by role and status.", []string{"role", "status"}, func(e obs.Emit) {
 		type k struct{ r, s string }
 		n := map[k]int{}
@@ -242,6 +250,23 @@ func (d *Daemon) startMetrics() error {
 	}
 	d.goRun(func() { _ = d.metricsSrv.Serve(ln) })
 	d.log.Info("metrics endpoint listening", "component", "obs", "addr", ln.Addr().String(), "bearer", token != nil)
+	return nil
+}
+
+// startOTel exports span events to otel.endpoint when config.json names one (off by default).
+func (d *Daemon) startOTel(ctx context.Context) error {
+	ep := d.cfg.Obs.OTel.Endpoint
+	if ep == "" {
+		return nil
+	}
+	x, err := obs.NewOTLP(ep, d.cfg.Machine, d.log)
+	if err != nil {
+		return err
+	}
+	d.otel = x
+	d.tracer.SetSink(x.Push)
+	d.goRun(func() { x.Run(ctx) })
+	d.log.Info("exporting span events", "component", "otel", "endpoint", ep)
 	return nil
 }
 

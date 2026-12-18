@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -76,6 +77,17 @@ type Tracer struct {
 	ring []Event
 	next int
 	full bool
+
+	sink atomic.Pointer[func(Event)] // optional exporter (OTLP), called after the ring
+}
+
+// SetSink sends every recorded event to f as well (nil: stop). f must not block.
+func (t *Tracer) SetSink(f func(Event)) {
+	if f == nil {
+		t.sink.Store(nil)
+		return
+	}
+	t.sink.Store(&f)
 }
 
 // NewTracer keeps the last size events (DefaultRing when size <= 0). Events are logged at debug
@@ -111,6 +123,9 @@ func (t *Tracer) EmitAt(now time.Time, ev Event) {
 		t.next, t.full = 0, true
 	}
 	t.mu.Unlock()
+	if f := t.sink.Load(); f != nil {
+		(*f)(ev)
+	}
 	lvl := slog.LevelDebug
 	if ev.Name == SpanSpawnStart || ev.Name == SpanSpawnDone || (ev.Result != "" && ev.Result != "delivered" && ev.Result != "queued" && ev.Result != "ok") {
 		lvl = slog.LevelInfo
