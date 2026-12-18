@@ -1,6 +1,6 @@
 # Wave 2 results
 
-Wave 2 (`WAVES.md`): two machines. The secure link, the durable spool and remote spawn, so the
+Wave 2: two machines. The secure link, the durable spool and remote spawn, so the
 first scenario (foreground on A spawns `[REMOTE]` on B) runs on Go. Numbers come from one shared 8-vCPU host (load average 10 to 30), so tails are
 pessimistic. Nothing here is committed.
 
@@ -16,7 +16,7 @@ pessimistic. Nothing here is committed.
 | Spool with persist-before-ack and dedup | 09 | done (`internal/spool`), **append-rate target missed** (below) |
 | `rsap mesh init/token/join/ls`, `rsap spawn remote` | 16 | done (`internal/cli/mesh.go`) |
 
-## Exit criteria (from `WAVES.md`)
+## Exit criteria
 
 > the scenario runs on Go: foreground on A spawns `[REMOTE]` on B, two-way `SendMessage`,
 > FastAPI shortener task. A daemon killed mid-burst loses nothing.

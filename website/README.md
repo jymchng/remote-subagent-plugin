@@ -30,7 +30,7 @@ npm run lint
 | `public/evidences/` | the README's screenshots, re-encoded as WebP |
 | `public/brand/` | logo, favicon sizes and the 180 px Apple touch icon |
 
-The content is a summary of `README.md`, `REQUIREMENTS.md` and `prds/`; when one of those
+The content is a summary of `README.md`, `REQUIREMENTS.md` (private) and `prds/`; when one of those
 changes a fact the site states (a port, a command, a limit, a version), update `site-data.ts`
 or the matching section too.
 

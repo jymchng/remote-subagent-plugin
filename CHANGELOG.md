@@ -5,6 +5,15 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Changed
+- `REQUIREMENTS.md`, `PROGRESS.md` and `ANSWERS.md` are no longer in the repository: they are private files of the
+  owner's checkout, like `PRIVATE_RULES.md`.
+- `prds/WAVES.md` (the wave plan) is deleted (owner instruction).
+
+### Fixed
+- Four evidence screenshots (01, 02, 07, 11) and their website copies showed the Codespace's shell prompt with
+  the owner's handle; they are re-rendered from the same captures with a generic prompt.
+
 ## [2.4.0] - 2026-12-19
 
 The PRD-16 commands. Scripts that run `rsap mesh revoke` must now pass `--yes`.

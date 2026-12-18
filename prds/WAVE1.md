@@ -1,6 +1,6 @@
 # Wave 1 results
 
-Wave 1 (`WAVES.md`): one machine, `LocalClaudeSession`. Status of each item, with what was
+Wave 1: one machine, `LocalClaudeSession`. Status of each item, with what was
 actually run. Latency of the hook and of same-machine messages is not a criterion (removed by the user, 2026-12-09).
 
 ## Status
@@ -18,7 +18,7 @@ actually run. Latency of the hook and of same-machine messages is not a criterio
 | CLI: `serve up down status ls send spawn stop doctor hook` | 16 | done, incl. `doctor --wire` and `doctor --fix` |
 | Daemon wiring | 02 | done (`internal/daemon`) |
 
-## Exit criteria (from `WAVES.md`)
+## Exit criteria
 
 > a foreground session spawns `[LOCAL]` sessions, messages them, and is messaged back
 > unprompted. An unrelated interactive session is discovered and reachable.
