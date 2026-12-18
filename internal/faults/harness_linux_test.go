@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -185,15 +186,34 @@ type cluster struct {
 	m    map[string]*machine
 }
 
+// freeAddr hands out a listen address for a mesh port. The ports come from below the kernel's
+// ephemeral range, from a counter shared by the parallel tests: a port taken with ":0" and closed
+// again is in that range, and an outgoing connection of another test can take it before the daemon
+// binds it (seen in CI as "address already in use").
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 2000 {
+		// a founder also listens for joins on the mesh port + 1: hand out pairs
+		p := 20000 + int(nextPort.Add(2))%10000
+		l1, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		if err != nil {
+			continue
+		}
+		l2, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p+1))
+		l1.Close()
+		if err != nil {
+			continue
+		}
+		l2.Close()
+		return l1.Addr().String()
 	}
-	defer l.Close()
-	return l.Addr().String()
+	t.Fatal("no free port in 20000-29999")
+	return ""
 }
+
+var nextPort atomic.Int64
+
+func init() { nextPort.Store(int64(os.Getpid()%5000) * 2) }
 
 // emptyMesh is a mesh with no machines yet (add them with add).
 func emptyMesh(t *testing.T) *cluster {

@@ -34,7 +34,10 @@ in `persist_test.go`). A jump past the spool's 24 h TTL expires queued messages,
 fake sessions (`testdata/sink`: a session file in Claude Code 2.1.352's format and a messaging
 socket, started with argv[0] `claude` so discovery takes it for Claude Code). Messages are sent with
 `rsap send`; acknowledged means `delivered` or `queued` and exit 0. The nine tests run in parallel
-in about 37 s under `-race`; three consecutive runs passed.
+in 31 to 37 s under `-race`; after the port fix below, three consecutive runs passed.
+Mesh ports come from below the kernel's ephemeral range in pairs (the founder's join port is the mesh
+port + 1): a port taken with `:0` and released was once grabbed by another test's outgoing connection
+in CI.
 
 | Fault | Documented behaviour (what the test asserts) | Measured |
 |---|---|---|
