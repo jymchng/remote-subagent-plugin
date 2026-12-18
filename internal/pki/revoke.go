@@ -109,7 +109,9 @@ func (i *Identity) LoadRevocations() RevocationList {
 
 // StoreRevocations verifies l and writes it if it is newer than the stored one. It reports
 // whether the stored list changed.
-func (i *Identity) StoreRevocations(l RevocationList) (bool, error) { return i.storeRevocations(l, true) }
+func (i *Identity) StoreRevocations(l RevocationList) (bool, error) {
+	return i.storeRevocations(l, true)
+}
 
 // storeRevocations is StoreRevocations; record says whether to write an audit record (the founder's
 // own changes are recorded as revoke/unrevoke instead).
