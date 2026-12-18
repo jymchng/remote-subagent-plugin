@@ -65,7 +65,7 @@ func runDaemon(args []string) error {
 		HookAddr:      "127.0.0.1:0",
 		MaxEntities:   *maxEnt,
 		DiscoverEvery: *discover,
-		Logger:        slog.New(slog.NewTextHandler(lf, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		Logger:        slog.New(readyAndWarn{slog.NewTextHandler(lf, &slog.HandlerOptions{Level: slog.LevelInfo})}),
 		MeshLink: func(c *mesh.Config) {
 			c.LinkOptions.Dialer = sh.Dial
 		},
@@ -127,3 +127,20 @@ type debugInfo struct {
 	HeapInuse  uint64 `json:"heap_inuse"`
 	Sys        uint64 `json:"sys"`
 }
+
+// readyAndWarn passes warnings and errors, and the one "daemon ready" line with the start
+// phases (S11), but not the daemon's other informational lines.
+type readyAndWarn struct{ slog.Handler }
+
+func (h readyAndWarn) Handle(ctx context.Context, r slog.Record) error {
+	if r.Level < slog.LevelWarn && r.Message != "daemon ready" {
+		return nil
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h readyAndWarn) WithAttrs(as []slog.Attr) slog.Handler {
+	return readyAndWarn{h.Handler.WithAttrs(as)}
+}
+
+func (h readyAndWarn) WithGroup(n string) slog.Handler { return readyAndWarn{h.Handler.WithGroup(n)} }

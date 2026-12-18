@@ -775,6 +775,7 @@ func (o *orch) idle() error {
 func (o *orch) startup() error {
 	m := o.ms[len(o.ms)-1]
 	var ds []float64
+	var phases []string
 	for i := 0; i < 3; i++ {
 		o.stopDaemon(m)
 		d, err := o.startDaemon(m)
@@ -782,9 +783,10 @@ func (o *orch) startup() error {
 			return err
 		}
 		ds = append(ds, d.Seconds())
+		phases = append(phases, lastReadyLine(filepath.Join(m.rsapHome, "daemon.log")))
 	}
 	sort.Float64s(ds)
-	o.result("startup", map[string]any{"machine": m.name, "start_to_ready_seconds": ds})
+	o.result("startup", map[string]any{"machine": m.name, "start_to_ready_seconds": ds, "phases": phases})
 	return o.waitMesh(60 * time.Second)
 }
 
@@ -1068,4 +1070,16 @@ func soakVerdict(ss []soakSample) map[string]any {
 		"sent": last.Sent, "received": last.Received,
 		"pass": ok,
 	}
+}
+
+// lastReadyLine is the daemon's last "daemon ready" log line: how long each start phase took.
+func lastReadyLine(path string) string {
+	b, _ := os.ReadFile(path)
+	lines := strings.Split(string(b), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.Contains(lines[i], "daemon ready") {
+			return lines[i]
+		}
+	}
+	return ""
 }

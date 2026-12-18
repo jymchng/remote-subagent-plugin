@@ -284,24 +284,36 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.hookSrv = &hook.Server{Handler: d.Hook, Token: d.token, Health: d.healthJSON}
 
+	phases := make([]any, 0, 16)
+	mark := time.Now()
+	phase := func(name string) {
+		now := time.Now()
+		phases = append(phases, name+"_ms", now.Sub(mark).Milliseconds())
+		mark = now
+	}
+	phase("listeners")
 	if err := d.Peers.Start(ctx); err != nil {
 		return fmt.Errorf("daemon: peers: %w", err)
 	}
 	// P07-R8: restore this machine's own entities, tombstones and clock before reconciling with
 	// `claude agents`, which then marks what no longer exists. A bad file is moved aside, never fatal.
+	phase("peers")
 	if err := d.Registry.Load(d.cfg.RegistryFile()); err != nil {
 		d.log.Warn("registry state not restored", "err", err)
 	}
+	phase("registry_load")
 	d.stopSave = d.Registry.AutoSave(d.cfg.RegistryFile(), 500*time.Millisecond, func(err error) { d.log.Warn("registry save failed", "err", err) })
 	if _, err := d.Spawner.Reconcile(ctx); err != nil {
 		d.log.Warn("reconcile failed", "err", err)
 	}
+	phase("reconcile")
 	if d.Scanner != nil {
 		if err := d.Scanner.ScanOnce(ctx); err != nil {
 			d.log.Warn("first scan failed", "err", err)
 		}
 		d.goRun(func() { d.Scanner.Run(ctx) })
 	}
+	phase("first_scan")
 	if d.Mesh != nil {
 		d.renewFounder() // before the listeners: a founder that was off for months starts with a valid certificate
 		if err := d.Mesh.Start(ctx); err != nil {
@@ -317,6 +329,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 			d.goRun(func() { d.serveJoin(ctx, jl, jm) })
 		}
 	}
+	phase("mesh")
 	d.goRun(func() { d.Inventory.Run(ctx) })
 	d.goRun(func() { d.auditLoop(ctx) })
 	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
@@ -333,6 +346,8 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.adminLn = aln
 	d.goRun(func() { d.serveAdmin(ctx) })
+	phase("rest")
+	d.log.Info("daemon ready", append([]any{"start_ms", time.Since(d.started).Milliseconds(), "entities", d.Registry.Snapshot().Len()}, phases...)...)
 	return nil
 }
 
