@@ -28,6 +28,9 @@ on:
       runner:
         description: "runs-on label (self-hosted for a 24 h soak)"
         default: ubuntu-latest
+      rate:
+        description: "soak: offered messages/s across the mesh (PRD-19: 10% of S6)"
+        default: "10000"
   pull_request:
     types: [labeled]
 
@@ -107,6 +110,9 @@ jobs:
       - name: soak
         env:
           HOURS: ${{ inputs.hours || '24' }}
+          # A labelled pull request soaks at 500 msg/s: below what 5 machines deliver today
+          # (about 1,600 msg/s, docs/PERFORMANCE.md), so growth means a leak, not a backlog.
+          RATE: ${{ inputs.rate || '500' }}
           RUNNER_LABEL: ${{ inputs.runner || 'ubuntu-latest' }}
         run: |
           ulimit -n 1048576 || ulimit -n "$(ulimit -Hn)"
@@ -116,7 +122,7 @@ jobs:
             h=5.5
           fi
           "$RUNNER_TEMP/loadtest" run -machines 5 -sessions 200 -scenarios soak \
-            -soak-hours "$h" -soak-rate 10000 -soak-every 1m \
+            -soak-hours "$h" -soak-rate "$RATE" -soak-every 1m \
             -work "$RUNNER_TEMP/lt" -out "$RUNNER_TEMP/out"
       - name: verdict
         if: always()
