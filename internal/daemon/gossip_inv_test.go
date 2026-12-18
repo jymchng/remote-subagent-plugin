@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -133,7 +134,7 @@ func TestGossipedInventoryGoesStale(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	for _, c := range b.candidates() {
-		if c.Machine == "gamma" && (c.Stale || time.Since(c.InventoryAt) > 5*time.Second) {
+		if c.Machine == "gamma" && (c.Stale || time.Since(c.InventoryAt) > rpc.StaleAfter/2) {
 			t.Fatalf("fresh gossip must not look stale: %+v", c)
 		}
 	}
