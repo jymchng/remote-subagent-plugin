@@ -33,8 +33,10 @@ const (
 	capVersion3       = 0x20080522
 )
 
-// harden applies the process hardening and returns one line per step for the log.
-func harden() []string {
+// Harden applies the process hardening and returns one line per step for the log. Call it once,
+// from the daemon process itself (`rsap serve`), before the daemon starts: it changes the whole
+// process, so an in-process test daemon must not call it.
+func Harden() []string {
 	var out []string
 	if _, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, prSetDumpable, 0, 0); e != 0 {
 		out = append(out, "PR_SET_DUMPABLE=0 failed: "+e.Error())

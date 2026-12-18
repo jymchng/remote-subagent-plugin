@@ -36,7 +36,7 @@ func TestHardenChild(t *testing.T) {
 		t.Skip("run by TestHardenSetsNotDumpableAndChildrenAreUnaffected")
 	}
 	before, _ := dumpable()
-	steps := harden()
+	steps := Harden()
 	after, _ := dumpable()
 	t.Logf("steps=%v before=%d after=%d", steps, before, after)
 	// a process the daemon starts (claude) is dumpable again after execve: its /proc files are its
