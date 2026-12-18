@@ -269,11 +269,16 @@ func (o *orch) setup() error {
 	o.result("setup.links_seconds", time.Since(t0).Seconds())
 	// Session hosts.
 	t1 := time.Now()
+	errs := make(chan error, len(o.ms))
 	for _, m := range o.ms {
-		if err := o.startHost(m); err != nil {
+		go func(m *machine) { errs <- o.startHost(m) }(m)
+	}
+	for range o.ms {
+		if err := <-errs; err != nil {
 			return err
 		}
 	}
+	o.result("setup.hosts_seconds", time.Since(t1).Seconds())
 	want := o.cfg.Machines * o.cfg.Sessions
 	if err := o.waitEntities(want, 300*time.Second); err != nil {
 		return err
@@ -387,14 +392,16 @@ func (o *orch) startHost(m *machine) error {
 		return err
 	}
 	m.host = cmd
-	for i := 0; i < 600; i++ {
-		if c, err := net.DialTimeout("unix", m.ctl, time.Second); err == nil {
-			c.Close()
+	for t0 := time.Now(); time.Since(t0) < 15*time.Minute; time.Sleep(200 * time.Millisecond) {
+		if r, err := ctl(m, ctlReq{Op: "stats"}); err == nil && r.Sessions >= o.cfg.Sessions {
 			return nil
 		}
-		time.Sleep(100 * time.Millisecond)
+		if cmd.ProcessState != nil {
+			break
+		}
 	}
-	return fmt.Errorf("session host %s did not start", m.name)
+	b, _ := os.ReadFile(filepath.Join(m.dir, "host.out"))
+	return fmt.Errorf("session host %s did not start its %d sessions: %s", m.name, o.cfg.Sessions, b)
 }
 
 func (o *orch) stopAll() {

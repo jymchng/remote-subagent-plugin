@@ -87,16 +87,42 @@ func runHost(args []string) error {
 	if err := os.MkdirAll(c.SockDir, 0o700); err != nil {
 		return err
 	}
-	for i := 0; i < c.Sessions; i++ {
-		if _, err := h.newSession(); err != nil {
-			return fmt.Errorf("session %d: %w", i, err)
-		}
-	}
 	_ = os.Remove(c.Ctl)
 	ln, err := net.Listen("unix", c.Ctl)
 	if err != nil {
 		return err
 	}
+	// Sessions start in parallel; the orchestrator polls "stats" until all are up.
+	errc := make(chan error, 1)
+	go func() {
+		var wg sync.WaitGroup
+		next := make(chan int)
+		for w := 0; w < 32; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range next {
+					if _, err := h.newSession(); err != nil {
+						select {
+						case errc <- fmt.Errorf("session %d: %w", i, err):
+						default:
+						}
+					}
+				}
+			}()
+		}
+		for i := 0; i < c.Sessions; i++ {
+			next <- i
+		}
+		close(next)
+		wg.Wait()
+	}()
+	go func() {
+		if err := <-errc; err != nil {
+			fmt.Fprintln(os.Stderr, "session host:", err)
+			os.Exit(1)
+		}
+	}()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
