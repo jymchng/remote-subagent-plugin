@@ -38,6 +38,8 @@ Wave 4: hardening.
   S12 report); a benchmark gate on every pull request (more than 10% slower or any new allocation fails, self-tested
   with an injected regression); a nightly load test and an on-demand soak (`nightly-load.yml`); a standard-library
   goroutine-leak check; a GOMAXPROCS=1 CI run. Results: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+  The gate does not judge the time of a benchmark under 20 ns on both sides (code alignment alone moves those by
+  2x), only its allocations.
 - `rsap serve` raises the open-file limit to 65,536 (or the hard limit) at start and logs it.
 
 ### Changed (performance)

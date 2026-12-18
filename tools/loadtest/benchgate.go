@@ -52,6 +52,17 @@ func runBenchGate(args []string) error {
 // benchGate parses benchstat's CSV: blocks separated by blank lines, each with a header row
 // (",<old>,,<new>,,,"), a unit row (",sec/op,CI,sec/op,CI,vs base,P") and one row per
 // benchmark ("Name,old,CI,new,CI,delta,P"), ending with a geomean row.
+// alignmentFloor is the time per op under which the gate does not judge sec/op, only allocs/op.
+// Code alignment alone moves a loop this short by 2x: BenchmarkShardIndex measured 7.0 ns on the
+// base and 12.5 ns on the head on a runner, and 12.5 ns and 6.8 ns on a Codespace, for a change
+// in another package (pull request #22).
+const alignmentFloor = 20e-9
+
+func tiny(sec string) bool {
+	v, err := strconv.ParseFloat(sec, 64)
+	return err == nil && v < alignmentFloor
+}
+
 func benchGate(r io.Reader, threshold float64) (bad []gateFinding, checked int, err error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
@@ -82,6 +93,9 @@ func benchGate(r io.Reader, threshold float64) (bad []gateFinding, checked int, 
 		switch unit {
 		case "sec/op":
 			checked++
+			if tiny(old) && tiny(nw) {
+				continue // see alignmentFloor
+			}
 			if strings.HasPrefix(delta, "+") {
 				p, perr := strconv.ParseFloat(strings.TrimSuffix(strings.TrimPrefix(delta, "+"), "%"), 64)
 				if perr == nil && p > threshold {
