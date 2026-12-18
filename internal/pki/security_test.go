@@ -218,6 +218,9 @@ func TestUnsavedIdentityTouchesNoRelativeRevocationFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	wd := t.TempDir()
+	if err := os.Mkdir(filepath.Join(wd, "pki"), 0o700); err != nil { // so a relative write would succeed
+		t.Fatal(err)
+	}
 	t.Chdir(wd)
 	if ok, err := beta.StoreRevocations(l); ok || err == nil {
 		t.Fatalf("an unsaved identity stored a list: %v %v", ok, err)
