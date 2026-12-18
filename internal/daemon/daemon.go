@@ -331,6 +331,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	phase("mesh")
 	d.goRun(func() { d.Inventory.Run(ctx) })
+	d.goRun(func() { d.sampleLookups(ctx) })
 	d.goRun(func() { d.auditLoop(ctx) })
 	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
 	if err := d.startMetrics(); err != nil {
@@ -349,6 +350,20 @@ func (d *Daemon) Start(ctx context.Context) error {
 	phase("rest")
 	d.log.Info("daemon ready", append([]any{"start_ms", time.Since(d.started).Milliseconds(), "entities", d.Registry.Snapshot().Len()}, phases...)...)
 	return nil
+}
+
+// sampleLookups feeds rsap_registry_lookup_seconds from outside the message path.
+func (d *Daemon) sampleLookups(ctx context.Context) {
+	t := time.NewTicker(registry.SampleLookupsEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			d.Registry.SampleLookups(registry.SampleLookupsN)
+		}
+	}
 }
 
 func (d *Daemon) goRun(f func()) {
