@@ -103,7 +103,8 @@ type Event struct {
 
 // Registry owns the snapshot. Reads (Snapshot, Get, ByAlias) are lock-free.
 type Registry struct {
-	snap atomic.Pointer[Snapshot]
+	snap    atomic.Pointer[Snapshot]
+	digestC atomic.Pointer[digestCache] // see digests
 
 	mu       sync.Mutex // serialises writers only
 	machine  string
