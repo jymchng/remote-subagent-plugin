@@ -5,6 +5,22 @@ Status snapshot, updated 2026-12-09 (`v2.0.0-rc2` released as a pre-release). Th
 
 ## Log
 
+### 2026-12-18 16:10 CET
+
+- **Landed in `dev`:** #20 (mesh: batches of up to 64 with one fsync, the lost wake-up fixed), #21 (inotify
+  discovery, start beside reconcile, lookup timing; the nightly load at the runner's scale), #22 (ready within
+  200 ms of settling, cached registry digests, the benchmark gate's alignment floor), #23 (memory leak: one context
+  per mesh machine worker, found by the 5.5 h soak). `dev` at `04597ec`.
+- **Tests:** CI green on each before merging. The nightly load job runs again (the earlier one starved its runner
+  until it lost contact with GitHub). Each fix has a test that fails without it.
+- **Measured (Codespace, `04597ec`; docs/PERFORMANCE.md):** S3 p99 786 to 41 ms (7.2 ms on the CI runner), S10 idle
+  CPU at 10,000 entities 12% to 2.9%, S11 1.12 to 0.32 s, S5 25 machines on one Codespace (full links in 3.8 s), S6
+  6,082 msg/s. Within the owner's 200% margin every SLO is met except S6 and S3 on the Codespace.
+- **In flight:** the 24 h soak on Codespace `w4-perf2-bench` (`04597ec`, 500 msg/s over 5 machines), started
+  14:48 UTC; the first 20 minutes grew far slower than the failed run.
+- **Blockers or decisions:** S6 needs about 5.5x less CPU per message (pebble point reads on the ack and dedup
+  paths, a socket dial per local delivery): a design change, not a fix. Not released.
+
 ### 2026-12-18 10:45 CET
 
 - **Landed in `dev`:** Wave 4. `w4-obs` (#13), `w4-security` (#12), `w4-sim` (#16), the integration branch
