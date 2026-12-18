@@ -317,6 +317,9 @@ func (n *node) churn(op int) {
 	if w.rng.IntN(4) != 0 {
 		alias = fmt.Sprintf("a%d", w.rng.IntN(4))
 	}
+	if op >= 10 { // an alias race: several owners claim the same alias at about the same time
+		alias, op = fmt.Sprintf("r%d", op-10), 0
+	}
 	switch {
 	case op == 0 || len(mine) == 0:
 		e := entity.Entity{ID: n.newID(), Machine: n.name, Role: entity.RoleBG, Status: entity.StatusIdle, Alias: alias, Name: "churn"}
@@ -445,7 +448,7 @@ func (n *node) handleDeliver(origin string, msg spool.Message, respond func(any)
 		}
 	}
 	if n.crashInHandler && !n.crashAfterDeliver {
-		n.crash("inside the delivery handler, before delivering " + msg.MsgID)
+		n.handlerCrash("before delivering " + msg.MsgID)
 		return
 	}
 	// Local delivery: rewrite `from` to the peer socket for the sender, then the stub receiver
@@ -465,7 +468,7 @@ func (n *node) handleDeliver(origin string, msg spool.Message, respond func(any)
 	w.trace("observed %s at %s", msg.MsgID, n.name)
 	if n.crashInHandler {
 		w.or.crashWindow[msg.MsgID] = true
-		n.crash("inside the delivery handler, after delivering " + msg.MsgID + " before dedup Done")
+		n.handlerCrash("after delivering " + msg.MsgID + " before dedup Done")
 		return
 	}
 	if w.cfg.Bug != "no-dedup" {
@@ -474,6 +477,18 @@ func (n *node) handleDeliver(origin string, msg spool.Message, respond func(any)
 		}
 	}
 	respond("delivered")
+}
+
+// handlerCrash kills the daemon in the middle of a delivery; the service manager restarts it.
+func (n *node) handlerCrash(where string) {
+	w := n.w
+	n.crashInHandler = false
+	n.crash("inside the delivery handler, " + where)
+	w.schedule(time.Duration(1000+w.rng.IntN(4000))*time.Millisecond, nil, func() {
+		if !n.up {
+			n.start()
+		}
+	})
 }
 
 // mkLine is a cross-session line as Claude Code's SendMessage writes it (AGENTS.md).
@@ -524,7 +539,7 @@ func (n *node) sendRegistry(o *node) {
 // handleRegistry is mesh.handleRegistry: frames older than the newest applied one are ignored
 // (noteDirectRegistry), "unreachable" in an owner's own frame reads as idle, then ReplaceMachineInc.
 func (n *node) handleRegistry(peer string, ver [2]uint64, inc uint64, ents []entity.Entity) {
-	if cur, ok := n.lastFrame[peer]; ok && (ver[0] < cur[0] || ver[0] == cur[0] && ver[1] <= cur[1]) {
+	if cur, ok := n.lastFrame[peer]; ok && (ver[0] < cur[0] || ver[0] == cur[0] && ver[1] <= cur[1]) && n.w.cfg.Bug != "no-frame-order" {
 		return
 	}
 	n.lastFrame[peer] = ver

@@ -18,10 +18,31 @@ import (
 // simDir is a fresh directory for one run. Tests never touch the real ~/.rsap: nodes keep their
 // files under the test's temp dir.
 func simDir(t testing.TB, name string) string {
-	d := filepath.Join(t.TempDir(), name)
+	d := filepath.Join(baseDir(t), name)
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	return d
+}
+
+// baseDir is where the seeds keep their files. The nodes fsync every message (the real spool), so a
+// RAM-backed /dev/shm makes the PR tier several times faster; RSAP_SIM_DIR overrides, and without
+// /dev/shm the test's temp dir is used. Every directory is removed when the test ends.
+func baseDir(t testing.TB) string {
+	root := os.Getenv("RSAP_SIM_DIR")
+	if root == "" {
+		if st, err := os.Stat("/dev/shm"); err == nil && st.IsDir() {
+			root = "/dev/shm"
+		}
+	}
+	if root == "" {
+		return t.TempDir()
+	}
+	d, err := os.MkdirTemp(root, "rsap-sim-")
+	if err != nil {
+		return t.TempDir()
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
 	return d
 }
 
@@ -40,7 +61,7 @@ func TestSimSeeds(t *testing.T) {
 	if testing.Short() {
 		seeds = min(seeds, 20)
 	}
-	par := max(2, runtime.GOMAXPROCS(0))
+	par := 2 * max(2, runtime.GOMAXPROCS(0)) // the runs wait on fsync more than they compute
 	var (
 		mu       sync.Mutex
 		failures []string
@@ -54,7 +75,7 @@ func TestSimSeeds(t *testing.T) {
 		cwins    atomic.Int64
 		wg       sync.WaitGroup
 	)
-	base := t.TempDir()
+	base := baseDir(t)
 	start := time.Now()
 	for range par {
 		wg.Add(1)
@@ -159,11 +180,11 @@ func firstDiff(a, b string) string {
 // TestSimCatchesBugs proves the checker: with a rule deliberately broken, some seed fails, the
 // error names that seed, and the failing run replays bit-for-bit with the same violations.
 func TestSimCatchesBugs(t *testing.T) {
-	for _, bug := range []string{"no-dedup", "ack-early"} {
+	for _, bug := range []string{"no-dedup", "ack-early", "no-frame-order"} {
 		t.Run(bug, func(t *testing.T) {
 			cfg := func(seed int64, dir string) Config {
-				return Config{Seed: seed, Dir: dir, Bug: bug, Nodes: 3, Drop: 0.1, Dup: 0.2, Msgs: 40,
-					Partitions: 0, Crashes: 0, Stalls: 0, DiskFull: 0, HandlerCrashes: 0}
+				return Config{Seed: seed, Dir: dir, Bug: bug, Nodes: 4, Drop: 0.1, Dup: 0.3, Msgs: 40,
+					Partitions: 1, Crashes: 0, Stalls: 0, DiskFull: 0, HandlerCrashes: 0}
 			}
 			for seed := int64(1); seed <= 20; seed++ {
 				r := Run(cfg(seed, simDir(t, fmt.Sprint(seed))))

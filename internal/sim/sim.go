@@ -34,7 +34,8 @@ type Config struct {
 
 	// Bug deliberately breaks one rule so tests can prove the checker catches it:
 	// "no-dedup" (the receiver skips the duplicate filter), "ack-early" (the sender removes a message
-	// from its spool when it sends it, not when the owner confirms it).
+	// from its spool when it sends it, not when the owner confirms it), "no-frame-order" (a registry
+	// frame older than one already applied is applied anyway).
 	Bug string
 
 	Trace io.Writer // when set, every trace line is written here as well
@@ -388,6 +389,14 @@ func (w *world) runPhases() {
 		op := w.rng.IntN(3)
 		w.schedule(at, nil, func() { n.churn(op) })
 	}
+	// Concurrent claims without a partition: two owners claim one alias within a few milliseconds.
+	for i := 0; i < 2; i++ {
+		at := time.Duration(w.rng.Int64N(int64(c.FaultPhase)))
+		a, b := w.nodes[w.rng.IntN(c.Nodes)], w.nodes[w.rng.IntN(c.Nodes)]
+		race := 20 + i
+		w.schedule(at, nil, func() { a.churn(race) })
+		w.schedule(at+time.Duration(w.rng.IntN(3000))*time.Microsecond, nil, func() { b.churn(race) })
+	}
 	w.planFaults()
 	w.faults = true
 	w.runUntil(faultStart + c.FaultPhase)
@@ -397,6 +406,7 @@ func (w *world) runPhases() {
 	w.split = false
 	for _, n := range w.nodes {
 		n.stalledUntil = 0
+		n.crashInHandler = false
 		n.diskFull.Store(false)
 		if !n.up {
 			n.start()
@@ -440,6 +450,14 @@ func (w *world) planFaults() {
 			w.trace("partition %v", sides)
 			w.relink()
 		})
+		// both sides claim the same alias while they cannot see each other
+		race := 10 + i
+		for j, n := range w.nodes {
+			if j == 0 || sides[j] != sides[0] {
+				n := n
+				w.schedule(at+time.Second+time.Duration(w.rng.IntN(1000))*time.Millisecond, nil, func() { n.churn(race) })
+			}
+		}
 		w.schedule(at+d, nil, func() {
 			w.split = false
 			w.trace("heal")
