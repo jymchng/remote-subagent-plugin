@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/audit"
@@ -49,4 +51,27 @@ func (d *Daemon) auditLoop(ctx context.Context) {
 			l.Prune()
 		}
 	}
+}
+
+// SecureHome makes RSAP_HOME private (0700) and returns what it changed. The spool, the dedup
+// store and the registry are written by pebble and os.CreateTemp with modes the umask decides
+// (0644 under the usual 022), and they hold message lines; the audit trail names every machine. All
+// of that is private only because the home is. `mkdir -p` (the installer, a user) creates the home
+// 0755, and daemon.New's MkdirAll does not tighten an existing directory (threat review S-3).
+// A home that is a symlink is followed: the user chose where it lives.
+func SecureHome(home string) (changed bool, err error) {
+	st, err := os.Stat(home)
+	if err != nil {
+		return false, err
+	}
+	if !st.IsDir() {
+		return false, fmt.Errorf("RSAP_HOME %s is not a directory", home)
+	}
+	if st.Mode().Perm() == 0o700 {
+		return false, nil
+	}
+	if err := os.Chmod(home, 0o700); err != nil {
+		return false, fmt.Errorf("RSAP_HOME %s has mode %04o and cannot be made private: %w", home, st.Mode().Perm(), err)
+	}
+	return true, nil
 }

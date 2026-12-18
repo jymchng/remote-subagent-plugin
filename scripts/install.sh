@@ -246,6 +246,8 @@ main() {
       trust_dirs+=("$(cd "$p" && pwd)")
     done
   fi
+  # the home holds keys, the spool and the audit trail: private before anything is written in it
+  mkdir -p "$RSAP_HOME" && chmod 700 "$RSAP_HOME" || die "cannot create $RSAP_HOME"
   mkdir -p "$RSAP_HOME/work"
   trust_dirs+=("$RSAP_HOME/work")
   step "trust project directories" "$RSAP" trust "${trust_dirs[@]}"

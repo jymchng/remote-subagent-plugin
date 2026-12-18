@@ -147,3 +147,30 @@ func TestDaemonAuditFileAndAliasRename(t *testing.T) {
 	cancel()
 	d.auditLoop(ctx) // returns at once on a cancelled context, after one prune
 }
+
+// Threat review S-3: a home created 0755 (by `mkdir -p`) is made 0700, so the pebble stores inside
+// it (0644 files) are not readable by other users.
+func TestSecureHomeTightensALooseHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "h")
+	if err := os.Mkdir(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := SecureHome(home)
+	if err != nil || !changed {
+		t.Fatalf("SecureHome = %v, %v", changed, err)
+	}
+	if st, _ := os.Stat(home); st.Mode().Perm() != 0o700 {
+		t.Fatalf("mode %04o", st.Mode().Perm())
+	}
+	if changed, err := SecureHome(home); err != nil || changed {
+		t.Fatalf("second call = %v, %v", changed, err)
+	}
+	f := filepath.Join(home, "file")
+	_ = os.WriteFile(f, nil, 0o600)
+	if _, err := SecureHome(f); err == nil {
+		t.Fatal("a file accepted as home")
+	}
+}

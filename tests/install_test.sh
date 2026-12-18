@@ -79,6 +79,7 @@ run --yes --version v1.2.3 --prefix "$PFX" --name Box_1 --project "$CASE/proj" -
 check "success: exit 0" test "$RC" = 0 || bad "output" "$OUT"
 check "success: binary installed executable" test -x "$BIN"
 check "success: mode 755" test "$(stat -c %a "$BIN")" = 755
+check "success: RSAP_HOME is private (700)" test "$(stat -c %a "$RSAP_HOME")" = 700
 expected="trust $CASE/proj $RSAP_HOME/work
 mesh init --name box-1 --listen :9443
 install-plugin
