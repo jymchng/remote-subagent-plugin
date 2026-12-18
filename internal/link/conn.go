@@ -32,10 +32,18 @@ var wrrSchedule = []meshproto.Class{
 // buffered and the queues empty, before it flushes (P06-R7 batching, bounded by FlushIdle).
 const yieldsBeforeFlush = 3
 
+// dispatcher runs one class's handlers on a pool of at most max worker goroutines, started on
+// demand and stopped after workerIdle without work (P19-R10: no goroutine per frame).
 type dispatcher struct {
-	ch  chan Frame
-	sem chan struct{}
+	ch      chan Frame
+	max     int32
+	idleFor time.Duration
+	workers atomic.Int32 // running workers
+	idle    atomic.Int32 // workers waiting for a frame
 }
+
+// workerIdle is how long a handler worker waits for a frame before it exits (a variable for tests).
+var workerIdle = 2 * time.Second
 
 // Conn is one established, authenticated link to a peer machine.
 type Conn struct {
@@ -44,7 +52,8 @@ type Conn struct {
 	peer      PeerInfo
 	initiator bool
 
-	br *bufio.Reader
+	br  *bufio.Reader
+	dec frameDecoder // reader-owned
 
 	queues [meshproto.NumClasses]*classQueue
 	wake   chan struct{}
@@ -141,16 +150,13 @@ func newConn(nc *tls.Conn, o Options, initiator bool, testHello func(*meshproto.
 		c.queues[i] = newClassQueue(o.QueueFrames, o.QueueBytes)
 		c.disp[i] = &dispatcher{
 			ch:  make(chan Frame, o.DispatchQueue),
-			sem: make(chan struct{}, o.HandlerConcurrency),
+			max: int32(o.HandlerConcurrency), idleFor: workerIdle,
 		}
 	}
-	c.wg.Add(3 + int(meshproto.NumClasses))
+	c.wg.Add(3)
 	go c.readLoop()
 	go c.writeLoop()
 	go c.pingLoop()
-	for i := range c.disp {
-		go c.dispatchLoop(meshproto.Class(i))
-	}
 	return c, nil
 }
 
@@ -304,7 +310,7 @@ func (c *Conn) Call(ctx context.Context, class meshproto.Class, kind string, bod
 func (c *Conn) readLoop() {
 	defer c.wg.Done()
 	for {
-		f, err := decodeFrame(c.br)
+		f, err := c.dec.decode(c.br)
 		if err != nil {
 			c.fail(fmt.Errorf("link: read: %w", err))
 			return
@@ -337,13 +343,16 @@ func (c *Conn) dispatch(f Frame) {
 	d := c.disp[f.Class]
 	select {
 	case d.ch <- f:
+		c.spawnWorker(d)
 		return
 	default:
 	}
+	c.spawnWorker(d)
 	t := time.NewTimer(c.opts.SendTimeout)
 	defer t.Stop()
 	select {
 	case d.ch <- f:
+		c.spawnWorker(d)
 	case <-t.C:
 		if f.Flags&FlagRequest != 0 {
 			c.replyNow(f, meshproto.KindError, errBody("busy", "handler queue full"))
@@ -376,25 +385,56 @@ func errBody(code, msg string) []byte {
 	return b
 }
 
-func (c *Conn) dispatchLoop(class meshproto.Class) {
-	defer c.wg.Done()
-	d := c.disp[class]
+// spawnWorker starts a handler worker for d unless one is idle or max are running. It is called
+// after every frame is queued, so a queued frame always has a worker that will take it: a worker
+// that times out checks the queue once more after it stops counting itself as idle.
+func (c *Conn) spawnWorker(d *dispatcher) {
+	if d.idle.Load() > 0 {
+		return
+	}
 	for {
+		n := d.workers.Load()
+		if n >= d.max {
+			return
+		}
+		if d.workers.CompareAndSwap(n, n+1) {
+			break
+		}
+	}
+	c.handlersWG.Add(1)
+	go c.worker(d)
+}
+
+func (c *Conn) worker(d *dispatcher) {
+	defer c.handlersWG.Done()
+	t := time.NewTimer(d.idleFor)
+	defer t.Stop()
+	for {
+		d.idle.Add(1)
+		select {
+		case f := <-d.ch:
+			d.idle.Add(-1)
+			c.runHandler(f)
+			t.Reset(d.idleFor)
+			continue
+		case <-t.C:
+		case <-c.done:
+		}
+		d.idle.Add(-1)
+		d.workers.Add(-1)
 		select {
 		case <-c.done:
 			return
+		default:
+		}
+		// A frame queued after our last receive, while the dispatcher still saw us idle.
+		select {
 		case f := <-d.ch:
-			select {
-			case d.sem <- struct{}{}:
-			case <-c.done:
-				return
-			}
-			c.handlersWG.Add(1)
-			go func() {
-				defer c.handlersWG.Done()
-				defer func() { <-d.sem }()
-				c.runHandler(f)
-			}()
+			d.workers.Add(1)
+			c.runHandler(f)
+			t.Reset(d.idleFor)
+		default:
+			return
 		}
 	}
 }
