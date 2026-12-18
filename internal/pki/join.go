@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 )
 
 // ErrJoinRejected is the single error for a wrong, expired or already-used token
@@ -63,26 +65,77 @@ func (m *Mesh) HandleJoin(req JoinRequest) (JoinResponse, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	tokenOK, err := m.consumeToken(req.Secret, csrOK)
+	// The name must be free: not revoked (P04-R7: a revoked name cannot rejoin until unrevoke or
+	// --replace), not the founder's, and not held by a machine whose certificate is still valid.
+	// Without the last two checks any token holder could obtain a certificate that names an existing
+	// member and act as it on the mesh (threat review S-1). A refusal for the name does not spend
+	// the token.
+	revs := m.Self.LoadRevocations()
+	nameOK := csrOK && !revs.Has(req.Machine) && !m.nameInUse(req.Machine, revs)
+	tokenOK, err := m.consumeToken(req.Secret, nameOK)
 	if err != nil {
+		m.auditJoin(req.Machine, "", audit.ResultError, "token store")
 		return reject, ErrJoinRejected // storage trouble must not distinguish either
 	}
-	if !tokenOK || !csrOK {
-		return reject, ErrJoinRejected
-	}
-	if m.Self.LoadRevocations().Has(req.Machine) { // P04-R7: a revoked name cannot rejoin until unrevoke
+	if !tokenOK || !nameOK {
+		why := "token"
+		if tokenOK {
+			why = "name revoked, in use or invalid, or a bad CSR"
+		}
+		m.auditJoin(req.Machine, "", audit.ResultRefused, why)
 		return reject, ErrJoinRejected
 	}
 	der, err := issueCert(m.Self.ca, m.caKey, pub, m.meshID, req.Machine, m.now())
 	if err != nil {
 		return reject, ErrJoinRejected
 	}
+	serial := ""
 	if leaf, perr := x509.ParseCertificate(der); perr == nil {
-		if err := m.recordIssued(req.Machine, SerialHex(leaf.SerialNumber)); err != nil {
+		serial = SerialHex(leaf.SerialNumber)
+		if err := m.recordIssued(req.Machine, serial); err != nil {
 			return reject, ErrJoinRejected // without the record a later revoke could not name the serial
 		}
 	}
+	m.auditJoin(req.Machine, serial, audit.ResultOK, "")
 	return JoinResponse{MeshID: m.meshID, CertPEM: encodeCert(der), CAPEM: encodeCert(m.Self.ca.Raw)}, nil
+}
+
+// nameInUse reports whether machine names a live member: the founder itself, or a machine the
+// founder issued a certificate for whose serial is not revoked. After `rsap mesh revoke` every
+// serial of the name is on the list, so `--replace` (which lifts only the name block) frees it.
+// Caller holds m.mu.
+func (m *Mesh) nameInUse(machine string, revs RevocationList) bool {
+	if machine == m.Self.Machine {
+		return true
+	}
+	issued, err := m.readIssued()
+	if err != nil {
+		return true // cannot tell: refuse rather than hand out a second identity
+	}
+	for _, s := range issued[machine] {
+		if !revs.HasSerial(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// auditJoin records a join decision on the signer. The actor is the machine the joiner claims to
+// be: nothing else is known about it yet.
+func (m *Mesh) auditJoin(machine, serial, result, detail string) {
+	ev := audit.Event{Op: audit.OpJoin, Result: result, Machine: m.Self.Machine, ActorMachine: clip(machine), Target: clip(machine), Detail: detail}
+	if serial != "" {
+		ev.Serials = []string{serial}
+	}
+	_ = audit.For(m.dir).Record(ev)
+}
+
+// clip keeps an unauthenticated name short in the audit trail (a valid name is at most 32 bytes).
+func clip(s string) string {
+	if len(s) > 64 {
+		return s[:64]
+	}
+	return s
 }
 
 // Join runs on the joiner. It generates the key locally, calls send (which must
@@ -151,6 +204,8 @@ func (m *Mesh) ServeJoin(c net.Conn) error {
 		req = JoinRequest{}
 	}
 	resp, _ := m.HandleJoin(req)
+	clear(req.Secret) // P22-R4: the bearer secret is not kept in memory longer than the check
+	clear(line)
 	b, _ := json.Marshal(resp)
 	_, err = c.Write(append(b, '\n'))
 	return err
@@ -163,7 +218,9 @@ func JoinOverConn(c net.Conn) func(JoinRequest) (JoinResponse, error) {
 		if err != nil {
 			return JoinResponse{}, err
 		}
-		if _, err := c.Write(append(b, '\n')); err != nil {
+		_, err = c.Write(append(b, '\n'))
+		clear(b) // the line carries the token secret
+		if err != nil {
 			return JoinResponse{}, err
 		}
 		line, err := bufio.NewReaderSize(io.LimitReader(c, maxJoinLine), 4096).ReadBytes('\n')
