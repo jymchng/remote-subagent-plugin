@@ -72,6 +72,9 @@ Wave 4: hardening.
   read without following symlinks and zeroed after use (S-10).
 
 ### Fixed
+- Memory leak: every machine worker of the mesh sender (one starts whenever a machine has messages queued, and
+  leaves when there are none) left its context registered with the mesh's for good. A 5.5 h soak at 500 msg/s
+  grew each daemon's heap by about 1 GB.
 - A message for a session of a revoked machine was acknowledged and waited in the spool until it expired; it is
   refused as `unreachable`.
 - The line parser let a number that is not JSON through, and read invalid UTF-8 in `from` differently from Claude
