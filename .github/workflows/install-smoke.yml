@@ -58,7 +58,7 @@ jobs:
           ver=()
           [ "$VERSION" = latest ] || ver=(--version "$VERSION")
           start=$(date +%s)
-          curl -fsSL "$SCRIPT" | bash -s -- --yes --name ci1 --host 127.0.0.1 "${ver[@]}"
+          curl -fsSL "$SCRIPT" | bash -s -- --yes --name ci1 --host 127.0.0.1 ${ver[@]+"${ver[@]}"}
           rsap status
           took=$(( $(date +%s) - start ))
           echo "install to a green status: ${took}s"
@@ -84,7 +84,7 @@ jobs:
           [ "$VERSION" = latest ] || ver=(--version "$VERSION")
           sum() { shasum -a 256 "$HOME/.rsap/pki/machine.crt" "$HOME/.rsap/pki/ca.crt" | awk '{print $1}'; }
           before=$(sum)
-          curl -fsSL "$SCRIPT" | bash -s -- --yes --name ci1 --host 127.0.0.1 "${ver[@]}"
+          curl -fsSL "$SCRIPT" | bash -s -- --yes --name ci1 --host 127.0.0.1 ${ver[@]+"${ver[@]}"}
           rsap status
           [ "$before" = "$(sum)" ] || { echo "::error::the second run changed the mesh identity"; exit 1; }
       - name: uninstall

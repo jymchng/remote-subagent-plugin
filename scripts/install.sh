@@ -84,14 +84,9 @@ write_hardening() {
     echo "# Written by RSAP's install.sh (PRD-22 P22-R5). To turn it off, delete this file and run"
     echo "# 'systemctl --user daemon-reload', or re-run the installer with --no-harden."
     echo "# Sessions the daemon starts inherit this sandbox: add the directories they must write to."
-    echo "[Service]"
-    echo "NoNewPrivileges=true"
-    echo "ProtectSystem=strict"
-    echo "ReadWritePaths=-%h -/tmp -/var/tmp -%t"
+    printf '%s\n' "[Service]" "NoNewPrivileges=true" "ProtectSystem=strict" "ReadWritePaths=-%h -/tmp -/var/tmp -%t"
     [ -z "$rw" ] || echo "ReadWritePaths=${rw# }"
-    echo "RestrictSUIDSGID=true"
-    echo "LockPersonality=true"
-    echo "RestrictRealtime=true"
+    printf '%s\n' "RestrictSUIDSGID=true" "LockPersonality=true" "RestrictRealtime=true"
   } > "$tmp" || { rm -f "$tmp"; return 1; }
   chmod 644 "$tmp" && mv -f "$tmp" "$dir/10-hardening.conf"
 }
@@ -270,7 +265,10 @@ main() {
     fi
     step "install service" "$RSAP" install-service
   fi
-  step "start rsap" "$RSAP" up
+  # A re-run finds the daemon running (exit 3): restart it so the new binary serves (P17-R6; sessions keep running).
+  local up_rc=0; info "start rsap"; "$RSAP" up </dev/null || up_rc=$?
+  if [ "$up_rc" = 3 ]; then step "restart rsap" "$RSAP" restart
+  elif [ "$up_rc" != 0 ]; then err "step 'start rsap' failed (exit $up_rc): $RSAP up"; exit "$up_rc"; fi
 
   # 7. summary
   echo

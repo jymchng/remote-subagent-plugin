@@ -15,8 +15,13 @@ Wave 5: release and cutover.
   Code from npm, after every release, weekly and on installer changes: `rsap status` green within 60 s, a second run
   that changes no identity, and `rsap uninstall --purge`.
 
+### Fixed
+- Re-running the installer on a machine whose daemon runs failed at its last step (`rsap up`: already running, exit
+  3), so a re-run could not upgrade (P17-R6). It now restarts the daemon onto the new binary; sessions keep running.
+  Found by the new install smoke test.
+
 ### Changed
-- `scripts/install.sh` is back under its 300-line budget (PRD-17); its behaviour is unchanged.
+- `scripts/install.sh` is back under its 300-line budget (PRD-17).
 
 ## [2.2.0] - 2026-12-18
 
