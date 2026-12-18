@@ -12,6 +12,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 	"github.com/cockroachdb/pebble/bloom"
+	"github.com/cockroachdb/pebble/vfs"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 )
@@ -194,8 +195,15 @@ func (quiet) Fatalf(f string, a ...interface{}) {
 	panic(fmt.Sprintf(f, a...))
 }
 
+// testFS, when set (tests only), is the filesystem pebble uses: a strict in-memory FS lets a
+// test cut power (keep only what was synced) and reopen.
+var testFS vfs.FS
+
 func pebbleOptions() *pebble.Options {
 	o := &pebble.Options{Logger: quiet{}}
+	if testFS != nil {
+		o.FS = testFS
+	}
 	o.Levels = make([]pebble.LevelOptions, 7)
 	for i := range o.Levels {
 		o.Levels[i].FilterPolicy = bloom.FilterPolicy(10)
@@ -451,14 +459,25 @@ type pending struct {
 func (s *Spool) process(group []*op) {
 	bs := s.newBatch()
 	var out []pending
+	durable := false // the batch holds an append: it must be on disk before anyone hears "ok"
 	flush := func() {
 		if bs.nOps == 0 && len(out) == 0 {
 			return
 		}
 		var err error
 		if bs.nOps > 0 {
-			err = bs.b.Commit(pebble.Sync)
+			// Persist before ack: a batch with an append is synced before Append returns. A
+			// batch of deletes only (Ack, Expire) is not: losing it in a power cut brings the
+			// message back, the sender delivers it again and the receiver's durable dedup record
+			// answers "delivered" without a second delivery. The next synced batch (WAL order)
+			// makes the deletes durable too. This keeps an fsync off the serial delivery path.
+			wo := pebble.NoSync
+			if durable {
+				wo = pebble.Sync
+			}
+			err = bs.b.Commit(wo)
 		}
+		durable = false
 		bs.b.Close()
 		if err != nil {
 			for i := range out {
@@ -476,6 +495,7 @@ func (s *Spool) process(group []*op) {
 	for _, o := range group {
 		switch o.kind {
 		case opAppend:
+			durable = true
 			out = append(out, pending{o, s.doAppend(bs, o)})
 		case opDelete:
 			out = append(out, pending{o, s.doDelete(bs, o)})
