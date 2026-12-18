@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 )
@@ -80,7 +81,21 @@ func (s *Spawner) lookup(id entity.ID) (entity.Entity, string, error) {
 
 // Stop runs `claude stop <id>` and waits until the process is gone. The entity stays in
 // the registry as stopped, so a later Wake can resume it.
-func (s *Spawner) Stop(ctx context.Context, id entity.ID) error {
+func (s *Spawner) Stop(ctx context.Context, id entity.ID) (err error) {
+	defer func() {
+		if s.cfg.Audit == nil {
+			return
+		}
+		a := s.actor(ctx, "")
+		ev := audit.Event{Op: audit.OpStop, Machine: s.cfg.Machine, ActorMachine: a.Machine, ActorEntity: a.Entity, Target: string(id)}
+		if e, ok := s.reg.Get(id); ok {
+			ev.Alias = e.Alias
+		}
+		if err != nil {
+			ev.Result, ev.Code, ev.Detail = audit.ResultRefused, string(CodeOf(err)), firstLine(err.Error())
+		}
+		_ = s.cfg.Audit.Record(ev)
+	}()
 	e, short, err := s.lookup(id)
 	if err != nil {
 		return err
