@@ -386,8 +386,9 @@ func (d *Daemon) sampleLookups(ctx context.Context) {
 }
 
 // initialSettle is how long Start waits for reconcile and the first discovery scan before it
-// reports ready anyway; they then finish in the background.
-const initialSettle = 500 * time.Millisecond
+// reports ready anyway; they then finish in the background. A machine with a few sessions
+// settles well within it; at 5,000 sessions the wait is spent whatever its length (S11).
+const initialSettle = 200 * time.Millisecond
 
 func (d *Daemon) goRun(f func()) {
 	d.wg.Add(1)
