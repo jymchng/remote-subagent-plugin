@@ -32,6 +32,7 @@ func spoolLogs(t *testing.T, m *machine) []string {
 // delivered; new sends work. Pebble reads a cut tail like the torn write of a crash, so the loss of
 // the records after the cut is not detected (recorded in prds/WAVE4-sim.md).
 func TestTruncatedSpoolSegment(t *testing.T) {
+	t.Parallel()
 	ms := newMesh(t, "a", "b")
 	a, b := ms.m["a"], ms.m["b"]
 	s := b.sink("s1")

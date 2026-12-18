@@ -14,6 +14,7 @@ import (
 // listed as orphaned, and a message for them is refused (unreachable, never acknowledged); a and b
 // keep working with each other.
 func TestRevokedCertificate(t *testing.T) {
+	t.Parallel()
 	ms := newMesh(t, "a", "b", "c")
 	a, b, c := ms.m["a"], ms.m["b"], ms.m["c"]
 	s := c.sink("s1")
@@ -57,6 +58,7 @@ func TestRevokedCertificate(t *testing.T) {
 // certificate=expired and a critical cert_expired alert. It comes back by rejoining: the founder
 // revokes the old certificate and mints a token with --replace, and b runs `mesh join --replace`.
 func TestExpiredCertificate(t *testing.T) {
+	t.Parallel()
 	ms := emptyMesh(t)
 	a, b := ms.add("a"), ms.add("b")
 	foundIn(t, a, time.Now().Add(-100*24*time.Hour))

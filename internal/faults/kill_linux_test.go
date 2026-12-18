@@ -12,6 +12,7 @@ import (
 // ("queued" in the sender's spool) while the receiver is gone; when it comes back every
 // acknowledged message is delivered, in order.
 func TestKillReceiverMidBurst(t *testing.T) {
+	t.Parallel()
 	ms := newMesh(t, "a", "b")
 	a, b := ms.m["a"], ms.m["b"]
 	s := b.sink("s1")
@@ -38,6 +39,7 @@ func TestKillReceiverMidBurst(t *testing.T) {
 // Documented behaviour: what was acknowledged was persisted first, so after the restart the
 // sender delivers all of it once the receiver is back.
 func TestKillSenderWithAFullSpool(t *testing.T) {
+	t.Parallel()
 	ms := newMesh(t, "a", "b")
 	a, b := ms.m["a"], ms.m["b"]
 	s := b.sink("s1")

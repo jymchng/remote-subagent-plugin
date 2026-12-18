@@ -16,6 +16,7 @@ import (
 // hang on it: every send is acknowledged within the deliver wait (it is queued once the stalled
 // peer does not answer); after SIGCONT the backlog is delivered in order and nothing is lost.
 func TestStalledReceiver(t *testing.T) {
+	t.Parallel()
 	ms := newMesh(t, "a", "b")
 	a, b := ms.m["a"], ms.m["b"]
 	s := b.sink("s1")
@@ -48,6 +49,7 @@ func TestStalledReceiver(t *testing.T) {
 // slow receiver holds up only its own messages. Another session on the same machine keeps getting
 // its messages at once, and the slow one gets all of its messages, in order, once it reads.
 func TestSlowReadingReceiver(t *testing.T) {
+	t.Parallel()
 	ms := newMesh(t, "a", "b")
 	a, b := ms.m["a"], ms.m["b"]
 	slow := b.sink("slow", "-pause", "6s")
@@ -85,6 +87,7 @@ func TestSlowReadingReceiver(t *testing.T) {
 // before is kept and delivered; a message to a session on the same machine still goes through
 // (it does not use the spool); after the disk is freed, sends are accepted again.
 func TestDiskFull(t *testing.T) {
+	t.Parallel()
 	ms := newMesh(t, "a", "b")
 	a, b := ms.m["a"], ms.m["b"]
 	s := b.sink("s1")

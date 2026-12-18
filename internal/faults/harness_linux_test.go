@@ -9,8 +9,8 @@ import (
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/x509"
-	"encoding/pem"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"os"
@@ -452,7 +452,9 @@ type sendResult struct {
 	took          time.Duration
 }
 
-func (r sendResult) acked() bool { return r.code == 0 && (r.result == "delivered" || r.result == "queued") }
+func (r sendResult) acked() bool {
+	return r.code == 0 && (r.result == "delivered" || r.result == "queued")
+}
 
 // send sends message number i (token m-%05d, padded to size bytes) from machine m to id.
 func (m *machine) send(id string, i, size int) sendResult {

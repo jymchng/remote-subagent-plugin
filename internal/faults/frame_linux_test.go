@@ -19,6 +19,7 @@ import (
 // ErrBadFrame) and nothing else: it keeps running, its real link to b stays up, and messages
 // sent before, during and after are all delivered in order.
 func TestCorruptFrames(t *testing.T) {
+	t.Parallel()
 	ms := newMesh(t, "a", "b")
 	a, b := ms.m["a"], ms.m["b"]
 	s := b.sink("s1")
