@@ -846,7 +846,7 @@ func TestAckMany(t *testing.T) {
 		s.Append(msg(id, fA, dA))
 	}
 	s.Append(msg("d", fA, dB))
-	refs := []AckRef{{dA, "a"}, {dA, "c"}, {dB, "d"}, {dA, "never"}, {dA, "a"}}
+	refs := []AckRef{{Dest: dA, MsgID: "a"}, {Dest: dA, MsgID: "c"}, {Dest: dB, MsgID: "d"}, {Dest: dA, MsgID: "never"}, {Dest: dA, MsgID: "a"}}
 	if err := s.AckMany(refs); err != nil {
 		t.Fatal(err)
 	}
@@ -862,5 +862,72 @@ func TestAckMany(t *testing.T) {
 	}
 	if d := s.Dests(); len(d) != 1 || d[0] != dA {
 		t.Fatalf("dests %v", d)
+	}
+}
+
+// Refs from Pending let AckMany delete without reading the records back; the counters and what is
+// left must be exactly as with a lookup, also when index hashes collide (then the lookup decides).
+func TestAckManyByPendingRefs(t *testing.T) {
+	for _, collide := range []bool{false, true} {
+		if collide {
+			hashFor = func([]byte) uint64 { return 7 }
+		}
+		s := open(t, tmpDir(t), opts())
+		for i := 0; i < 6; i++ {
+			s.Append(msg(fmt.Sprintf("m%d", i), fA, dA))
+		}
+		p := s.Pending(dA, 0)
+		var refs []AckRef
+		for _, m := range p[:4] {
+			if m.gseq == 0 || m.size == 0 {
+				t.Fatalf("Pending did not record the position: %+v", m)
+			}
+			refs = append(refs, m.Ref())
+		}
+		if err := s.AckMany(refs); err != nil {
+			t.Fatal(err)
+		}
+		st := s.Stats()
+		left := s.Pending(dA, 0)
+		if st.Acks != 4 || st.Dests[dA].Depth != 2 || len(left) != 2 || left[0].MsgID != "m4" || left[1].MsgID != "m5" {
+			t.Fatalf("collide=%v: %+v left %v", collide, st, left)
+		}
+		var want int64
+		for _, m := range left {
+			want += m.size
+		}
+		if st.Dests[dA].Bytes != want {
+			t.Fatalf("collide=%v: bytes %d, want %d", collide, st.Dests[dA].Bytes, want)
+		}
+		// acking the same refs again changes nothing
+		if err := s.AckMany(refs); err != nil || s.Stats().Acks != 4 {
+			t.Fatalf("second AckMany: %v %+v", err, s.Stats())
+		}
+		s.Close()
+		hashFor = nil
+	}
+}
+
+// A ref for a message already acked must not touch another message that now holds the same index
+// hash: the lookup decides, and finds nothing.
+func TestAckManyStaleRefUnderCollision(t *testing.T) {
+	hashFor = func([]byte) uint64 { return 7 }
+	defer func() { hashFor = nil }()
+	s := open(t, tmpDir(t), opts())
+	defer s.Close()
+	s.Append(msg("old", fA, dA))
+	stale := s.Pending(dA, 0)[0].Ref()
+	if err := s.AckMany([]AckRef{stale}); err != nil {
+		t.Fatal(err)
+	}
+	s.Append(msg("new", fA, dA)) // the only live message with hash 7, at a new position
+	if err := s.AckMany([]AckRef{stale}); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Stats(); st.Acks != 1 || st.Dests[dA].Depth != 1 {
+		t.Fatalf("a stale ref changed the queue: %+v", st)
+	}
+	if err := s.AckMany([]AckRef{s.Pending(dA, 0)[0].Ref()}); err != nil || s.Stats().TotalDepth != 0 {
+		t.Fatalf("the live message could not be acked: %v %+v", err, s.Stats())
 	}
 }

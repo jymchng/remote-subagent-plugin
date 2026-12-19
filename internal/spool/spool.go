@@ -34,6 +34,17 @@ type Message struct {
 	Line     []byte
 	Hops     int
 	Enqueued time.Time
+
+	// set by Pending: where the record is stored and its size, so AckMany can delete it
+	// without reading it back (Ref)
+	gseq uint64
+	size int64
+}
+
+// Ref names m for AckMany. A Message from Pending carries its storage position, which lets the
+// delete skip reading the record back; a hand-made one is looked up as by Ack.
+func (m Message) Ref() AckRef {
+	return AckRef{Dest: m.Dest, MsgID: m.MsgID, gseq: m.gseq, size: m.size}
 }
 
 // Options configure a Spool. Zero values select the defaults of PRD-09 P09-R7/R12.
@@ -227,6 +238,8 @@ const (
 type delKey struct {
 	dest entity.ID
 	id   string
+	gseq uint64 // known storage position (Message.Ref), 0 = look it up
+	size int64
 }
 
 type result struct {
@@ -696,6 +709,14 @@ func (s *Spool) doDelete(bs *batchState, o *op) result {
 			continue // appended in this very batch; cannot be acked before Append returned
 		}
 		h := s.hash(ik)
+		if e, ok := s.idx[h]; ok && !o.wantMsgs && d.gseq != 0 && e.g == d.gseq {
+			// The index names a position only while exactly one live message has this hash (idxApply),
+			// and it is the position the caller read this id from: it is the message, no need to
+			// read it back (S6).
+			s.deleteAt(bs, d.dest, ik, h, d.gseq, d.size)
+			r.n++
+			continue
+		}
 		g, v, closer, err := s.lookup(d.dest, d.id, ik, h)
 		if err != nil {
 			return result{err: err}
@@ -729,6 +750,17 @@ func (s *Spool) doDelete(bs *batchState, o *op) result {
 		}
 	}
 	return r
+}
+
+// deleteAt removes the message stored at g with index key ik, size bytes, in bs.
+func (s *Spool) deleteAt(bs *batchState, dest entity.ID, ik []byte, h, g uint64, size int64) {
+	bs.idxOps = append(bs.idxOps, idxOp{h: h, del: true})
+	bs.b.Delete(mKey(dest, g), nil)
+	bs.b.Delete(ik, nil)
+	bs.deleted[string(ik)] = true
+	x := bs.delta[dest]
+	bs.delta[dest] = destCount{x.n - 1, x.bytes - size}
+	bs.nOps++
 }
 
 func (s *Spool) doPurge(dest entity.ID) (int, error) {
@@ -782,13 +814,15 @@ func (s *Spool) Append(m Message) (uint64, error) {
 
 // Ack deletes the message durably. Unknown ids are not an error.
 func (s *Spool) Ack(dest entity.ID, msgID string) error {
-	return s.submit(&op{kind: opDelete, dels: []delKey{{dest, msgID}}}).err
+	return s.submit(&op{kind: opDelete, dels: []delKey{{dest: dest, id: msgID}}}).err
 }
 
 // AckRef names one queued message for AckMany.
 type AckRef struct {
 	Dest  entity.ID
 	MsgID string
+	gseq  uint64 // from Message.Ref
+	size  int64
 }
 
 // AckMany deletes every message in refs with one trip through the commit loop: a delivered batch
@@ -799,7 +833,7 @@ func (s *Spool) AckMany(refs []AckRef) error {
 	}
 	dels := make([]delKey, len(refs))
 	for i, a := range refs {
-		dels[i] = delKey{a.Dest, a.MsgID}
+		dels[i] = delKey{a.Dest, a.MsgID, a.gseq, a.size}
 	}
 	return s.submit(&op{kind: opDelete, dels: dels}).err
 }
@@ -839,6 +873,9 @@ func (s *Spool) Pending(dest entity.ID, limit int) []Message {
 	var out []Message
 	for ok := it.First(); ok && (limit <= 0 || len(out) < limit); ok = it.Next() {
 		if m, err := decode(dest, it.Value()); err == nil {
+			if k := it.Key(); len(k) >= 8 {
+				m.gseq, m.size = binary.BigEndian.Uint64(k[len(k)-8:]), int64(len(it.Value()))
+			}
 			out = append(out, m)
 		}
 	}
@@ -891,7 +928,7 @@ func (s *Spool) Expire(now time.Time) []Message {
 	for _, d := range s.Dests() {
 		for _, m := range s.Pending(d, 0) {
 			if m.Enqueued.Before(cutoff) {
-				dels = append(dels, delKey{d, m.MsgID})
+				dels = append(dels, delKey{dest: d, id: m.MsgID})
 			}
 		}
 	}

@@ -362,7 +362,7 @@ func (m *Mesh) deliverBatch(ctx context.Context, c *link.Conn, msgs []spool.Mess
 			}
 			break
 		}
-		acks = append(acks, spool.AckRef{Dest: msgs[i].Dest, MsgID: msgs[i].MsgID})
+		acks = append(acks, msgs[i].Ref())
 	}
 	if err := m.cfg.Spool.AckMany(acks); err != nil {
 		m.log.Warn("ack failed: the batch is sent again and the owner's dedup answers", "err", err)
