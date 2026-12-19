@@ -931,3 +931,18 @@ func TestAckManyStaleRefUnderCollision(t *testing.T) {
 		t.Fatalf("the live message could not be acked: %v %+v", err, s.Stats())
 	}
 }
+
+func TestDestsWhere(t *testing.T) {
+	s := open(t, tmpDir(t), opts())
+	defer s.Close()
+	s.Append(msg("a", fA, dA))
+	s.Append(msg("b", fA, dB))
+	s.Ack(dB, "b")
+	got := s.DestsWhere(func(entity.ID) bool { return true })
+	if len(got) != 1 || got[0] != dA {
+		t.Fatalf("all with pending: %v", got)
+	}
+	if got := s.DestsWhere(func(d entity.ID) bool { return d != dA }); len(got) != 0 {
+		t.Fatalf("filtered: %v", got)
+	}
+}

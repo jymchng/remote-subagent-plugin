@@ -896,6 +896,20 @@ func (s *Spool) Dests() []entity.ID {
 	return out
 }
 
+// DestsWhere lists the destinations with pending messages that keep accepts, unsorted: a delivery
+// worker's view of its own share of the spool, without copying and sorting all of it (S6).
+func (s *Spool) DestsWhere(keep func(entity.ID) bool) []entity.ID {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []entity.ID
+	for d, c := range s.dests {
+		if c.n > 0 && keep(d) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func (s *Spool) Stats() Stats {
 	s.mu.RLock()
 	st := Stats{

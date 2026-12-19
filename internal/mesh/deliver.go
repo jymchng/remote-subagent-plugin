@@ -219,10 +219,9 @@ func (m *Mesh) machineWorker(ctx context.Context, machine string, lane int) {
 // order: for every sender the order they were accepted in (Seq), across senders by enqueue time.
 func (m *Mesh) pendingFor(machine string, lane, limit int) []spool.Message {
 	var all []spool.Message
-	for _, d := range m.cfg.Spool.Dests() {
-		if machineOf(d) == machine && laneOf(d) == lane {
-			all = append(all, m.cfg.Spool.Pending(d, limit)...)
-		}
+	mine := m.cfg.Spool.DestsWhere(func(d entity.ID) bool { return machineOf(d) == machine && laneOf(d) == lane })
+	for _, d := range mine {
+		all = append(all, m.cfg.Spool.Pending(d, limit)...)
 	}
 	return all
 }
