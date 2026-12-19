@@ -38,6 +38,30 @@ choice the user made, and the PRDs follow it.
 | 20 | [Testing and e2e](20-testing-and-e2e.md) | Unit, fault injection, multi-machine e2e |
 | 22 | [Security model](22-security-model.md) | Threats, trust boundaries, hardening |
 
+## Enhancement PRDs (proposed 2026-12-19)
+
+Written after a review of the shipped 2.6.1 code, for what the plugin cannot do yet. Each is `proposed` until it
+is scheduled; PRD-29 changes decision D24 and needs the owner's agreement first.
+
+| # | PRD | Subject | Depends on |
+|---|---|---|---|
+| 23 | [Paced delivery and receipts](23-paced-delivery-and-receipts.md) | Per-session inbox that paces and merges messages so Claude Code drops none; `rsap msg`, drop notices (P09-R8) | |
+| 24 | [Turn results and waiting](24-turn-results-and-waiting.md) | Turn watcher, `--notify`, `rsap result`, `rsap wait`, idle subscription spike | 23 |
+| 25 | [Workspaces and file transfer](25-workspaces-and-file-transfer.md) | `--repo` hands the caller's repository to a remote session, `rsap fetch` brings changes back, `rsap cp` | |
+| 26 | [Lifecycle policies](26-session-lifecycle-policies.md) | `--timeout`, `--idle-stop`, `--max-turns`, per-machine cap, `rsap gc` | 24 |
+| 27 | [Session inspection](27-session-inspection.md) | `rsap peek`, `rsap log -f`, `rsap attach`, stuck detection | 24 |
+| 28 | [MCP interface](28-mcp-interface.md) | `rsap mcp`: typed tools for listing, results, waiting, inspection; usable by spawned sessions | 23, 24, 27 |
+| 29 | [Nested spawning](29-nested-spawning.md) | Spawned sessions spawn, bounded by depth and tree budgets (revises D24) | 24, 26 |
+| 30 | [Fan-out and groups](30-fan-out-and-groups.md) | `--count`, `--each`, `@group:<name>`, group wait and stop | 23, 24 |
+| 31 | [Placement v2](31-placement-v2.md) | GPU inventory, labels, queueing for capacity, affinity, `rsap place --dry-run` | 25 (affinity) |
+| 32 | [Reachability and tunnels](32-reachability-and-tunnels.md) | Outbound-only members, reach probes, SSH carrier for links and joins | |
+| 33 | [macOS sessions](33-macos-sessions.md) | Darwin process identity, kqueue, inventory, cross-OS end-to-end in CI | 32 (CI mesh) |
+| 34 | [Environment and secrets](34-session-environment-and-secrets.md) | `--env` forwarding by name, secret files, machine profiles | |
+
+Suggested order: 23 and 24 first (they fix silent loss and give fan-in, and most others build on them), then 25
+and 26 (the largest gains in what remote sessions can do, and in what they cost), then 30, 27, 28, 31, 32, 34, 33,
+and 29 once D24 is revisited.
+
 Also: [`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in
 `v2.0.0-rc2` and what is still open).
 
