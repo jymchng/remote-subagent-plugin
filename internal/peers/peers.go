@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -137,7 +137,7 @@ func New(cfg Config, reg *registry.Registry, h Handler) *Peers {
 }
 
 var (
-	entFileRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}-[0-9a-f]{8}\.sock$`)
+	entFileRe     = lazyre.New(`^[a-z0-9][a-z0-9-]{0,31}-[0-9a-f]{8}\.sock$`)
 	errAlreadyRun = errors.New("peers: already started")
 )
 

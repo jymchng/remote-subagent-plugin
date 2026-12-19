@@ -1,0 +1,9 @@
+usage: rsap debug pprof cpu|heap|goroutine|allocs [--seconds N] [-o FILE]
+
+Take a profile over the admin socket (never TCP).
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)

@@ -1,0 +1,14 @@
+usage: rsap spool ls|stats [--json]
+       rsap spool purge (<addr>|--all) [--yes] [--json]
+
+The durable queue of messages for other machines. purge counts first, asks on a terminal
+(elsewhere it needs --yes), then drops.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  5  this machine is not in a mesh
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

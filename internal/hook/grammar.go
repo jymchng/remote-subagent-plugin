@@ -4,8 +4,8 @@ import (
 	crand "crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -88,14 +88,14 @@ type ParseOptions struct {
 }
 
 var (
-	flagTokRe   = regexp.MustCompile(`^--[A-Za-z][A-Za-z0-9-]*(=|$)`)
-	descMachRe  = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,31}|auto):[ \t]+(\S.*)$`)
-	modelRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$`)
-	agentRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
-	modeRe      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,31}$`)
-	tagRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
-	sizeRe      = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*([kmgt]?)(?:i?b)?$`)
-	spaceRunRe  = regexp.MustCompile(`\s+`)
+	flagTokRe   = lazyre.New(`^--[A-Za-z][A-Za-z0-9-]*(=|$)`)
+	descMachRe  = lazyre.New(`^([a-z0-9][a-z0-9-]{0,31}|auto):[ \t]+(\S.*)$`)
+	modelRe     = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$`)
+	agentRe     = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
+	modeRe      = lazyre.New(`^[A-Za-z][A-Za-z0-9]{0,31}$`)
+	tagRe       = lazyre.New(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+	sizeRe      = lazyre.New(`^(\d+(?:\.\d+)?)\s*([kmgt]?)(?:i?b)?$`)
+	spaceRunRe  = lazyre.New(`\s+`)
 	validFlagFn = func() map[string]bool {
 		m := map[string]bool{}
 		for _, f := range Flags {

@@ -5,7 +5,7 @@ package entity
 import (
 	"errors"
 	"fmt"
-	"regexp"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"strings"
 )
 
@@ -61,9 +61,9 @@ type Entity struct {
 type ID string
 
 var (
-	machineRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-	shortRe   = regexp.MustCompile(`^[0-9a-f]{8}$`)
-	aliasRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	machineRe = lazyre.New(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	shortRe   = lazyre.New(`^[0-9a-f]{8}$`)
+	aliasRe   = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 )
 
 // Reserved names cannot be aliases (PRD-03 P03-R4a).

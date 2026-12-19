@@ -5,6 +5,37 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-19
+
+Wave 6 finished: the rest of PRD-16 (configuration file, help, schema, start-up time).
+
+### Added
+- `~/.rsap/config.toml` (P16-R4): every setting has a default, a key in the file and an environment override
+  `RSAP_<SECTION>_<KEY>` (the environment wins). An unknown section or key, a wrong type or a bad value is an error
+  naming the line (`config.toml:5: unknown key "levle" in [log] (did you mean log.level?)`): `rsap serve` and
+  `rsap up` exit 2 on it before starting. The variables used so far (`RSAP_MACHINE`, `RSAP_TAGS`, `RSAP_CLAUDE`,
+  `RSAP_MAX_ENTITIES`, `RSAP_REPO`, `RSAP_HOOK_ADDR`, `RSAP_CLAUDE_HOME`, `RSAP_SPOOL_MIN_FREE`) keep working, and
+  `config.json`'s observability keys are still read, under `config.toml`.
+- SIGHUP and `rsap config reload` apply `limits.max_entities`, `spool.min_free`, the link's class weights
+  (`link.weight_reg|msg|rpc|bulk`, default 1/4/2/1, each 1 to 16), `log.level` and `log.payloads` to the running
+  daemon; other changed settings are reported as needing a restart, and an invalid file changes
+  nothing. `rsap config check` validates the file, `rsap config example` prints a commented one.
+- `rsap <command> --help` and `rsap help <command>` for every command: usage, what it does and its exit codes
+  (golden tests in `internal/cli/testdata/help`).
+- `docs/schemas/status.schema.json`, the schema of `rsap status --json`, which now carries `schema_version: 1`
+  (also when the daemon is down); a test validates the real output against it.
+
+### Changed
+- `rsap config show` lists settings by their `section.key` name with the variable that overrides it, the source
+  and its origin (`config.toml:4`, the variable set), and marks the settings that reload. Its `--json` rows gain
+  `env`, `origin` and `hot`; `name` is now the `section.key`.
+- Package-level regular expressions compile on first use: the binary's package initialisation went from about 12 to
+  about 6 ms on the shared development host (P16-R11, start in under 20 ms; tested against a process baseline).
+
+### Fixed
+- `RSAP_OBS_OFF=1` (now `obs.off`) was listed by `rsap config show` but ignored by the daemon; it now turns metrics
+  and trace events off.
+
 ## [2.5.1] - 2026-12-19
 
 2.5.0 was tagged but never published: its release run failed on the race fixed below. 2.5.1 contains all of

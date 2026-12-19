@@ -1,0 +1,13 @@
+usage: rsap resume <addr> [message] [--json]
+
+Start a stopped background session again by sending it a message (default: a note that it
+was resumed). A session that is not stopped is left alone; a foreground one is refused.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed
+  8  timed out

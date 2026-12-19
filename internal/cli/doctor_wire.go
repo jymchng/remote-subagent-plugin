@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,11 +32,11 @@ const maxWireSessionFile = 64 << 10
 
 // wireSessionFileRe is the only session file name this check opens. The sibling
 // "<pid>.<64 hex>.key" files hold secrets and do not match.
-var wireSessionFileRe = regexp.MustCompile(`^([0-9]{1,10})\.json$`)
+var wireSessionFileRe = lazyre.New(`^([0-9]{1,10})\.json$`)
 
 // claudeHomeDir is RSAP_CLAUDE_HOME or ~/.claude.
 func claudeHomeDir() (string, error) {
-	if h := os.Getenv("RSAP_CLAUDE_HOME"); h != "" {
+	if h := setting("claude.home"); h != "" {
 		return h, nil
 	}
 	u, err := os.UserHomeDir()

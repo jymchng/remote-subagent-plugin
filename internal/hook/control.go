@@ -2,7 +2,7 @@ package hook
 
 import (
 	"context"
-	"regexp"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"strings"
 )
 
@@ -25,7 +25,7 @@ type Control interface {
 }
 
 // controlRe matches "@<target> /kill": target is "[REMOTE]machine/id", "[LOCAL]machine/id", "machine/id" or an alias.
-var controlRe = regexp.MustCompile(`^@\s*((?:\[(?:REMOTE|LOCAL)\]\s*)?[A-Za-z0-9_./-]+)\s+/kill\s*$`)
+var controlRe = lazyre.New(`^@\s*((?:\[(?:REMOTE|LOCAL)\]\s*)?[A-Za-z0-9_./-]+)\s+/kill\s*$`)
 
 // controlReply returns (reply, true) when prompt is a control command.
 func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt string) (string, bool) {

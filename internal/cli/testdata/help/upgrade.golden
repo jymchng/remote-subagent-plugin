@@ -1,0 +1,9 @@
+usage: rsap upgrade [--check] [--version V] [--force] [--yes]
+
+Download the newest release (or --version), check its checksum and cosign signature, swap
+the binary and restart the daemon. --check only reports.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml

@@ -1,0 +1,11 @@
+usage: rsap machines [--detail] [--json]
+
+One row per machine of the mesh: free and total RAM and disk, load, sessions
+busy/idle/other, tags. --detail adds CPUs, CPU use, load 1/5/15, OS, Claude version and
+round-trip time.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)

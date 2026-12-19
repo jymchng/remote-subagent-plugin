@@ -1,0 +1,10 @@
+usage: rsap doctor [--json] [--wire] [--fix] [--hooks FILE...]
+
+Self-checks; they work with the daemon down. --wire tests the Claude wire formats (no daemon
+or model). --fix applies safe repairs only (modes, stale files, an http SessionStart hook
+after saving FILE.bak) and never starts or stops the daemon. Exits 1 when a check failed.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml

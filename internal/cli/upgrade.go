@@ -24,7 +24,7 @@ const (
 )
 
 func releaseRepo() string {
-	if r := os.Getenv("RSAP_REPO"); r != "" {
+	if r := setting("upgrade.repo"); r != "" {
 		return r
 	}
 	return defaultRepo
@@ -380,10 +380,7 @@ func removeService(stdout, stderr io.Writer) {
 }
 
 func removePlugin(stdout, stderr io.Writer) {
-	claude := os.Getenv("RSAP_CLAUDE")
-	if claude == "" {
-		claude = "claude"
-	}
+	claude := claudeBin()
 	if _, err := exec.LookPath(claude); err == nil {
 		exec.Command(claude, "plugin", "uninstall", "rsap@rsap").Run() // not installed is fine
 		exec.Command(claude, "plugin", "marketplace", "remove", "rsap").Run()

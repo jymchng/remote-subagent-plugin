@@ -1,0 +1,12 @@
+usage: rsap tail [<addr>] [-n N] [--json]
+
+Stream message and spawn events as they happen (ingress, spooled, link_sent, owner_recv,
+delivered, acked, spawn_start, spawn_done), for every session or one. -n stops after N
+events. Only metadata, never a message's text.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message

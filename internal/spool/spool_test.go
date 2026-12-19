@@ -946,3 +946,24 @@ func TestDestsWhere(t *testing.T) {
 		t.Fatalf("filtered: %v", got)
 	}
 }
+
+// SetMinFreeDisk changes the floor of a running spool (`rsap config reload`, spool.min_free).
+func TestSetMinFreeDisk(t *testing.T) {
+	o := Options{MinFreeDisk: 1000, FreeDisk: func(string) (uint64, error) { return 5000, nil }}
+	s := open(t, tmpDir(t), o)
+	defer s.Close()
+	if _, err := s.Append(msg("a", fA, dA)); err != nil {
+		t.Fatal(err)
+	}
+	s.SetMinFreeDisk(6000)
+	if got := s.MinFreeDisk(); got != 6000 {
+		t.Fatalf("floor = %d", got)
+	}
+	if _, err := s.Append(msg("b", fA, dA)); err != ErrDiskLow {
+		t.Fatalf("append under the raised floor: %v", err)
+	}
+	s.SetMinFreeDisk(0) // the default, 512 MiB
+	if got := s.MinFreeDisk(); got != 512<<20 {
+		t.Fatalf("default floor = %d", got)
+	}
+}

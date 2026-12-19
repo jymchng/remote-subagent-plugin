@@ -1,0 +1,7 @@
+usage: rsap help [<command>]
+
+The command list, or one command's help (the same as `rsap <command> --help`).
+
+exit codes:
+  0  ok
+  2  usage error, bad argument or bad config.toml

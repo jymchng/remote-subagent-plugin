@@ -1,0 +1,10 @@
+usage: rsap uninstall [--purge] [--keep-binary] [--yes]
+
+Stop the daemon and remove the service, the plugin and the binary; --purge removes RSAP_HOME
+too. On a terminal it asks; elsewhere it needs --yes (exit 2 without it).
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  8  timed out
