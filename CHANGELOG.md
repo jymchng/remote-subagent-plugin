@@ -14,8 +14,9 @@ Wave 6 finished: the rest of PRD-16 (configuration file, help, schema, start-up 
   `rsap up` exit 2 on it before starting. The variables used so far (`RSAP_MACHINE`, `RSAP_TAGS`, `RSAP_CLAUDE`,
   `RSAP_MAX_ENTITIES`, `RSAP_REPO`, `RSAP_HOOK_ADDR`, `RSAP_CLAUDE_HOME`, `RSAP_SPOOL_MIN_FREE`) keep working, and
   `config.json`'s observability keys are still read, under `config.toml`.
-- SIGHUP and `rsap config reload` apply `limits.max_entities`, `spool.min_free`, `log.level` and `log.payloads` to
-  the running daemon; other changed settings are reported as needing a restart, and an invalid file changes
+- SIGHUP and `rsap config reload` apply `limits.max_entities`, `spool.min_free`, the link's class weights
+  (`link.weight_reg|msg|rpc|bulk`, default 1/4/2/1, each 1 to 16), `log.level` and `log.payloads` to the running
+  daemon; other changed settings are reported as needing a restart, and an invalid file changes
   nothing. `rsap config check` validates the file, `rsap config example` prints a commented one.
 - `rsap <command> --help` and `rsap help <command>` for every command: usage, what it does and its exit codes
   (golden tests in `internal/cli/testdata/help`).

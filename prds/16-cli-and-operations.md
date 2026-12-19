@@ -152,18 +152,20 @@ Built after 2.3.1: admin ops in `internal/daemon/adminops.go`, commands in `inte
 ## W6 completion notes
 
 Built after 2.5.1, the PRD-16 items still open: `internal/config` (`config.go`, `toml.go`), `internal/daemon/reload.go`,
-`internal/cli/settings.go`, `help.go`, `internal/lazyre`, `docs/schemas/status.schema.json`.
+`internal/cli/settings.go`, `help.go`, `internal/lazyre`, `docs/schemas/status.schema.json`, `link.SetWeights`.
 
 - P16-R4: `RSAP_HOME/config.toml`, parsed by a standard-library reader of the TOML subset it needs (one-level
   sections, strings, integers, booleans, one-line string arrays). Settings: `machine.name|tags`, `claude.bin|home`,
   `hook.addr`, `limits.max_entities`, `spool.min_free`, `log.level|payloads`, `obs.off`, `metrics.port|addr`,
-  `otel.endpoint`, `upgrade.repo`. Precedence: default, `config.json` (observability keys, kept for existing
+  `otel.endpoint`, `upgrade.repo`, `link.weight_reg|msg|rpc|bulk`. Precedence: default, `config.json` (observability keys, kept for existing
   installs), `config.toml`, environment (`RSAP_<SECTION>_<KEY>`, then the older names). Unknown keys, types and
   values are errors with the line; `serve` and `up` exit 2, `config check` and `config show` too.
-- Hot reload: SIGHUP and `rsap config reload` (admin op `reload`) apply the four non-structural settings
-  (`limits.max_entities`, `spool.min_free`, `log.level`, `log.payloads`), only when the file changed them since the
-  last load (so a reload does not undo `rsap log-level`). Structural changes are reported until a restart; an
-  invalid file applies nothing. The PRD's "weights" have no setting yet: the link's class weights are constants.
+- Hot reload: SIGHUP and `rsap config reload` (admin op `reload`) apply the non-structural settings
+  (`limits.max_entities`, `spool.min_free`, `link.weight_reg|msg|rpc|bulk`, `log.level`, `log.payloads`), only when
+  the file changed them since the last load (so a reload does not undo `rsap log-level`). Structural changes are
+  reported until a restart; an invalid file applies nothing. The weights are the link's weighted round-robin shares
+  (P06-R5, default REG 1, MSG 4, RPC 2, BULK 1; `link.SetWeights`), process-wide and effective from the next frame on
+  every link; they only matter when several classes have frames queued.
 - Acceptance: every command has `--help` with its exit codes and a golden file; `rsap up && rsap status && rsap
   down` from a clean temporary `RSAP_HOME` is what every CLI test does; a typo makes `serve` exit 2 with the line
   (`TestConfigTypoStopsServeWithTheLine`); `rsap status --json` validates against `docs/schemas/status.schema.json`

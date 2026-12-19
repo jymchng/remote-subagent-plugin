@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"github.com/jymchng/remote-subagent-plugin/internal/link"
 	"os"
 	"path/filepath"
 	"testing"
@@ -55,5 +56,25 @@ func TestReloadAppliesOnlyWhatChanged(t *testing.T) {
 	rep = d.Reload()
 	if rep.Code != "bad_config" || len(rep.Applied) != 0 || d.Spawner.MaxEntities() != 3 {
 		t.Fatalf("bad file: %+v, max %d", rep, d.Spawner.MaxEntities())
+	}
+}
+
+// link.weight_* reload into the link's schedule.
+func TestReloadAppliesLinkWeights(t *testing.T) {
+	t.Cleanup(func() {
+		link.SetWeights(link.DefaultWeightReg, link.DefaultWeightMsg, link.DefaultWeightRPC, link.DefaultWeightBulk)
+	})
+	r := newRig(t, nil)
+	writeTOML(t, r.cfg.Home, "[link]\nweight_msg = 8\nweight_bulk = 3\n")
+	rep := r.d.Reload()
+	if rep.Error != "" || len(rep.Applied) != 2 {
+		t.Fatalf("reload: %+v", rep)
+	}
+	if reg, msg, rpc, bulk := link.Weights(); reg != 1 || msg != 8 || rpc != 2 || bulk != 3 {
+		t.Fatalf("weights %d %d %d %d", reg, msg, rpc, bulk)
+	}
+	writeTOML(t, r.cfg.Home, "[link]\nweight_msg = 17\n")
+	if rep := r.d.Reload(); rep.Code != "bad_config" {
+		t.Fatalf("weight 17 accepted: %+v", rep)
 	}
 }

@@ -69,6 +69,10 @@ var Defs = []Def{
 	{Section: "hook", Key: "addr", Default: "127.0.0.1:47318", Meaning: "loopback address of the PreToolUse http hook"},
 	{Section: "limits", Key: "max_entities", Kind: Int, Default: "20000", Legacy: []string{"RSAP_MAX_ENTITIES"}, Hot: true, Meaning: "spawns are refused once the mesh holds this many sessions", check: positive},
 	{Section: "spool", Key: "min_free", Kind: Int, Default: "536870912", Hot: true, Meaning: "bytes of free disk below which the spool refuses messages", check: positive},
+	{Section: "link", Key: "weight_reg", Kind: Int, Default: "1", Hot: true, Meaning: "frames of registry updates per round when every class has frames queued (1 to 16)", check: weight},
+	{Section: "link", Key: "weight_msg", Kind: Int, Default: "4", Hot: true, Meaning: "frames of messages per round (1 to 16)", check: weight},
+	{Section: "link", Key: "weight_rpc", Kind: Int, Default: "2", Hot: true, Meaning: "frames of spawn/stop calls per round (1 to 16)", check: weight},
+	{Section: "link", Key: "weight_bulk", Kind: Int, Default: "1", Hot: true, Meaning: "frames of bulk transfers per round (1 to 16)", check: weight},
 	{Section: "log", Key: "level", Default: "info", Hot: true, Meaning: "debug, info, warn or error", check: logLevel},
 	{Section: "log", Key: "payloads", Kind: Bool, Default: "false", Hot: true, Meaning: "log message bodies and prompts (a debug switch: keep it off)"},
 	{Section: "obs", Key: "off", Kind: Bool, Default: "false", Meaning: "no metrics or trace events (measures what observability costs)"},
@@ -81,6 +85,13 @@ var Defs = []Def{
 func positive(s string) error {
 	if n, _ := strconv.ParseInt(s, 10, 64); n <= 0 {
 		return errors.New("must be greater than 0")
+	}
+	return nil
+}
+
+func weight(s string) error {
+	if n, _ := strconv.ParseInt(s, 10, 64); n < 1 || n > 16 {
+		return errors.New("must be 1 to 16")
 	}
 	return nil
 }

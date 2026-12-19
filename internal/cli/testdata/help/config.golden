@@ -6,9 +6,9 @@ usage: rsap config show [--json]
 Settings live in RSAP_HOME/config.toml; RSAP_<SECTION>_<KEY> in the environment overrides a
 key. show: every setting, its value and where it came from. check: validate config.toml and
 the environment (exit 2 names the line). reload: the running daemon reads config.toml again
-and applies limits.max_entities, spool.min_free, log.level and log.payloads, as SIGHUP does;
-other changes are listed as needing a restart. example: a commented config.toml with every
-default.
+and applies limits.max_entities, spool.min_free, link.weight_*, log.level and log.payloads,
+as SIGHUP does; other changes are listed as needing a restart. example: a commented
+config.toml with every default.
 
 exit codes:
   0  ok

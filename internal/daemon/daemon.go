@@ -180,6 +180,9 @@ func New(cfg Config) (*Daemon, error) {
 	if d.settings == nil {
 		d.settings, _ = config.Load(cfg.Home) // best effort: a bad file was reported by `rsap serve`
 	}
+	if cfg.Settings != nil {
+		d.applyWeights(cfg.Settings) // only a daemon started from config (rsap serve): weights are process-wide
+	}
 	d.initObs()
 	d.Registry.OnAliasRenamed = func(e entity.Entity, old string) { d.aliasRenamed(e, old) }
 
