@@ -31,8 +31,10 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `@x /kill` |
 | `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA, one-time join tokens and the signed revocation list, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery, gossip membership and SWIM (`mesh/gossip.go`, `mesh/swim.go`), relay through other machines (`mesh/relay.go`, `regrelay.go`, `relayrpc.go`), digest anti-entropy (`mesh/regsync.go`), certificate renewal (`pki/renew.go`, `mesh/certrenew.go`) |
 | `obs`, `audit` | metrics, trace IDs and span events, the JSON log with rotation and redaction; the append-only audit trail (`~/.rsap/audit.log`) |
-| `daemon` | wires everything; the admin socket opens last, so `rsap up` means ready |
-| `cli` | every `rsap` command; `MachineName()` is `RSAP_MACHINE`, else the mesh identity's name, else the hostname |
+| `daemon` | wires everything; the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
+| `config` | `RSAP_HOME/config.toml` (strict TOML subset), defaults, `RSAP_<SECTION>_<KEY>` overrides, what reloads |
+| `lazyre` | package-level regular expressions compiled on first use (start-up time, P16-R11) |
+| `cli` | every `rsap` command, each with `--help` (`help.go`, golden files); `MachineName()` is `machine.name` (`RSAP_MACHINE`), else the mesh identity's name, else the hostname |
 | `leakcheck` | standard-library goroutine-leak check, run after every link, router and spool test |
 | `sim`, `faults` | deterministic simulation of the real registry, spool and dedup (200 seeds per test run, 10,000 in `nightly-sim.yml`); fault injection on real `rsap serve` processes with fake sessions (`faults/testdata/sink`) |
 

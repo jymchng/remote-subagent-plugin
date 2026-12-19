@@ -1,0 +1,8 @@
+usage: rsap ls [--json]
+
+Every session the mesh knows: ID, alias, role, status, label and uds: address.
+
+exit codes:
+  0  ok
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)

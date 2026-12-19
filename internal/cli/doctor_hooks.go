@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"os"
 	"regexp"
 	"strings"
@@ -23,7 +24,7 @@ type doctorCheck struct {
 	Fix    string `json:"fix,omitempty"`
 }
 
-var envVarRef = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
+var envVarRef = lazyre.New(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
 
 // lintHooksFile lints a Claude Code hooks.json (PRD-14 P14-R2a):
 //   - invalid JSON: fail;

@@ -1,0 +1,17 @@
+usage: rsap mesh init [--name N] [--listen HOST:PORT]
+       rsap mesh token [--ttl D] [--uses N] [--host H] [--replace MACHINE]
+       rsap mesh join <token> [--name N] [--listen HOST:PORT] [--replace]
+       rsap mesh ls [--json]
+       rsap mesh revoke <machine> [--yes]
+       rsap mesh unrevoke <machine>
+
+Create a mesh, mint a one-time join token, join with it, list the members. revoke (on the
+founder) shuts a machine out and asks first; unrevoke lifts the block.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

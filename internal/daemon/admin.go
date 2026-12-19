@@ -50,7 +50,11 @@ func listenAdmin(path string) (net.Listener, error) {
 
 // Wire types of the admin protocol: one JSON request line, one JSON reply line.
 
+// StatusSchemaVersion is Status's schema_version (docs/schemas/status.schema.json).
+const StatusSchemaVersion = 1
+
 type Status struct {
+	SchemaVersion int     `json:"schema_version"`
 	Running       bool    `json:"running"`
 	Machine       string  `json:"machine"`
 	PID           int     `json:"pid"`
@@ -189,6 +193,8 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 			r["error"] = err.Error()
 		}
 		reply(c, r)
+	case "reload":
+		reply(c, d.Reload())
 	case "trace":
 		reply(c, d.CollectTrace(ctx, req.ID))
 	case "top":
@@ -233,7 +239,8 @@ func (d *Daemon) status() Status {
 	h := d.Health()
 	lvl, _ := d.SetLogLevel("")
 	return Status{
-		Alerts: d.Alerts(v), Health: &h, LogLevel: lvl, MetricsAddr: d.MetricsAddr(),
+		SchemaVersion: StatusSchemaVersion,
+		Alerts:        d.Alerts(v), Health: &h, LogLevel: lvl, MetricsAddr: d.MetricsAddr(),
 		CertExpires: certEnds, CertError: certErr,
 		Running: true, Machine: d.cfg.Machine, PID: os.Getpid(),
 		UptimeSeconds: int64(time.Since(d.started).Seconds()),

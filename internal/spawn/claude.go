@@ -5,10 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,9 +22,9 @@ import (
 const agentsFallbackAfter = 300 * time.Millisecond
 
 var (
-	backgroundedRe = regexp.MustCompile(`backgrounded\s*\x{00B7}\s*([0-9a-f]{8})`)
-	copyRe         = regexp.MustCompile(`started a copy[^0-9a-f]*([0-9a-f]{6,})`)
-	versionRe      = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+	backgroundedRe = lazyre.New(`backgrounded\s*\x{00B7}\s*([0-9a-f]{8})`)
+	copyRe         = lazyre.New(`started a copy[^0-9a-f]*([0-9a-f]{6,})`)
+	versionRe      = lazyre.New(`(\d+)\.(\d+)\.(\d+)`)
 )
 
 // parseBackgrounded extracts the 8-hex id from "backgrounded · <id>" (middle dot U+00B7).

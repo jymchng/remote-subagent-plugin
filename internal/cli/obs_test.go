@@ -197,7 +197,7 @@ func TestSetupLogging(t *testing.T) {
 	closer()
 	b, _ := os.ReadFile(filepath.Join(home, "log", "rsapd.log"))
 	if !strings.Contains(string(b), `"msg":"log_payloads is ON`) || !strings.Contains(string(b), `"msg":"dbg"`) ||
-		!strings.Contains(string(b), "VISIBLE-BECAUSE-PAYLOADS") || !strings.Contains(stderr.String(), "WARNING: log_payloads") {
+		!strings.Contains(string(b), "VISIBLE-BECAUSE-PAYLOADS") || !strings.Contains(stderr.String(), "WARNING: log.payloads") {
 		t.Fatalf("log file:\n%s\nstderr: %s", b, stderr.String())
 	}
 	if cfg.LogFile == "" || cfg.LogControl == nil || cfg.Obs == nil {

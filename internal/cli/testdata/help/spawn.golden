@@ -1,0 +1,15 @@
+usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR] [--wait SECONDS] [--json] "<prompt>"
+       rsap spawn remote --machine NAME|auto [--min-ram N] [--min-disk N] [--tag T] [--exclude M] [same flags] "<prompt>"
+
+Start a [LOCAL] background session on this machine, or a [REMOTE] one on a machine of the
+mesh (auto: the one with the most free resources that matches). Waits --wait seconds
+(default 20, 0: not at all) for the first reply.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed
+  8  timed out

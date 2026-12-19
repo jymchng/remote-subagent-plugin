@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/config"
 	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
 	"github.com/jymchng/remote-subagent-plugin/internal/obs"
-	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 )
 
 // The PRD-16 commands machines, resolve, alias, resume, tail, spool, config and completion
@@ -444,42 +444,36 @@ func cmdSpool(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // Setting is one row of `rsap config show`.
 type Setting struct {
-	Name    string `json:"name"`
-	Value   string `json:"value"`
-	Source  string `json:"source"` // env, file, default
+	Name    string `json:"name"`             // "section.key" in config.toml, or a file
+	Env     string `json:"env,omitempty"`    // the environment variable that overrides it
+	Value   string `json:"value"`            // a list is comma-separated
+	Source  string `json:"source"`           // env, file, default
+	Origin  string `json:"origin,omitempty"` // "config.toml:12", "config.json", the variable set
+	Hot     bool   `json:"hot,omitempty"`    // applied by SIGHUP or `rsap config reload`
 	Meaning string `json:"meaning"`
 }
 
-// settings lists what the daemon and CLI read, with the value in force and where it came from.
-func settings() []Setting {
-	var out []Setting
-	env := func(name, def, meaning string) {
-		s := Setting{Name: name, Value: def, Source: "default", Meaning: meaning}
-		if v, ok := os.LookupEnv(name); ok && v != "" {
-			s.Value, s.Source = v, "env"
-		}
-		out = append(out, s)
-	}
+// settings lists what the daemon and CLI read, with the value in force and where it came from:
+// RSAP_HOME, every config.toml setting, then the files RSAP_HOME holds (P16-R4).
+func settings(s *config.Settings) []Setting {
 	home, _ := os.UserHomeDir()
-	env("RSAP_HOME", filepath.Join(home, ".rsap"), "state directory: keys, registry, spool, logs")
-	m := Setting{Name: "RSAP_MACHINE", Value: MachineName(), Source: "default", Meaning: "this machine's name (default: the mesh identity, else the hostname)"}
-	if v := os.Getenv("RSAP_MACHINE"); v != "" {
-		m.Source = "env"
+	h := Setting{Name: "RSAP_HOME", Env: "RSAP_HOME", Value: filepath.Join(home, ".rsap"), Source: "default", Meaning: "state directory: config.toml, keys, registry, spool, logs"}
+	if v := os.Getenv("RSAP_HOME"); v != "" {
+		h.Value, h.Source, h.Origin = v, "env", "RSAP_HOME"
 	}
-	out = append(out, m)
-	env("RSAP_CLAUDE", "claude (from PATH)", "the claude binary sessions are started with")
-	env("RSAP_CLAUDE_HOME", filepath.Join(home, ".claude"), "Claude Code's home: session files, transcripts")
-	env("RSAP_HOOK_ADDR", "127.0.0.1:47318", "loopback address of the PreToolUse http hook")
-	env("RSAP_TAGS", "", "comma-separated tags this machine advertises (spawn --tag)")
-	env("RSAP_MAX_ENTITIES", fmt.Sprint(spawn.DefaultMaxEntities), "spawns are refused once the mesh holds this many sessions")
-	env("RSAP_SPOOL_MIN_FREE", "536870912", "bytes of free disk below which the spool refuses messages")
-	env("RSAP_OBS_OFF", "", "1: no metrics or trace events")
-	env("RSAP_REPO", "jymchng/remote-subagent-plugin", "GitHub repository `rsap upgrade` downloads from")
-	s := Setting{Name: "claude settings", Value: "(none)", Source: "default", Meaning: "--settings passed to every session (the gateway environment)"}
+	out := []Setting{h}
+	for _, v := range s.All() {
+		row := Setting{Name: v.Name(), Env: v.Env(), Value: v.Text, Source: v.Source, Origin: v.Origin, Hot: v.Hot, Meaning: v.Meaning}
+		if v.Name() == "machine.name" && v.Text == "" {
+			row.Value = MachineName()
+		}
+		out = append(out, row)
+	}
+	cs := Setting{Name: "claude settings", Value: "(none)", Source: "default", Meaning: "--settings passed to every session (the gateway environment)"}
 	if f := settingsFile(); f != "" {
-		s.Value, s.Source = f, "file"
+		cs.Value, cs.Source = f, "file"
 	}
-	out = append(out, s)
+	out = append(out, cs)
 	mc, err := daemon.LoadMeshConfig(filepath.Join(Home(), "mesh.json"))
 	l := Setting{Name: "mesh listen", Value: "(not in a mesh)", Source: "default", Meaning: "host:port this machine accepts mesh links on (mesh.json)"}
 	p := Setting{Name: "mesh peers", Value: "(none)", Source: "default", Meaning: "machines this one dials (mesh.json)"}
@@ -501,24 +495,124 @@ func settings() []Setting {
 	return append(out, l, p)
 }
 
+const configUsage = "usage: rsap config show|check|reload|example [--json]"
+
+// cmdConfig is `rsap config show|check|reload|example` (P16-R4).
+//
+//   - show: every setting, its value and where it came from. A bad config.toml is reported and
+//     exits 2 after the listing (the values shown are then defaults where the file is wrong).
+//   - check: validate config.toml and the environment only; 0 or 2 with the line.
+//   - reload: the daemon reads config.toml again and applies the hot settings (as SIGHUP does).
+//   - example: a commented config.toml with every setting at its default.
 func cmdConfig(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "show" {
-		fmt.Fprintln(stderr, "usage: rsap config show [--json]")
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, configUsage)
 		return ExitUsage
 	}
-	fs, asJSON := newFlags("config show", stderr)
+	sub := args[0]
+	switch sub {
+	case "show", "check", "reload", "example":
+	default:
+		fmt.Fprintln(stderr, configUsage)
+		return ExitUsage
+	}
+	fs, asJSON := newFlags("config "+sub, stderr)
 	if pos, err := parseInterspersed(fs, args[1:]); err != nil || len(pos) != 0 {
-		fmt.Fprintln(stderr, "usage: rsap config show [--json]")
+		fmt.Fprintln(stderr, configUsage)
 		return ExitUsage
 	}
-	set := settings()
-	if *asJSON {
-		printJSON(stdout, map[string]any{"settings": set})
+	s, lerr := loadSettings()
+	switch sub {
+	case "example":
+		fmt.Fprint(stdout, config.Example())
+		return ExitOK
+	case "check":
+		if *asJSON {
+			r := map[string]any{"file": config.File(Home()), "ok": lerr == nil}
+			if lerr != nil {
+				r["code"], r["error"] = "bad_config", lerr.Error()
+			}
+			printJSON(stdout, r)
+		} else if lerr == nil {
+			fmt.Fprintln(stdout, "ok:", config.File(Home()))
+		} else {
+			fmt.Fprintln(stderr, "rsap config check:", lerr)
+		}
+		if lerr != nil {
+			return ExitUsage
+		}
+		return ExitOK
+	case "reload":
+		var r daemon.ReloadReport
+		if err := adminRPC(map[string]any{"op": "reload"}, &r); err != nil {
+			fmt.Fprintln(stderr, "rsap config reload: daemon not running (start it with `rsap up`)")
+			return ExitNotRunning
+		}
+		if *asJSON {
+			printJSON(stdout, r)
+		} else if r.Error != "" {
+			fmt.Fprintln(stderr, "rsap config reload:", reloadSummary(r))
+		} else {
+			fmt.Fprintln(stdout, reloadSummary(r))
+		}
+		if r.Error != "" {
+			return ExitUsage
+		}
 		return ExitOK
 	}
-	for _, s := range set {
-		fmt.Fprintf(stdout, "%-20s %-8s %s\n%20s          %s\n", s.Name, s.Source, s.Value, "", s.Meaning)
+	set := settings(s)
+	if *asJSON {
+		r := map[string]any{"settings": set, "file": config.File(Home())}
+		if lerr != nil {
+			r["code"], r["error"] = "bad_config", lerr.Error()
+		}
+		printJSON(stdout, r)
+	} else {
+		for _, x := range set {
+			src := x.Source
+			if x.Origin != "" && x.Source != "default" {
+				src += " (" + x.Origin + ")"
+			}
+			hot := ""
+			if x.Hot {
+				hot = " [reloads]"
+			}
+			fmt.Fprintf(stdout, "%-20s %s\n%20s   %s; %s%s", x.Name, x.Value, "", src, x.Meaning, hot)
+			if x.Env != "" && x.Env != "RSAP_HOME" {
+				fmt.Fprintf(stdout, "; %s", x.Env)
+			}
+			fmt.Fprintln(stdout)
+		}
+		fmt.Fprintf(stdout, "\nPrecedence: environment, then %s, then config.json, then the default.\n", config.File(Home()))
+		fmt.Fprintln(stdout, "`rsap config example` prints a commented file; `rsap config reload` (or SIGHUP) applies the [reloads] settings.")
 	}
-	fmt.Fprintln(stdout, "\nSettings come from the environment of `rsap serve` (the service file) and RSAP_HOME/mesh.json.")
+	if lerr != nil {
+		fmt.Fprintln(stderr, "rsap config show: bad configuration:", lerr)
+		return ExitUsage
+	}
 	return ExitOK
+}
+
+// reloadSummary is one line about a reload: what changed, what waits for a restart, or why
+// nothing changed.
+func reloadSummary(r daemon.ReloadReport) string {
+	if r.Error != "" {
+		return "bad configuration, nothing changed: " + r.Error
+	}
+	var parts []string
+	for _, c := range r.Applied {
+		parts = append(parts, fmt.Sprintf("%s %q -> %q", c.Name, c.From, c.To))
+	}
+	msg := "reloaded: nothing changed"
+	if len(parts) > 0 {
+		msg = "reloaded: " + strings.Join(parts, ", ")
+	}
+	var rs []string
+	for _, c := range r.Restart {
+		rs = append(rs, c.Name)
+	}
+	if len(rs) > 0 {
+		msg += "; restart the daemon to apply " + strings.Join(rs, ", ")
+	}
+	return msg
 }

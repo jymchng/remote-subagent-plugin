@@ -1,0 +1,14 @@
+usage: rsap alias ls [--json]
+       rsap alias set <addr> <alias> [--json]
+       rsap alias rm <addr> [--json]
+
+List, change or remove session aliases. Only the machine that owns a session changes its
+alias; a new alias is reserved mesh-wide first.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

@@ -1,0 +1,9 @@
+usage: rsap down
+
+Stop the daemon and wait for it to drain. Sessions keep running. A daemon that is already
+gone is not an error.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  8  timed out

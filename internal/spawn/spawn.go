@@ -13,9 +13,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +56,24 @@ type Result struct {
 	// ReplyError is true when the first turn ended with an API error instead of an answer.
 	ReplyError bool
 	Label      entity.Label
+}
+
+// SetMaxEntities changes the registry limit at runtime (`rsap config reload`); n <= 0 means
+// DefaultMaxEntities. Spawns in progress keep the verdict they already had.
+func (s *Spawner) SetMaxEntities(n int) {
+	if n <= 0 {
+		n = DefaultMaxEntities
+	}
+	s.aliasMu.Lock()
+	s.cfg.MaxEntities = n
+	s.aliasMu.Unlock()
+}
+
+// MaxEntities is the registry limit in force.
+func (s *Spawner) MaxEntities() int {
+	s.aliasMu.Lock()
+	defer s.aliasMu.Unlock()
+	return s.cfg.MaxEntities
 }
 
 // DefaultMaxEntities is how many sessions the registry may hold before spawns are refused (P07-R10).
@@ -230,8 +248,8 @@ func (s *Spawner) Close() {
 }
 
 var (
-	modeRe  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
-	valueRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,127}$`)
+	modeRe  = lazyre.New(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
+	valueRe = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,127}$`)
 )
 
 // normalize validates a request and fills defaults. Values that become argv entries must

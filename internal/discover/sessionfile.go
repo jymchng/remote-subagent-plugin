@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -18,7 +18,7 @@ const maxSessionFile = 64 << 10
 // sessionFileRe is the only file name discovery opens: "<pid>.json". The sibling
 // "<pid>.<64 hex>.key" files hold secrets and must never be opened, listed in logs or
 // copied; they do not match, so they are skipped on the name alone.
-var sessionFileRe = regexp.MustCompile(`^([0-9]{1,10})\.json$`)
+var sessionFileRe = lazyre.New(`^([0-9]{1,10})\.json$`)
 
 // flexString accepts a JSON string or number (procStart is a string in 2.1.336).
 type flexString string

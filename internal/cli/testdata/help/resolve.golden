@@ -1,0 +1,10 @@
+usage: rsap resolve <addr> [--json]
+
+What an address leads to: the session (ID, alias, machine, label, role, status, uds:
+address, local or not), a broadcast or an @machine: target.
+
+exit codes:
+  0  ok
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message

@@ -1,0 +1,8 @@
+usage: rsap ping
+
+Ask every machine of the mesh to answer, with its round-trip time.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  4  the daemon is not running (start it with `rsap up`)

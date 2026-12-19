@@ -1,0 +1,10 @@
+usage: rsap restart
+
+`rsap down`, then `rsap up`.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  3  the daemon is already running
+  8  timed out

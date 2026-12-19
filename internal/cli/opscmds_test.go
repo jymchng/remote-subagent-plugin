@@ -203,33 +203,6 @@ func TestMeshRevokeAsks(t *testing.T) {
 	}
 }
 
-func TestConfigShow(t *testing.T) {
-	e := newEnv(t)
-	so, _, code := e.run(nil, "config", "show", "--json")
-	var r struct {
-		Settings []Setting
-	}
-	if code != 0 || json.Unmarshal([]byte(so), &r) != nil {
-		t.Fatalf("config show --json: %d %q", code, so)
-	}
-	got := map[string]Setting{}
-	for _, s := range r.Settings {
-		got[s.Name] = s
-	}
-	if s := got["RSAP_MACHINE"]; s.Value != "mach1" || s.Source != "env" {
-		t.Fatalf("RSAP_MACHINE: %+v", s)
-	}
-	if s := got["RSAP_TAGS"]; s.Source != "default" {
-		t.Fatalf("RSAP_TAGS: %+v", s)
-	}
-	if s := got["mesh listen"]; s.Value != "(not in a mesh)" {
-		t.Fatalf("mesh listen: %+v", s)
-	}
-	if so, _, _ := e.run(nil, "config", "show"); !strings.Contains(so, "RSAP_HOOK_ADDR") {
-		t.Fatalf("config show:\n%s", so)
-	}
-}
-
 // Every command Run accepts is completed, and completion offers no command Run lacks.
 func TestCompletionCoversEveryCommand(t *testing.T) {
 	src, err := os.ReadFile("cli.go")

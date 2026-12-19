@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cockroachdb/pebble"
@@ -283,6 +284,9 @@ type Spool struct {
 	opts Options
 	db   *pebble.DB
 
+	// minFree is opts.MinFreeDisk, changeable at runtime (SetMinFreeDisk, `rsap config reload`).
+	minFree atomic.Uint64
+
 	// closeMu guards closed and sending on ops. Senders hold the read lock only to enqueue.
 	closeMu sync.RWMutex
 	closed  bool
@@ -322,6 +326,7 @@ func Open(dir string, opts Options) (*Spool, error) {
 		seed:    maphash.MakeSeed(),
 		idx:     map[uint64]idxEntry{},
 	}
+	s.minFree.Store(opts.MinFreeDisk)
 	t0 := time.Now()
 	if err := s.replay(); err != nil {
 		db.Close()
@@ -331,6 +336,18 @@ func Open(dir string, opts Options) (*Spool, error) {
 	go s.commitLoop()
 	return s, nil
 }
+
+// SetMinFreeDisk changes the free-disk floor below which appends fail with ErrDiskLow; 0 means
+// the default, 512 MiB. It takes effect from the next batch.
+func (s *Spool) SetMinFreeDisk(n uint64) {
+	if n == 0 {
+		n = 512 << 20
+	}
+	s.minFree.Store(n)
+}
+
+// MinFreeDisk is the free-disk floor in force.
+func (s *Spool) MinFreeDisk() uint64 { return s.minFree.Load() }
 
 func (s *Spool) replay() error {
 	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pM}, UpperBound: []byte{pM + 1}})
@@ -657,7 +674,7 @@ func (s *Spool) doAppend(bs *batchState, o *op) result {
 	}
 	if !bs.diskChecked {
 		bs.diskChecked = true
-		if free, err := s.opts.FreeDisk(s.dir); err == nil && free < s.opts.MinFreeDisk {
+		if free, err := s.opts.FreeDisk(s.dir); err == nil && free < s.minFree.Load() {
 			bs.diskErr = ErrDiskLow
 		}
 	}

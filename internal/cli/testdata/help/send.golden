@@ -1,0 +1,11 @@
+usage: rsap send <addr> <text>
+
+Send a message to a session by ID, alias, @alias or uds: address. Prints delivered or
+queued.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
