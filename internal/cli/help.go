@@ -75,7 +75,7 @@ var helpTable = map[string]helpEntry{
 		"The durable queue of messages for other machines. purge counts first, asks on a terminal (elsewhere it needs --yes), then drops.",
 		[]int{0, 1, 2, 4, 5, 6, 7}},
 	"config": {"config show [--json]\nconfig check [--json]\nconfig reload [--json]\nconfig example",
-		"Settings live in RSAP_HOME/config.toml; RSAP_<SECTION>_<KEY> in the environment overrides a key. show: every setting, its value and where it came from. check: validate config.toml and the environment (exit 2 names the line). reload: the running daemon reads config.toml again and applies limits.max_entities, spool.min_free, log.level and log.payloads, as SIGHUP does; other changes are listed as needing a restart. example: a commented config.toml with every default.",
+		"Settings live in RSAP_HOME/config.toml; RSAP_<SECTION>_<KEY> in the environment overrides a key. show: every setting, its value and where it came from. check: validate config.toml and the environment (exit 2 names the line). reload: the running daemon reads config.toml again and applies limits.max_entities, spool.min_free, link.weight_*, log.level and log.payloads, as SIGHUP does; other changes are listed as needing a restart. example: a commented config.toml with every default.",
 		[]int{0, 2, 4}},
 	"completion": {"completion bash|zsh|fish",
 		"Print a shell completion script. bash: rsap completion bash > ~/.local/share/bash-completion/completions/rsap.",

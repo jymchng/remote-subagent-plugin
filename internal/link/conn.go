@@ -20,12 +20,61 @@ import (
 // error are ignored.
 type Handler func(ctx context.Context, body []byte) (replyBody []byte, err error)
 
-// Weighted round-robin schedule for the non-CTRL classes (P06-R5): REG 1, MSG 4, RPC 2, BULK 1.
-var wrrSchedule = []meshproto.Class{
-	meshproto.ClassReg,
-	meshproto.ClassMsg, meshproto.ClassMsg, meshproto.ClassMsg, meshproto.ClassMsg,
-	meshproto.ClassRPC, meshproto.ClassRPC,
-	meshproto.ClassBulk,
+// Weighted round-robin schedule for the non-CTRL classes (P06-R5), by default REG 1, MSG 4,
+// RPC 2, BULK 1. SetWeights replaces it at runtime (link.weight_* in config.toml, P16-R4); every
+// writer loads the current one for each frame, so a change takes effect at once on all links.
+var wrrSchedule atomic.Pointer[[]meshproto.Class]
+
+// Default class weights.
+const (
+	DefaultWeightReg  = 1
+	DefaultWeightMsg  = 4
+	DefaultWeightRPC  = 2
+	DefaultWeightBulk = 1
+	MaxWeight         = 16
+)
+
+func init() {
+	if err := SetWeights(DefaultWeightReg, DefaultWeightMsg, DefaultWeightRPC, DefaultWeightBulk); err != nil {
+		panic(err)
+	}
+}
+
+// SetWeights sets how many frames of each class a writer sends per round when several classes
+// have frames queued. CTRL always goes first and has no weight. Each weight is 1 to MaxWeight, so
+// no class can be starved.
+func SetWeights(reg, msg, rpc, bulk int) error {
+	var s []meshproto.Class
+	for _, w := range []struct {
+		c meshproto.Class
+		n int
+	}{{meshproto.ClassReg, reg}, {meshproto.ClassMsg, msg}, {meshproto.ClassRPC, rpc}, {meshproto.ClassBulk, bulk}} {
+		if w.n < 1 || w.n > MaxWeight {
+			return fmt.Errorf("link: weight %d for class %d: want 1 to %d", w.n, w.c, MaxWeight)
+		}
+		for i := 0; i < w.n; i++ {
+			s = append(s, w.c)
+		}
+	}
+	wrrSchedule.Store(&s)
+	return nil
+}
+
+// Weights is the schedule in force, as frames per round for REG, MSG, RPC and BULK.
+func Weights() (reg, msg, rpc, bulk int) {
+	for _, c := range *wrrSchedule.Load() {
+		switch c {
+		case meshproto.ClassReg:
+			reg++
+		case meshproto.ClassMsg:
+			msg++
+		case meshproto.ClassRPC:
+			rpc++
+		case meshproto.ClassBulk:
+			bulk++
+		}
+	}
+	return
 }
 
 // yieldsBeforeFlush is how many times the writer yields to other goroutines, with frames
@@ -518,10 +567,11 @@ func (c *Conn) next(pos *int) *[]byte {
 	if b := c.queues[meshproto.ClassCtrl].pop(); b != nil {
 		return b
 	}
-	for i := 0; i < len(wrrSchedule); i++ {
-		idx := (*pos + i) % len(wrrSchedule)
-		if b := c.queues[wrrSchedule[idx]].pop(); b != nil {
-			*pos = (idx + 1) % len(wrrSchedule)
+	sched := *wrrSchedule.Load()
+	for i := 0; i < len(sched); i++ {
+		idx := (*pos + i) % len(sched)
+		if b := c.queues[sched[idx]].pop(); b != nil {
+			*pos = (idx + 1) % len(sched)
 			return b
 		}
 	}
