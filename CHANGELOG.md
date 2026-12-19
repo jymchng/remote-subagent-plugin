@@ -5,7 +5,16 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-19
+
+Faster cross-machine delivery (S6 work). No command or configuration changes.
+
 ### Changed
+- Cross-machine delivery (S6): a delivered batch leaves the spool in one commit, each destination machine has
+  eight delivery lanes (a session always in the same one, so order per sender and destination holds), the owner
+  delivers a batch's sessions in parallel, and acks no longer read the messages back. On one 4-vCPU Codespace
+  with five machines: 8,078 to 10,058 msg/s delivered, daemon CPU per message 305 to 231 µs
+  (`docs/PERFORMANCE.md`). S6 (100,000 msg/s across a mesh) is still not shown.
 - `REQUIREMENTS.md`, `PROGRESS.md` and `ANSWERS.md` are no longer in the repository: they are private files of the
   owner's checkout, like `PRIVATE_RULES.md`.
 - `prds/WAVES.md` (the wave plan) is deleted (owner instruction).

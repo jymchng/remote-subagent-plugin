@@ -136,6 +136,30 @@ about 390 µs of CPU per message in all, a fifth of it in pebble point reads (th
 the message and the receiver's dedup check) and a tenth in dialling the session's socket per
 message; reaching 33,333 msg/s on 4 vCPU needs about 5.5 times less.
 
+**S6 redesign (2026-12-19, after 2.4.0).** Measured on one 4-vCPU Codespace (`standardLinux32gb`) with the S6
+command above, two runs each, `dev` at `d0cb7fb` (2.4.0) against the branch, on the same machine:
+
+| | delivered msg/s | p50 / p99 latency | drain after the load | daemon CPU per message (5 daemons) |
+|---|---|---|---|---|
+| `dev` (2.4.0) | 8,097, 8,058 | 31.5 s / 62.9 s | 44 s | 305 µs |
+| redesign | 10,030, 10,086 | 21.0 s / 46.1 s | 30 s | 231 µs |
+
+Every run delivered all 600,000 messages. What changed, in the order measured (a local three-machine run first,
+then the Codespace): a delivered batch leaves the spool in one commit (`Spool.AckMany`) instead of 64 trips through
+the commit loop, each liable to wait for an append's fsync; each destination machine gets eight delivery lanes,
+a session always in the same lane, so one slow session or fsync stalls only its lane and order per sender and
+destination holds; the owner delivers a batch's sessions in parallel; acks delete by the position `Pending` read
+(14% of daemon CPU went to reading records back); each lane lists only its own destinations. The probes behind
+this: a batch of 64 took 60 to 125 ms on loopback because single deliveries and dedup checks had 70 to 170 ms tails
+while their mean was about 1 ms.
+
+S6 is still missed on one box: there, five daemons, their stub sessions and the load generator share four
+vCPUs, and the daemons get about half a core each. S6 is aggregate across the mesh (D26), so the number that
+carries to a real mesh is the CPU per message, 231 µs for both ends. What is left of it is mostly the
+socket dial per message to the session (about 20%: Claude Code accepts a line per connection, and a session
+takes about one message a second, so a pool of open connections would rarely be reused), link I/O and JSON, and
+the two-phase dedup record (P09-R4).
+
 
 1. **Cross-machine delivery is one message at a time per destination machine**
    (`internal/mesh/deliver.go`, `machineWorker`/`deliverOne`). Each message waits for the round
