@@ -394,10 +394,10 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 			keepNew := initiatorName(m.cfg.Machine, peer, c) < initiatorName(m.cfg.Machine, peer, old)
 			if !keepNew {
 				m.mu.Unlock()
-				c.Close()
+				m.retire(ctx, c)
 				return
 			}
-			go old.Close()
+			m.retire(ctx, old)
 		}
 	}
 	ps.conn, ps.since, ps.inbound = c, m.cfg.Now(), inbound
@@ -417,6 +417,38 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 			return
 		}
 		m.linkDown(peer, c)
+	})
+}
+
+// Retiring a duplicate link: it stays open, with its handlers, until it carries no work, so that a
+// call the peer (or we) sent on it before both sides chose the other link still gets its answer.
+// New traffic goes to the kept link. retireGrace lets the peer see the kept link too before the
+// close; retireMax bounds a link that never goes idle.
+var (
+	retireGrace = 500 * time.Millisecond
+	retireMax   = 2 * time.Minute
+	retirePoll  = 50 * time.Millisecond
+)
+
+func (m *Mesh) retire(ctx context.Context, c *link.Conn) {
+	m.goRun(func() {
+		defer c.Close()
+		start := m.cfg.Now()
+		t := time.NewTicker(retirePoll)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.Done():
+				return
+			case <-t.C:
+			}
+			age := m.cfg.Now().Sub(start)
+			if (age >= retireGrace && c.Idle()) || age >= retireMax {
+				return
+			}
+		}
 	})
 }
 

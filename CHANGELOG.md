@@ -5,7 +5,17 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
-## [2.5.0] - 2026-12-19
+## [2.5.1] - 2026-12-19
+
+2.5.0 was tagged but never published: its release run failed on the race fixed below. 2.5.1 contains all of
+2.5.0 (faster cross-machine delivery, see its section) and this fix. No command or configuration changes.
+
+### Fixed
+- When two machines dialled each other at the same moment, the link that lost the tie-break was closed at once,
+  and a call already sent on it was lost: a remote spawn could come back as `spawn_ambiguous`. The losing link now
+  stays open until it carries no work (at most two minutes), and new traffic uses the kept link.
+
+## [2.5.0] - 2026-12-19 (not published)
 
 Faster cross-machine delivery (S6 work). No command or configuration changes.
 
