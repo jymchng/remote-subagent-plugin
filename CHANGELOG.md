@@ -5,6 +5,10 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-19
+
+Faster cross-machine delivery (S6 work). No command or configuration changes.
+
 ### Changed
 - Cross-machine delivery (S6): a delivered batch leaves the spool in one commit, each destination machine has
   eight delivery lanes (a session always in the same one, so order per sender and destination holds), the owner
