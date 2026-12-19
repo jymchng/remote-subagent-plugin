@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"sort"
 	"strings"
 	"sync"
@@ -91,11 +92,30 @@ func (m *Mesh) traceFail(msgID, trace string, to entity.ID, result string) {
 	m.emit(obs.Event{Name: obs.SpanSpooled, TraceID: trace, MsgID: msgID, Entity: string(to), Result: result})
 }
 
-// senderLoop drains the spool toward every peer. One goroutine per destination machine keeps a
+// deliveryLanes is how many batches can be in flight to one machine at once (S6). A destination
+// session always maps to the same lane (laneOf), so a lane still has one batch in flight for any
+// (sender, destination) pair and order holds across retries; the lanes let the other sessions' messages
+// move while one batch waits on a slow session or an fsync.
+var deliveryLanes = 8
+
+// laneOf is the lane of a destination: a hash of its ID, the same on every call.
+func laneOf(dest entity.ID) int {
+	h := fnv.New32a()
+	h.Write([]byte(dest))
+	return int(h.Sum32() % uint32(deliveryLanes))
+}
+
+// laneKey names one worker: a destination machine and one of its lanes.
+type laneKey struct {
+	machine string
+	lane    int
+}
+
+// senderLoop drains the spool toward every peer. One goroutine per destination machine and lane keeps a
 // slow or dead peer from delaying the others (P09-R6) and keeps one in-flight message per
 // (sender, destination) pair, which is what makes delivery order hold across retries.
 func (m *Mesh) senderLoop(ctx context.Context) {
-	workers := map[string]context.CancelFunc{}
+	workers := map[laneKey]context.CancelFunc{}
 	var mu sync.Mutex
 	stop := func() {
 		mu.Lock()
@@ -106,29 +126,29 @@ func (m *Mesh) senderLoop(ctx context.Context) {
 	}
 	defer stop()
 	for {
-		// one worker per remote machine that has anything pending
-		want := map[string]bool{}
+		// one worker per remote machine and lane that has anything pending
+		want := map[laneKey]bool{}
 		for _, d := range m.cfg.Spool.Dests() {
-			want[machineOf(d)] = true
+			want[laneKey{machineOf(d), laneOf(d)}] = true
 		}
 		mu.Lock()
-		for mach := range want {
-			if mach == "" || mach == m.cfg.Machine {
+		for key := range want {
+			if key.machine == "" || key.machine == m.cfg.Machine {
 				continue
 			}
-			if _, running := workers[mach]; running {
+			if _, running := workers[key]; running {
 				continue
 			}
 			wctx, cancel := context.WithCancel(ctx)
-			workers[mach] = cancel
-			mach := mach
+			workers[key] = cancel
+			key, mach := key, key.machine
 			m.goRun(func() {
-				m.machineWorker(wctx, mach)
+				m.machineWorker(wctx, mach, key.lane)
 				if workerExitHook != nil {
 					workerExitHook(mach)
 				}
 				mu.Lock()
-				delete(workers, mach)
+				delete(workers, key)
 				mu.Unlock()
 				// Release wctx: an uncancelled child stays registered with the mesh's context
 				// for good. Workers come and go with the traffic, so the 5.5 h soak grew the
@@ -153,11 +173,12 @@ func (m *Mesh) senderLoop(ctx context.Context) {
 	}
 }
 
-// machineWorker delivers everything queued for one machine, oldest first, until nothing is left.
-func (m *Mesh) machineWorker(ctx context.Context, machine string) {
+// machineWorker delivers everything queued for one lane of one machine, oldest first, until
+// nothing is left.
+func (m *Mesh) machineWorker(ctx context.Context, machine string, lane int) {
 	backoff := m.cfg.RetryMin
 	for ctx.Err() == nil {
-		msgs := m.pendingFor(machine, 256)
+		msgs := m.pendingFor(machine, lane, 256)
 		if len(msgs) == 0 {
 			return
 		}
@@ -194,14 +215,13 @@ func (m *Mesh) machineWorker(ctx context.Context, machine string) {
 	}
 }
 
-// pendingFor returns up to limit queued messages for machine's entities in delivery order: for
-// every sender the order they were accepted in (Seq), across senders by enqueue time.
-func (m *Mesh) pendingFor(machine string, limit int) []spool.Message {
+// pendingFor returns up to limit queued messages for the entities of machine in lane, in delivery
+// order: for every sender the order they were accepted in (Seq), across senders by enqueue time.
+func (m *Mesh) pendingFor(machine string, lane, limit int) []spool.Message {
 	var all []spool.Message
-	for _, d := range m.cfg.Spool.Dests() {
-		if machineOf(d) == machine {
-			all = append(all, m.cfg.Spool.Pending(d, limit)...)
-		}
+	mine := m.cfg.Spool.DestsWhere(func(d entity.ID) bool { return machineOf(d) == machine && laneOf(d) == lane })
+	for _, d := range mine {
+		all = append(all, m.cfg.Spool.Pending(d, limit)...)
 	}
 	return all
 }
@@ -331,13 +351,26 @@ func (m *Mesh) deliverBatch(ctx context.Context, c *link.Conn, msgs []spool.Mess
 		m.traceRetry(evs[0], "bad_reply")
 		return 0, false
 	}
+	// The finished prefix leaves the spool in one commit (AckMany), not one per message: acks
+	// sharing the commit loop with appends would each wait for an append's fsync.
+	var acks []spool.AckRef
 	for i, dr := range br.Results {
-		if i >= len(msgs) || !m.finish(msgs[i], evs[i], dr) {
+		if i >= len(msgs) || !m.finished(msgs[i], dr) {
+			if i < len(msgs) {
+				m.traceRetry(evs[i], dr.Result)
+			}
 			break
 		}
-		done++
+		acks = append(acks, msgs[i].Ref())
 	}
-	return done, false
+	if err := m.cfg.Spool.AckMany(acks); err != nil {
+		m.log.Warn("ack failed: the batch is sent again and the owner's dedup answers", "err", err)
+		return 0, false
+	}
+	for i := range acks {
+		m.account(msgs[i], evs[i], br.Results[i])
+	}
+	return len(acks), false
 }
 
 // deliverOne sends one message and waits for the owner's answer. It returns true when the
@@ -373,6 +406,29 @@ func (m *Mesh) deliverOne(ctx context.Context, c *link.Conn, msg spool.Message) 
 		return false
 	}
 	return m.finish(msg, ev, dr)
+}
+
+// finished reports whether the owner's answer ends msg's time in the spool: delivered, or gone
+// for good on the owner. Anything else is transient and the message is retried.
+func (m *Mesh) finished(msg spool.Message, dr meshproto.DeliverReply) bool {
+	return finishedResult(dr.Result)
+}
+
+// account records a finished message (already acked): counters, log and its acked span.
+func (m *Mesh) account(msg spool.Message, ev obs.Event, dr meshproto.DeliverReply) {
+	switch dr.Result {
+	case ResultDelivered:
+		m.stats.Delivered.Add(1)
+		ev.Result = ResultDelivered
+		if dr.Dup {
+			m.stats.Duplicates.Add(1)
+			ev.Result = "duplicate"
+		}
+	case ResultUnknownDestination:
+		m.log.Warn("message dropped: unknown destination", "to", msg.Dest, "msg_id", msg.MsgID)
+		ev.Result = ResultUnknownDestination
+	}
+	m.traceAcked(ev)
 }
 
 // finish applies the owner's answer for msg: true when it has left the spool for good.
@@ -513,24 +569,7 @@ func (m *Mesh) handleDeliverBatch(peer string) link.Handler {
 			}
 		}
 		m.stats.BatchesIn.Add(1)
-		start := time.Now()
-		var delivered []string
-		results := make([]meshproto.DeliverReply, 0, len(items))
-		var firstErr error
-		for _, d := range items {
-			if len(results) > 0 && time.Since(start) > batchBudget {
-				break
-			}
-			dr, err := m.deliverHere(ctx, peer, d, &delivered)
-			if err != nil {
-				firstErr = err
-				break
-			}
-			results = append(results, dr)
-			if dr.Result != ResultDelivered && dr.Result != ResultUnknownDestination {
-				break // order: nothing after a message that did not finish
-			}
-		}
+		results, delivered, firstErr := m.applyBatch(ctx, peer, items)
 		if err := m.cfg.Dedup.DoneMany(peer, delivered); err != nil {
 			m.log.Warn("dedup done failed", "err", err)
 		}
@@ -540,6 +579,79 @@ func (m *Mesh) handleDeliverBatch(peer string) link.Handler {
 		return reply(meshproto.DeliverBatchReply{Results: results})
 	}
 }
+
+// applyBatch delivers items (all for sessions of this machine) and returns the results of the
+// finished prefix, in batch order, and the ids to record as delivered.
+//
+// Order is owed per sender and destination (P09-R2), and every item of a batch has the same
+// sending machine, so the items for one destination are applied in order while different
+// destinations run at once: a batch costs about its slowest session, not the sum of all of them
+// (S6). The reply still stops at the first item, in batch order, that did not finish; an item for
+// another destination already delivered past that point is in delivered, so its resend is answered
+// as a duplicate and not delivered twice.
+func (m *Mesh) applyBatch(ctx context.Context, peer string, items []deliverFrame) ([]meshproto.DeliverReply, []string, error) {
+	start := time.Now()
+	n := len(items)
+	res := make([]meshproto.DeliverReply, n)
+	errs := make([]error, n)
+	tried := make([]bool, n)
+	groups := map[entity.ID][]int{}
+	var order []entity.ID
+	for i, d := range items {
+		if _, ok := groups[d.To]; !ok {
+			order = append(order, d.To)
+		}
+		groups[d.To] = append(groups[d.To], i)
+	}
+	var mu sync.Mutex
+	var delivered []string
+	run := func(idx []int) {
+		var mine []string
+		for _, i := range idx {
+			if i > 0 && time.Since(start) > batchBudget {
+				break // the owner starts no new message after the budget
+			}
+			tried[i] = true
+			res[i], errs[i] = m.deliverHere(ctx, peer, items[i], &mine)
+			if errs[i] != nil || !finishedResult(res[i].Result) {
+				break // order: nothing after a message for this destination that did not finish
+			}
+		}
+		mu.Lock()
+		delivered = append(delivered, mine...)
+		mu.Unlock()
+	}
+	if len(order) == 1 {
+		run(groups[order[0]])
+	} else {
+		var wg sync.WaitGroup
+		for _, dest := range order {
+			idx := groups[dest]
+			wg.Add(1)
+			go func() { defer wg.Done(); run(idx) }()
+		}
+		wg.Wait()
+	}
+	var out []meshproto.DeliverReply
+	for i := 0; i < n; i++ {
+		if !tried[i] {
+			break
+		}
+		if errs[i] != nil {
+			if len(out) == 0 {
+				return nil, delivered, errs[i]
+			}
+			break
+		}
+		out = append(out, res[i])
+		if !finishedResult(res[i].Result) {
+			break
+		}
+	}
+	return out, delivered, nil
+}
+
+func finishedResult(r string) bool { return r == ResultDelivered || r == ResultUnknownDestination }
 
 func (m *Mesh) traceDelivered(ev obs.Event, result string) {
 	if m.cfg.Tracer != nil {
