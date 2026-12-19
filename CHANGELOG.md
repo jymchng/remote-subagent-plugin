@@ -5,6 +5,13 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added
+- Twelve proposed PRDs for new functionality (`prds/23-*.md` to `prds/34-*.md`, indexed in `prds/README.md`):
+  paced delivery and receipts, turn results and waiting, repository hand-off and file transfer, lifecycle
+  policies, session inspection, an MCP interface, nested spawning (revises D24, needs the owner's agreement),
+  fan-out and groups, placement v2, outbound-only and SSH reachability, macOS sessions, environment and secrets.
+  Documentation only; no code changes.
+
 ## [2.6.1] - 2026-12-19
 
 Documentation only; no code, command or configuration changes.
