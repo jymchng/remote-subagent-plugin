@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/config"
 	"io"
 	"os"
 	"os/signal"
@@ -28,7 +29,7 @@ func LogFile() string { return filepath.Join(Home(), "log", "rsapd.log") }
 func setupLogging(cfg *daemon.Config, foreground bool, stderr io.Writer) (func(), error) {
 	s := cfg.Settings
 	if s == nil {
-		s, _ = loadSettings()
+		s, _ = config.Load(cfg.Home)
 		cfg.Settings = s
 	}
 	oc := obs.Config{
