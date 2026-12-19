@@ -1,8 +1,25 @@
 # AGENTS.md
 
 Guidance for coding agents working on RSAP, the Remote Subagent Proxy plugin for Claude Code.
-`REQUIREMENTS.md` lists what it must do (private: see below). `prds/` holds the design (PRDs, `DECISIONS.md`,
-`PARITY.md`).
+[`REQUIREMENTS.md`](REQUIREMENTS.md) lists what it must do (a workspace file, see below). `prds/` holds the design
+(PRDs, `DECISIONS.md`, `PARITY.md`).
+
+## Workspace files that are not in Git
+
+Expect these four files at the repository root of the development workspace (the owner's main checkout). They are
+listed in `.gitignore` and are never committed, so a fresh clone or a new worktree does not have them: read them in
+the main checkout. If one is missing there, say so in your report; do not recreate it from memory.
+
+| file | purpose | who writes it |
+|---|---|---|
+| [`PRIVATE_RULES.md`](PRIVATE_RULES.md) | the owner's rules that stay on this machine: the development environment (gateway, model, test machines, temporary files) and how to test against it. Read and obey it before starting work, like this file | the owner |
+| [`REQUIREMENTS.md`](REQUIREMENTS.md) | what RSAP must do, as numbered requirements; tracked files cite them by number (`REQUIREMENTS.md #14`) | the owner; agents keep it in step with the code when a change affects it |
+| [`PROGRESS.md`](PROGRESS.md) | the running progress log: one dated entry per merge or milestone with what landed (branches, PRs, commits), what is in flight, test results, blockers and decisions (see "Progress log") | the integration owner |
+| [`ANSWERS.md`](ANSWERS.md) | every answer given to the owner, newest first: date and time, the question, the answer as given in the chat (see "Answers to the owner") | the integration owner |
+
+Never `git add` them, never quote their text in a tracked file, a commit message or a pull request, and never copy
+them into a worktree's commits. Citing them by name is fine. Older commits still contain earlier copies of
+`REQUIREMENTS.md`, `PROGRESS.md` and `ANSWERS.md`; history is not rewritten (no force-push).
 
 ## What it is
 
@@ -80,13 +97,11 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 These rules apply to every human or AI contributor, including subagents.
 
 **Read and obey [PRIVATE_RULES.md](PRIVATE_RULES.md) as well**, before you start work. It is ignored by Git, so it
-exists only in the owner's main checkout (a new worktree does not have it: read it there). Never commit it or quote
-it in a tracked file.
+exists only in the owner's main checkout (a new worktree does not have it: read it there).
 
 **Private files** (owner instruction, 2026-12-19): `PRIVATE_RULES.md`, `REQUIREMENTS.md`, `PROGRESS.md` and
-`ANSWERS.md` are ignored by Git and live only in the owner's main checkout. Keep them up to date there, but never
-`git add` them, never quote them in a tracked file, and never copy them into a worktree's commits. Tracked files may
-cite them by name (for example `REQUIREMENTS.md #14`).
+`ANSWERS.md` live only in the development workspace. What each is for, and the rules for handling them, are in
+"Workspace files that are not in Git" above.
 
 ### Git and worktrees
 
@@ -114,7 +129,7 @@ cite them by name (for example `REQUIREMENTS.md #14`).
 
 ### Progress log
 
-- `PROGRESS.md` (private) is the running progress log. Update it in the owner's checkout at least at every merge
+- [`PROGRESS.md`](PROGRESS.md) (workspace file, not in Git) is the running progress log. Update it in the owner's checkout at least at every merge
   or milestone; it is not committed.
 - Each entry gives the date and time, what landed (branches, commits), what is in flight, test results, and
   blockers or decisions.
@@ -124,8 +139,8 @@ cite them by name (for example `REQUIREMENTS.md #14`).
 - **Never ask the owner a question unless the owner asks for one** (owner instruction, 2026-12-19). Decide from the
   rules, the PRDs and sensible defaults, say what you decided in the report, and carry on.
 
-- Every answer to the owner goes both in the chat and in `ANSWERS.md` (private) at the repository root of the
-  owner's checkout. Add a new entry at the top with the date and time, the owner's question (quoted or briefly
+- Every answer to the owner goes both in the chat and in [`ANSWERS.md`](ANSWERS.md) (workspace file, not in Git) at
+  the repository root of the owner's checkout. Add a new entry at the top with the date and time, the owner's question (quoted or briefly
   restated), and the answer as given in the chat. It is not committed.
 - This applies to the integration owner, who talks to the owner. Subagents report to the integration owner, not to
   `ANSWERS.md`.
