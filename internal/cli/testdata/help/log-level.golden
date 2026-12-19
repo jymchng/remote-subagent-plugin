@@ -1,0 +1,10 @@
+usage: rsap log-level [debug|info|warn|error]
+
+Show or change the daemon's log level until it restarts (log.level in config.toml sets it
+for good).
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)

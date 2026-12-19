@@ -1,0 +1,8 @@
+usage: rsap install-plugin
+
+Write the Claude Code plugin (hooks and launcher) and register it with claude.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml

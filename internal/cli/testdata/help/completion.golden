@@ -1,0 +1,8 @@
+usage: rsap completion bash|zsh|fish
+
+Print a shell completion script. bash: rsap completion bash >
+~/.local/share/bash-completion/completions/rsap.
+
+exit codes:
+  0  ok
+  2  usage error, bad argument or bad config.toml

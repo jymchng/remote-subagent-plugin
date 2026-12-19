@@ -1,0 +1,9 @@
+usage: rsap trust DIR...
+
+Mark folders as trusted for Claude Code, so sessions started there do not stop at the trust
+prompt.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml

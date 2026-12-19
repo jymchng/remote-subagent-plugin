@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jymchng/remote-subagent-plugin/docs/schemas/status.schema.json",
+  "title": "rsap status --json",
+  "description": "Output of `rsap status --json` (PRD-16 P16-R2). schema_version changes when a field is removed or changes meaning; new optional fields keep it.",
+  "oneOf": [
+    {
+      "description": "The daemon is not running (exit 4).",
+      "type": "object",
+      "properties": {
+        "schema_version": {"const": 1},
+        "running": {"const": false}
+      },
+      "required": ["schema_version", "running"],
+      "additionalProperties": false
+    },
+    {
+      "description": "The daemon answered (exit 0).",
+      "type": "object",
+      "properties": {
+        "schema_version": {"const": 1},
+        "running": {"const": true},
+        "machine": {"type": "string", "description": "this machine's name"},
+        "pid": {"type": "integer", "minimum": 1},
+        "uptime_seconds": {"type": "integer", "minimum": 0},
+        "hook_url": {"type": "string", "description": "the PreToolUse http hook"},
+        "sessions": {"type": "integer", "minimum": 0, "description": "sessions in the registry, every machine"},
+        "spawned": {"type": "integer", "minimum": 0, "description": "sessions this daemon spawned"},
+        "claude": {"type": "string", "description": "`claude --version`; absent when claude was not found"},
+        "inventory": {"type": "string", "description": "one line: CPU, RAM, disk"},
+        "cert_expires": {"type": "string", "description": "RFC 3339; only in a mesh"},
+        "cert_renew_error": {"type": "string", "description": "why the last certificate renewal failed"},
+        "alerts": {"type": "array", "items": {"$ref": "#/$defs/alert"}},
+        "health": {"$ref": "#/$defs/health"},
+        "log_level": {"enum": ["debug", "info", "warn", "error"]},
+        "metrics_addr": {"type": "string", "description": "host:port of the metrics endpoint; absent when off"}
+      },
+      "required": ["schema_version", "running", "machine", "pid", "uptime_seconds", "hook_url", "sessions", "spawned"],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "alert": {
+      "type": "object",
+      "properties": {
+        "code": {"type": "string"},
+        "severity": {"enum": ["warning", "critical"]},
+        "message": {"type": "string"}
+      },
+      "required": ["code", "severity", "message"],
+      "additionalProperties": false
+    },
+    "health": {
+      "type": "object",
+      "properties": {
+        "ok": {"type": "boolean"},
+        "machine": {"type": "string"},
+        "components": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "ok": {"type": "boolean"},
+              "state": {"type": "string"},
+              "detail": {"type": "string"}
+            },
+            "required": ["ok", "state"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["ok", "machine", "components"],
+      "additionalProperties": false
+    }
+  }
+}

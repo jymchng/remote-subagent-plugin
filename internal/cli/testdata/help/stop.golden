@@ -1,0 +1,13 @@
+usage: rsap stop <addr> [--yes] [--json]
+
+Stop a background session. On a terminal it asks; elsewhere it needs --yes. A foreground
+session is refused; one already stopped is left alone.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed
+  8  timed out

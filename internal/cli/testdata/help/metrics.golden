@@ -1,0 +1,7 @@
+usage: rsap metrics
+
+Print the daemon's Prometheus metrics.
+
+exit codes:
+  0  ok
+  4  the daemon is not running (start it with `rsap up`)

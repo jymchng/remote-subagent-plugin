@@ -1,0 +1,11 @@
+usage: rsap up
+
+Start the daemon in the background and wait, up to 10 s, until its admin socket answers.
+config.toml is checked first.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  3  the daemon is already running
+  8  timed out

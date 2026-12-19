@@ -13,9 +13,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -248,8 +248,8 @@ func (s *Spawner) Close() {
 }
 
 var (
-	modeRe  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
-	valueRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,127}$`)
+	modeRe  = lazyre.New(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
+	valueRe = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,127}$`)
 )
 
 // normalize validates a request and fills defaults. Values that become argv entries must

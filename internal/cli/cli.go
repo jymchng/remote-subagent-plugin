@@ -145,6 +145,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 	cmd, rest := args[0], args[1:]
+	if wantsHelp(cmd, rest) && printHelp(stdout, cmd) {
+		return ExitOK
+	}
 	switch cmd {
 	case "serve":
 		return cmdServe(rest, stderr)
@@ -208,7 +211,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdMetrics(rest, stdout, stderr)
 	case "debug":
 		return cmdDebug(rest, stdout, stderr)
-	case "help", "-h", "--help":
+	case "help":
+		return cmdHelp(rest, stdout, stderr)
+	case "-h", "--help":
 		usage(stdout)
 		return ExitOK
 	default:
@@ -445,7 +450,7 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	var st daemon.Status
 	if err := adminRPC(map[string]any{"op": "status"}, &st); err != nil {
 		if *asJSON {
-			fmt.Fprintln(stdout, `{"running":false}`)
+			fmt.Fprintf(stdout, "{\"schema_version\":%d,\"running\":false}\n", daemon.StatusSchemaVersion)
 		} else {
 			fmt.Fprintln(stdout, "rsap: not running (start it with `rsap up`)")
 		}

@@ -1,0 +1,9 @@
+usage: rsap hook sessionstart|pretooluse
+
+The Claude Code command hook: reads the payload on stdin and prints the answer. With the
+daemon down it prints nothing and exits 0, so Claude goes on.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml

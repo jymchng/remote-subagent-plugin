@@ -1,0 +1,8 @@
+usage: rsap top [--once] [--interval S]
+
+Live view: members and round-trip times, queues, message rate, top talkers.
+
+exit codes:
+  0  ok
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)

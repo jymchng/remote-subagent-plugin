@@ -1,0 +1,10 @@
+usage: rsap status [--json]
+
+Daemon health: machine, pid, uptime, hook, sessions, Claude version, certificate, component
+checks and alerts. With the daemon down it prints {"schema_version":1,"running":false}
+(--json) and exits 4. The --json output follows docs/schemas/status.schema.json.
+
+exit codes:
+  0  ok
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)

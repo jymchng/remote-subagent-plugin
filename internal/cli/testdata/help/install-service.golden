@@ -1,0 +1,8 @@
+usage: rsap install-service [--no-enable]
+
+Run the daemon at login: a systemd user unit on Linux, a launchd agent on macOS.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml

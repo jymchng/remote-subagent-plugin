@@ -1,0 +1,9 @@
+usage: rsap trace <msg_id|trace_id> [--json]
+
+The hop timeline of one message, gathered from every machine it touched.
+
+exit codes:
+  0  ok
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message

@@ -1,0 +1,13 @@
+usage: rsap serve [--foreground]
+
+Run the daemon in this process, as the service files do. It logs JSON to
+RSAP_HOME/log/rsapd.log, or text to stderr with --foreground. A bad config.toml stops it
+before it starts, naming the line. SIGHUP reloads the settings that can change while it runs
+(see `rsap config reload`); SIGINT and SIGTERM drain and stop it within 10 s.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  3  the daemon is already running
+  8  timed out

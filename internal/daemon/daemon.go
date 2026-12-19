@@ -7,13 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -563,7 +563,7 @@ func claudeVersion(bin string) func() (string, error) {
 	}
 }
 
-var versionRe = regexp.MustCompile(`\d+\.\d+\.\d+`)
+var versionRe = lazyre.New(`\d+\.\d+\.\d+`)
 
 // parseClaudeVersion pulls the version number out of `claude --version`. Claude Code prints
 // "2.1.339 (Claude Code)"; taking the first word was wrong for any build that prints a name first.
