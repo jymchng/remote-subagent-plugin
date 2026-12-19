@@ -5,6 +5,8 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-19
+
 Wave 6 finished: the rest of PRD-16 (configuration file, help, schema, start-up time).
 
 ### Added
