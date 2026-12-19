@@ -5,6 +5,10 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-19
+
+Documentation only; no code, command or configuration changes.
+
 ### Changed
 - `AGENTS.md` describes the four workspace files that are not in Git (`PRIVATE_RULES.md`, `REQUIREMENTS.md`,
   `PROGRESS.md`, `ANSWERS.md`): where to find them, what each is for and who writes it. `CLAUDE.md` points to it.
