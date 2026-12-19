@@ -26,11 +26,16 @@ func LogFile() string { return filepath.Join(Home(), "log", "rsapd.log") }
 // setupLogging builds the daemon logger (P18-R1): JSON to the rotated log file, or human text on
 // stderr with --foreground; level and payload switch from config.json.
 func setupLogging(cfg *daemon.Config, foreground bool, stderr io.Writer) (func(), error) {
-	oc, err := obs.LoadConfig(cfg.Home)
-	if err != nil {
-		fmt.Fprintln(stderr, "rsap serve: config.json ignored:", err)
-		oc = obs.Config{}
+	s := cfg.Settings
+	if s == nil {
+		s, _ = loadSettings()
+		cfg.Settings = s
 	}
+	oc := obs.Config{
+		LogLevel: s.String("log.level"), LogPayloads: s.Bool("log.payloads"),
+		MetricsPort: int(s.Int("metrics.port")), MetricsAddr: s.String("metrics.addr"),
+	}
+	oc.OTel.Endpoint = s.String("otel.endpoint")
 	ctl := &obs.LogControl{}
 	if oc.LogLevel != "" {
 		l, _ := obs.ParseLevel(oc.LogLevel)
@@ -52,7 +57,7 @@ func setupLogging(cfg *daemon.Config, foreground bool, stderr io.Writer) (func()
 	log, _ := obs.NewLogger(opts)
 	if oc.LogPayloads {
 		ctl.SetPayloads(true, log)
-		fmt.Fprintln(stderr, "rsap serve: WARNING: log_payloads is on in config.json: message bodies and prompts will be logged")
+		fmt.Fprintln(stderr, "rsap serve: WARNING: log.payloads is on: message bodies and prompts will be logged")
 	}
 	cfg.Logger, cfg.LogControl, cfg.Obs = log, ctl, &oc
 	return closer, nil

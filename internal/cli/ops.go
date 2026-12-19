@@ -171,10 +171,7 @@ func cmdInstallPlugin(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "load it with: claude --plugin-dir %s\n", dir)
 		return ExitOK
 	}
-	claude := os.Getenv("RSAP_CLAUDE")
-	if claude == "" {
-		claude = "claude"
-	}
+	claude := claudeBin()
 	if _, err := exec.LookPath(claude); err != nil {
 		fmt.Fprintf(stdout, "claude not found: load the plugin with `claude --plugin-dir %s` once installed.\n", dir)
 		return ExitOK

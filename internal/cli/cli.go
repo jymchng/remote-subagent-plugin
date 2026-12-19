@@ -24,6 +24,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
+	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/pki"
 )
 
@@ -50,11 +51,12 @@ func Home() string {
 	return filepath.Join(u, ".rsap")
 }
 
-// MachineName is RSAP_MACHINE; else the name in this machine's mesh identity (so that
+// MachineName is machine.name (RSAP_MACHINE_NAME, RSAP_MACHINE or config.toml); else the name in
+// this machine's mesh identity (so that
 // `rsap mesh init --name gpu1` is enough: the daemon, the hooks and the CLI all keep calling
 // the machine gpu1 whatever its hostname is); else the sanitised hostname.
 func MachineName() string {
-	if m := os.Getenv("RSAP_MACHINE"); m != "" {
+	if m := setting("machine.name"); m != "" {
 		return m
 	}
 	if id, err := pki.Load(Home()); err == nil && id.Machine != "" {
@@ -110,6 +112,8 @@ func usage(w io.Writer) {
   spool ls|stats [--json]        messages queued for other machines
   spool purge (<addr>|--all) [--yes]   drop queued messages (asks on a terminal)
   config show [--json]           every setting, its value and where it came from
+  config check|reload|example    validate config.toml; apply its hot settings (as SIGHUP
+                   does); print a commented config.toml
   completion bash|zsh|fish       shell completion script
   doctor [--json] [--wire] [--fix] [--hooks FILE...]
                    self-checks. --wire tests the Claude wire formats (no daemon or model).
@@ -129,7 +133,8 @@ func usage(w io.Writer) {
   hook <event>     Claude Code command hook (sessionstart | pretooluse)
   version
 
-environment: RSAP_HOME (default ~/.rsap), RSAP_MACHINE (default: hostname)
+settings: RSAP_HOME (default ~/.rsap) holds config.toml; RSAP_<SECTION>_<KEY> overrides it
+(see 'rsap config show'). 'rsap <command> --help' describes one command and its exit codes.
 `)
 }
 
@@ -213,15 +218,19 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
+// daemonConfig is the daemon's configuration from config.toml and the environment (P16-R4).
+// A bad config.toml leaves defaults for what it got wrong; `serve` and `up` refuse it first.
 func daemonConfig() daemon.Config {
+	s, _ := loadSettings()
 	return daemon.Config{
 		Machine: MachineName(), Home: Home(),
-		ClaudeBin: os.Getenv("RSAP_CLAUDE"), ClaudeHome: os.Getenv("RSAP_CLAUDE_HOME"),
+		ClaudeBin: s.String("claude.bin"), ClaudeHome: s.String("claude.home"),
 		SettingsFile: settingsFile(),
-		HookAddr:     os.Getenv("RSAP_HOOK_ADDR"),
-		Tags:         splitTags(os.Getenv("RSAP_TAGS")),
-		MaxEntities:  maxEntities(os.Getenv("RSAP_MAX_ENTITIES")),
-		SpoolMinFree: uint64(maxEntities(os.Getenv("RSAP_SPOOL_MIN_FREE"))),
+		HookAddr:     s.String("hook.addr"),
+		Tags:         s.List("machine.tags"),
+		MaxEntities:  int(s.Int("limits.max_entities")),
+		SpoolMinFree: uint64(s.Int("spool.min_free")),
+		Settings:     s,
 	}
 }
 
@@ -242,7 +251,15 @@ func cmdServe(args []string, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
+	// P16-R4: a typo in config.toml stops the daemon before it starts, naming the line.
+	if _, err := loadSettings(); err != nil {
+		fmt.Fprintln(stderr, "rsap serve: bad configuration:", err)
+		return ExitUsage
+	}
 	cfg := daemonConfig()
+	if cfg.Settings.Bool("obs.off") {
+		obs.SetEnabled(false) // no metrics or trace events (P18-R11)
+	}
 	closeLog, err := setupLogging(&cfg, *foreground, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "rsap serve:", err)
@@ -281,6 +298,16 @@ func cmdServe(args []string, stderr io.Writer) int {
 		return ExitGeneric
 	}
 	fmt.Fprintf(stderr, "rsapd: machine %s, hook %s, admin %s\n", daemonConfig().Machine, d.HookURL(), daemonConfig().AdminSocket())
+	// SIGHUP reloads the settings that can change in a running daemon (P16-R4).
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	go func() {
+		for range hup {
+			r := d.Reload()
+			fmt.Fprintln(stderr, "rsapd: SIGHUP:", reloadSummary(r))
+		}
+	}()
 	<-ctx.Done()
 	// Drain within 10s (P02-R3).
 	done := make(chan struct{})
@@ -311,6 +338,10 @@ func cmdUp(args []string, stdout, stderr io.Writer) int {
 	if running() {
 		fmt.Fprintln(stdout, "rsap: already running")
 		return ExitRunning
+	}
+	if _, err := loadSettings(); err != nil {
+		fmt.Fprintln(stderr, "rsap up: bad configuration:", err)
+		return ExitUsage
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -506,24 +537,4 @@ func cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitGeneric
 	}
 	return ExitOK
-}
-
-// maxEntities reads RSAP_MAX_ENTITIES; anything but a positive number means the default (0).
-func maxEntities(s string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || n < 0 {
-		return 0
-	}
-	return n
-}
-
-// splitTags reads RSAP_TAGS, a comma-separated list such as "gpu,fast".
-func splitTags(v string) []string {
-	var out []string
-	for _, t := range strings.Split(v, ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
 }

@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/config"
 	"github.com/jymchng/remote-subagent-plugin/internal/discover"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
@@ -61,6 +62,10 @@ type Config struct {
 	LogControl *obs.LogControl
 	LogFile    string      // the JSON log file, read by `rsap trace` for events no longer in memory
 	Obs        *obs.Config // observability settings; nil: read Home/config.json
+
+	// Settings is config.toml and the environment as the daemon was started with them; Reload
+	// compares the next load with it. nil: loaded from Home at New.
+	Settings *config.Settings
 
 	// Mesh (W2). Mesh is used only when Home/pki holds this machine's identity (`rsap mesh init`
 	// or `rsap mesh join`); without it the daemon is a one-machine daemon, as in W1.
@@ -130,6 +135,10 @@ type Daemon struct {
 	otel          *obs.OTLP
 	clock         func() time.Time // tests: the time health and alerts see
 	spoolProbe    string           // tests: the directory the spool health check writes in
+
+	// config reload (reload.go)
+	reloadMu sync.Mutex
+	settings *config.Settings
 }
 
 func New(cfg Config) (*Daemon, error) {
@@ -167,7 +176,10 @@ func New(cfg Config) (*Daemon, error) {
 		}
 		cfg.Obs = &oc
 	}
-	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine)}
+	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine), settings: cfg.Settings}
+	if d.settings == nil {
+		d.settings, _ = config.Load(cfg.Home) // best effort: a bad file was reported by `rsap serve`
+	}
 	d.initObs()
 	d.Registry.OnAliasRenamed = func(e entity.Entity, old string) { d.aliasRenamed(e, old) }
 

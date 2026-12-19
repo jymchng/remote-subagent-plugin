@@ -401,6 +401,19 @@ func (s *Settings) All() []Value {
 	return out
 }
 
+// With returns a copy of s in which the settings for which keepOld is true have their value
+// from old.
+func (s *Settings) With(old *Settings, keepOld func(Value) bool) *Settings {
+	n := &Settings{Home: s.Home, values: make(map[string]Value, len(s.values))}
+	for k, v := range s.values {
+		if keepOld(v) {
+			v = old.values[k]
+		}
+		n.values[k] = v
+	}
+	return n
+}
+
 // Change is one setting whose value differs between two loads.
 type Change struct {
 	Name string `json:"name"`

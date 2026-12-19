@@ -189,6 +189,8 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 			r["error"] = err.Error()
 		}
 		reply(c, r)
+	case "reload":
+		reply(c, d.Reload())
 	case "trace":
 		reply(c, d.CollectTrace(ctx, req.ID))
 	case "top":

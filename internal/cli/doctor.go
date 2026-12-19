@@ -161,10 +161,7 @@ func countLevels(checks []doctorCheck) (nf, nw int) {
 }
 
 func checkClaude() doctorCheck {
-	bin := os.Getenv("RSAP_CLAUDE")
-	if bin == "" {
-		bin = "claude"
-	}
+	bin := claudeBin()
 	path, err := exec.LookPath(bin)
 	if err != nil {
 		return doctorCheck{Name: "claude", Level: levelFail, Detail: fmt.Sprintf("%q not found on PATH", bin),
@@ -266,7 +263,7 @@ func checkHookURL(cfg daemon.Config, up bool) doctorCheck {
 }
 
 func checkSessionsDir() doctorCheck {
-	home := os.Getenv("RSAP_CLAUDE_HOME")
+	home := setting("claude.home")
 	if home == "" {
 		u, err := os.UserHomeDir()
 		if err != nil {

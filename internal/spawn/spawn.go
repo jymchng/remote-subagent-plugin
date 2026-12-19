@@ -58,6 +58,24 @@ type Result struct {
 	Label      entity.Label
 }
 
+// SetMaxEntities changes the registry limit at runtime (`rsap config reload`); n <= 0 means
+// DefaultMaxEntities. Spawns in progress keep the verdict they already had.
+func (s *Spawner) SetMaxEntities(n int) {
+	if n <= 0 {
+		n = DefaultMaxEntities
+	}
+	s.aliasMu.Lock()
+	s.cfg.MaxEntities = n
+	s.aliasMu.Unlock()
+}
+
+// MaxEntities is the registry limit in force.
+func (s *Spawner) MaxEntities() int {
+	s.aliasMu.Lock()
+	defer s.aliasMu.Unlock()
+	return s.cfg.MaxEntities
+}
+
 // DefaultMaxEntities is how many sessions the registry may hold before spawns are refused (P07-R10).
 const DefaultMaxEntities = 20000
 
