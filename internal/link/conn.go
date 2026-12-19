@@ -75,6 +75,7 @@ type Conn struct {
 	err    error
 	wg     sync.WaitGroup
 
+	serving    atomic.Int64  // requests from the peer whose handler has not replied yet
 	dropped    atomic.Uint64 // one-way frames dropped (no handler, or dispatch queue full)
 	framesIn   atomic.Uint64
 	framesOut  atomic.Uint64
@@ -191,6 +192,27 @@ func (c *Conn) Queued(class meshproto.Class) int {
 		return 0
 	}
 	return c.queues[class].len()
+}
+
+// Idle reports that the link carries no work: none of our calls awaits a reply, no request from
+// the peer is being handled, and nothing waits to be sent. A link being retired is closed once it
+// is idle, so that no call in flight on it is lost.
+func (c *Conn) Idle() bool {
+	if c.serving.Load() > 0 {
+		return false
+	}
+	c.pmu.Lock()
+	n := len(c.pending)
+	c.pmu.Unlock()
+	if n > 0 {
+		return false
+	}
+	for i := range c.queues {
+		if c.queues[i].len() > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Frames returns the number of frames read from and written to the link.
@@ -444,6 +466,10 @@ func (c *Conn) runHandler(f Frame) {
 	h := c.handlers[f.Kind]
 	c.hmu.RUnlock()
 	isReq := f.Flags&FlagRequest != 0
+	if isReq {
+		c.serving.Add(1)
+		defer c.serving.Add(-1) // after the reply is queued: Idle then waits for the queue
+	}
 	if h == nil {
 		if isReq {
 			c.reply(f, meshproto.KindError, errBody("unknown_kind", "no handler for "+f.Kind))
