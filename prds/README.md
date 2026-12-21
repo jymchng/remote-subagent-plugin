@@ -57,10 +57,11 @@ is scheduled; PRD-29 changes decision D24 and needs the owner's agreement first.
 | 32 | [Reachability and tunnels](32-reachability-and-tunnels.md) | Outbound-only members, reach probes, SSH carrier for links and joins | |
 | 33 | [macOS sessions](33-macos-sessions.md) | Darwin process identity, kqueue, inventory, cross-OS end-to-end in CI | 32 (CI mesh) |
 | 34 | [Environment and secrets](34-session-environment-and-secrets.md) | `--env` forwarding by name, secret files, machine profiles | |
+| 35 | [SSH spawn](35-ssh-spawn.md) | Spawn on any machine reachable by `ssh` with no install or join: a guest daemon started over SSH, sponsored by the caller's daemon; `rsap ssh add|test|promote|rm` (adds D32) | 32 (SSH carrier) |
 
 Suggested order: 23 and 24 first (they fix silent loss and give fan-in, and most others build on them), then 25
 and 26 (the largest gains in what remote sessions can do, and in what they cost), then 30, 27, 28, 31, 32, 34, 33,
-and 29 once D24 is revisited.
+and 29 once D24 is revisited. PRD-35 (proposed 2026-12-20) needs D32 agreed first and reuses PRD-32's SSH carrier.
 
 Also: [`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in
 `v2.0.0-rc2` and what is still open).
