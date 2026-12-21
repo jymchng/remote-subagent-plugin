@@ -200,7 +200,7 @@ spawn(machine=gpu1, kind=ssh)
   guest_idle_exit = "30m"
 
   [ssh.hosts.gpu1]
-  dest = "dev@gpu1.example.internal"
+  dest = "user@gpu1"
   identity = "~/.ssh/id_ed25519"
   auto = true             # true | false | "cold"
   forward_settings = false
