@@ -119,3 +119,57 @@ func TestAdhocHostNeedsTheSetting(t *testing.T) {
 	}
 
 }
+
+// Removing a host and starting its guest exclude each other, and who waited for the removal finds the host gone.
+// Otherwise the reconnect loop puts a guest back on a host that is being purged.
+func TestNoGuestStartsOnAHostThatIsBeingRemoved(t *testing.T) {
+	root, err := osMkdirTemp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "h")
+	if _, err := pki.Init(home, "alpha", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(Config{Machine: "alpha", Home: home, ClaudeBin: fakeBin, ClaudeHome: filepath.Join(root, "c"),
+		HookAddr: "127.0.0.1:0", NoDiscover: true, MeshListen: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	h := sshhost.Host{Name: "gpu1", Dest: "user@gpu1"}
+	if r := d.guests.add(h); r.Code != "" {
+		t.Fatal(r.Error)
+	}
+	st := d.guests.state("gpu1")
+	st.start.Lock() // a start is in progress
+	removed := make(chan SSHReply, 1)
+	go func() { removed <- d.guests.rm(context.Background(), h, "", false) }()
+	select {
+	case <-removed:
+		t.Error("removed while its guest was starting")
+	case <-time.After(300 * time.Millisecond):
+	}
+	st.start.Unlock()
+	if r := <-removed; r.Code != "" {
+		t.Fatal(r.Error)
+	}
+
+	if r := d.guests.add(h); r.Code != "" {
+		t.Fatal(r.Error)
+	}
+	st.start.Lock() // a removal is in progress
+	started := make(chan error, 1)
+	go func() { _, err := d.guests.ensure(context.Background(), "gpu1", "", false); started <- err }()
+	time.Sleep(200 * time.Millisecond)
+	if err := d.guests.table.Remove("gpu1"); err != nil {
+		t.Fatal(err)
+	}
+	st.start.Unlock()
+	if err := <-started; codeOf(err) != sshhost.CodeUnknown {
+		t.Errorf("the start that waited: %v", err)
+	}
+}

@@ -189,7 +189,11 @@ func (m *Mesh) learnMember(mb meshproto.Member, firstHand bool) bool {
 		k.state = state
 	}
 	changed := fresh || k.addr != old.addr || k.noListen != old.noListen || k.sponsor != old.sponsor || k.state != old.state
+	newlyOutbound := firstHand && k.noListen && !old.noListen
 	m.kmu.Unlock()
+	if newlyOutbound { // the link came up before we knew: the others must hear that the way to it is through us
+		m.tellLinks()
+	}
 	if state == meshproto.MemberAlive {
 		m.considerDial(name)
 	}

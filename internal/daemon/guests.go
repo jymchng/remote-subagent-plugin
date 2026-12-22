@@ -92,13 +92,20 @@ func (g *guests) client(h sshhost.Host, sock string) sshhost.Client {
 
 // ensure makes sure that the host's guest runs and is linked. how says what had to be done, "" if nothing.
 func (g *guests) ensure(ctx context.Context, name, sock string, takeover bool) (how string, err error) {
+	st := g.state(name)
+	st.start.Lock()
+	defer st.start.Unlock()
+	return g.ensureLocked(ctx, name, sock, takeover)
+}
+
+// ensureLocked is ensure for a caller that holds the host's start lock. The host is looked up under the lock: who
+// waited for a removal or a promotion must not start a guest there again.
+func (g *guests) ensureLocked(ctx context.Context, name, sock string, takeover bool) (how string, err error) {
 	h, ok := g.table.Get(name)
 	if !ok {
 		return "", sshhost.Errorf(sshhost.CodeUnknown, "%q is not a registered SSH host (see `rsap ssh ls`)", name)
 	}
 	st := g.state(name)
-	st.start.Lock()
-	defer st.start.Unlock()
 	st.mu.Lock()
 	st.used = time.Now()
 	if sock != "" {
@@ -578,6 +585,9 @@ func (g *guests) add(h sshhost.Host) SSHReply {
 }
 
 func (g *guests) rm(ctx context.Context, h sshhost.Host, sock string, purge bool) SSHReply {
+	st := g.state(h.Name)
+	st.start.Lock() // until it is forgotten: the loop in run would start the guest again as soon as it is gone
+	defer st.start.Unlock()
 	var r SSHReply
 	if purge {
 		ctx, cancel := context.WithTimeout(ctx, sshhost.BootstrapTimeout)
@@ -613,7 +623,7 @@ func (g *guests) purge(ctx context.Context, h sshhost.Host, sock string) (left [
 	defer func() { s.Close() }()
 	if s.Probe.Guest != "none" { // its sessions end first, and only the guest can end them
 		s.Close()
-		if _, err := g.ensure(ctx, h.Name, sock, false); err != nil {
+		if _, err := g.ensureLocked(ctx, h.Name, sock, false); err != nil {
 			return nil, err
 		}
 		if err := g.stopSessions(ctx, h.Name); err != nil {
@@ -672,12 +682,14 @@ func (g *guests) promote(ctx context.Context, h sshhost.Host, sock, token string
 		}
 		admit = func(q pki.JoinRequest) (pki.JoinResponse, error) { return passJoin(ctx, tok, q) }
 	}
-	if _, err := g.ensure(ctx, h.Name, sock, false); err != nil {
+	st := g.state(h.Name)
+	st.start.Lock()
+	defer st.start.Unlock()
+	if _, err := g.ensureLocked(ctx, h.Name, sock, false); err != nil {
 		return sshErr(err)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sshhost.BootstrapTimeout)
 	defer cancel()
-	st := g.state(h.Name)
 	st.mu.Lock()
 	base, sha := st.base, st.sha
 	st.mu.Unlock()

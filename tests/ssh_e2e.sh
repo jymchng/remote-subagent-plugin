@@ -177,6 +177,7 @@ snap box2 | grep -v '^./.claude.json$' | diff "$E/before2" - || fail "the purge 
 say "the founder promotes box2"
 m a ssh add box2 127.0.0.1 --port $((PA+102)) >/dev/null || fail "add box2"
 m a ssh promote box2 >/dev/null || fail "promote box2"
+for _ in $(seq 15); do has "$(m b mesh ls)" "relayed via a" && break; sleep 0.2; done # well before the next digest round (5 s)
 OUT=$(m b spawn remote --machine box2 --name last --wait 15 "hello" 2>&1) || fail "spawn on the member box2: $OUT"
 [ "$(state_of a box2)" = none ] || fail "box2 is still an SSH host"
 
