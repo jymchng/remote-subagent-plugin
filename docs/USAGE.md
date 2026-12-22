@@ -1,0 +1,153 @@
+# Using RSAP
+
+The full reference behind the [README](../README.md): the options of a spawn, sessions that start sessions, messages,
+hosts reached by SSH, and every setting. `rsap <command> --help` describes each command and its exit codes.
+
+## Starting a session
+
+Ask Claude in plain words; it knows these options from the SessionStart hook. You can also give them yourself. They are the
+same in both places:
+
+- **In an Agent call** with `subagent_type` `LocalClaudeSession` or `RemoteClaudeSession`, flags come first in `prompt`, then
+  the task on a new line:
+
+  ```
+  --machine auto --min-ram 16g --name builder
+  Build the project in ~/src/app and report the test results.
+  ```
+
+- **In a shell**: `rsap spawn local "<prompt>"` or `rsap spawn remote --machine box2 "<prompt>"`.
+
+The new session does not see your conversation, so put everything it needs into the task.
+
+| flag | meaning |
+|---|---|
+| `--name <alias>` | a name for the session, unique in the mesh; default `<machine>-local-<4 hex>` or `<machine>-remote-<4 hex>` |
+| `--model <id>` | the model: an alias or a full ID |
+| `--mode <mode>` | permission mode: `auto` (default), `acceptEdits`, `plan`, `default` |
+| `--agent <type>` | agent type of the session, such as `Explore` |
+| `--cwd <dir>` | its working directory; it must exist on the machine that runs the session |
+| `--wait <secs>` | how long to wait for the first reply: default 20, 0 returns at once, at most 1,700 |
+| `--allow-spawn <n>` | let the session start sessions itself, `n` levels deep; default 0, it cannot |
+
+Only for a remote session:
+
+| flag | meaning |
+|---|---|
+| `--machine <name>` | the machine to run on; `auto` picks the one with the most free resources that matches; `ssh:<name>` is a [host reached by SSH](#hosts-reached-by-ssh) |
+| `--min-ram <size>`, `--min-disk <size>` | with `auto`: at least this much free, such as `16g` |
+| `--tag <tag>` | with `auto`: only machines with this tag (`machine.tags` in their settings) |
+| `--exclude <machine>` | with `auto`: not this one |
+
+Three prompts of an Agent call start nothing: `/machines` lists the machines, `/list` the sessions, and `@<alias> /kill`
+stops a session.
+
+## Sessions that start sessions
+
+A session that RSAP started cannot start others, unless its own start allowed it with `--allow-spawn`:
+
+```
+rsap spawn local --name lead --allow-spawn 1 "Review every package. Start one RemoteClaudeSession per package."
+```
+
+`lead` can now start workers on any machine; the workers cannot start anything. With `--allow-spawn 2` it could pass
+`--allow-spawn 1` on to them, always one level less than it has itself.
+
+| limit | default | setting | refused with |
+|---|---|---|---|
+| how deep a tree goes; a session you start is at level 1 | 3 | `spawn.max_depth` | `depth_exceeded` |
+| running sessions that were started by spawned sessions, per tree | 16 | `spawn.max_tree` | `tree_budget` |
+| the same over the tree's life, ended ones included | 64 | `spawn.max_tree_total` | `tree_budget` |
+
+What you start yourself does not count toward the last two. The machine of the caller and the machine that runs the new
+session both check, each with its own settings.
+
+- `rsap ls --tree` shows each session under the one that started it.
+- `rsap stop --tree <address>` stops a session and all below it, on every machine, the deepest first. Given a foreground
+  session, it stops what is below and leaves the session itself.
+- A worker's first reply comes back with the spawn; after that it answers by message.
+- Install 2.8.1 or later on every machine of the mesh before you use `--allow-spawn`.
+- Sessions on hosts reached by SSH cannot be given the right: the plugin is not there.
+- The limits guard against runaway trees. They are not a security boundary: a session can run any command its user can.
+
+## Messages
+
+Every session has an address, `uds:…/<machine>-<id>.sock`, which the spawn's reply and `rsap ls` show. Claude passes it to
+`SendMessage`. In a shell, `rsap send` takes the address, the ID (`box2/6a6dc353`) or the alias (`@builder`). A message to a
+stopped session starts it again.
+
+Claude Code drops messages that reach one session faster than about one a second. RSAP therefore writes to a session at most
+once per `delivery.interval` and merges what arrives in between into one message, in order, each part headed by its sender.
+`rsap msg <msg_id>` says what became of a message: accepted, queued, written, seen in the transcript, or dropped, and why.
+
+## Hosts reached by SSH
+
+A machine with `sshd`, an account and a logged-in Claude Code can run sessions without an install or a join:
+
+```
+rsap ssh add gpu1 user@gpu1
+rsap spawn remote --machine gpu1 "Train the model in ~/run and report the loss."
+```
+
+- The first session there copies `rsap` to `~/.rsap-guest` and starts a guest daemon, which ends after
+  `ssh.guest_idle_exit` without sessions and without its sponsor, the machine that connects to it.
+- Every machine of the mesh can use a registered host. The host itself gets no mesh certificate.
+- Connections use your own `ssh` and its configuration. The host is unreachable while its sponsor is down; messages wait, and
+  `rsap ssh attach <name> --takeover` lets another machine with SSH access step in.
+- `rsap ssh promote <name>` makes the host a full member. `rsap ssh rm <name> --purge` stops its sessions and deletes what
+  RSAP wrote there.
+- Claude can name only registered hosts, unless you set `ssh.allow_adhoc = true`.
+
+## Settings
+
+`~/.rsap/config.toml`; every key is optional. `rsap config example` prints a commented file, `rsap config show` every value
+and where it came from, and `rsap config check` validates the file. `RSAP_<SECTION>_<KEY>` in the daemon's environment
+overrides it. Keys marked "yes" apply with `rsap config reload`, the others after `rsap restart`.
+
+| key | default | reloads | meaning |
+|---|---|---|---|
+| `machine.name` |  |  | this machine's name (default: the mesh identity, else the hostname) |
+| `machine.tags` |  |  | tags this machine advertises (spawn --tag) |
+| `claude.bin` | `claude` |  | the claude binary sessions are started with (default: from PATH) |
+| `claude.home` |  |  | Claude Code's home: session files, transcripts (default: ~/.claude) |
+| `hook.addr` | `127.0.0.1:47318` |  | loopback address of the PreToolUse http hook |
+| `limits.max_entities` | `20000` | yes | spawns are refused once the mesh holds this many sessions |
+| `spool.min_free` | `536870912` | yes | bytes of free disk below which the spool refuses messages |
+| `delivery.interval` | `1.2s` | yes | least time between two messages written to one session; what waits is merged into one (0s: write at once, never merge) |
+| `delivery.max_batch_bytes` | `65536` | yes | largest merged message |
+| `delivery.inbox_max` | `1000` | yes | messages that may wait for one session before more are refused |
+| `delivery.receipt_ttl` | `24h` | yes | how long `rsap msg` remembers what became of a message |
+| `mesh.reach_every` | `10m` |  | how often two machines are asked to dial this one back; when they cannot, it becomes outbound-only (0s: never) |
+| `spawn.max_depth` | `3` |  | how deep sessions may start sessions (1: only sessions you started yourself may) |
+| `spawn.max_tree` | `16` |  | live sessions started by spawned sessions, per tree |
+| `spawn.max_tree_total` | `64` |  | the same over a tree's life, ended sessions included |
+| `ssh.binary` | `ssh` |  | the ssh client |
+| `ssh.allow_adhoc` | `false` |  | Agent calls may name any ssh://[user@]host, not only registered hosts: a model can then reach every machine your keys open |
+| `ssh.connect_timeout` | `10s` |  | how long ssh may take to connect |
+| `ssh.guest_idle_exit` | `30m` |  | a guest on an SSH host ends after this long without sessions and without its sponsor (0s: never) |
+| `link.weight_reg` | `1` | yes | frames of registry updates per round when every class has frames queued (1 to 16) |
+| `link.weight_msg` | `4` | yes | frames of messages per round (1 to 16) |
+| `link.weight_rpc` | `2` | yes | frames of spawn/stop calls per round (1 to 16) |
+| `link.weight_bulk` | `1` | yes | frames of bulk transfers per round (1 to 16) |
+| `log.level` | `info` | yes | debug, info, warn or error |
+| `log.payloads` | `false` | yes | log message bodies and prompts (a debug switch: keep it off) |
+| `obs.off` | `false` |  | no metrics or trace events (measures what observability costs) |
+| `metrics.port` | `0` |  | serve Prometheus metrics on this port (0: off) |
+| `metrics.addr` | `127.0.0.1` |  | address of the metrics endpoint (not loopback: bearer token required) |
+| `otel.endpoint` |  |  | OTLP/HTTP JSON traces endpoint (empty: off) |
+| `upgrade.repo` | `jymchng/remote-subagent-plugin` |  | GitHub repository `rsap upgrade` downloads from |
+
+## Errors
+
+A refused Agent call answers `[RSAP ERROR <code>]`, `rsap spawn` prints `[<code>]`; no session is started. The codes you are most likely to see:
+
+| code | what to do |
+|---|---|
+| `unknown_flag`, `bad_flag_value`, `empty_task` | correct the call; the message names the flag |
+| `alias_taken` | another session of the mesh has this name: choose another |
+| `depth_exceeded` | the caller may not start sessions, or not this deep: see [above](#sessions-that-start-sessions) |
+| `tree_budget` | the tree is full: stop finished sessions, or let the caller do the rest itself |
+| `caller_unknown` | the calling session is too new to be known here: try again in a few seconds |
+
+`rsap status` and `rsap doctor` check the daemon, the links and the installed Claude Code version; `rsap tail` shows messages
+and spawns as they happen, and `~/.rsap/audit.log` records every spawn, stop, join, revocation and alias change.

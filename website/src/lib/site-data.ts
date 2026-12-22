@@ -15,11 +15,11 @@ export const commands = [
   },
   {
     command: "rsap ls",
-    purpose: "Every session in the mesh, with role, status, label and address.",
+    purpose: "Every session in the mesh, with role, status, label and address. --tree puts each under the session that started it.",
   },
   {
     command: "rsap spawn local|remote <prompt>",
-    purpose: "Start a session. Placement by --machine name or auto, plus --model and --name.",
+    purpose: "Start a session. Placement by --machine name or auto, plus --model and --name. --allow-spawn N lets it start sessions itself.",
   },
   {
     command: "rsap send <address> <text>",
@@ -27,7 +27,7 @@ export const commands = [
   },
   {
     command: "rsap stop <address>",
-    purpose: "Stop a session. A later message to it, or rsap resume, starts it again.",
+    purpose: "Stop a session. A later message to it, or rsap resume, starts it again. --tree also stops every session below it.",
   },
   {
     command: "rsap resume <address> [message]",
@@ -40,6 +40,14 @@ export const commands = [
   {
     command: "rsap alias set|rm|ls · rsap spool ls|purge",
     purpose: "Rename a session across the mesh; see or drop messages queued for other machines.",
+  },
+  {
+    command: "rsap msg <msg_id>",
+    purpose: "What became of a message: queued, written, seen or dropped, and why.",
+  },
+  {
+    command: "rsap ssh add <name> <user@host>",
+    purpose: "Run sessions on a machine that has only sshd and Claude Code, with no install or join.",
   },
   {
     command: "rsap status · rsap doctor",
@@ -172,15 +180,15 @@ export const limits = [
   },
   {
     title: "Some performance targets are missed",
-    body: "On a 4-vCPU machine: about 6,000 messages/s across the mesh against a 100,000 target, 2.9% idle CPU with 10,000 sessions against 1%, and a 41 ms p99 between machines against 10 ms. Every message was delivered. Details in docs/PERFORMANCE.md.",
+    body: "On a 4-vCPU machine: about 10,000 messages/s across the mesh against a 100,000 target, 2.9% idle CPU with 10,000 sessions against 1%, and a 41 ms p99 between machines against 10 ms. Every message was delivered. Details in docs/PERFORMANCE.md.",
   },
   {
     title: "Shown on two machines, not on fifty",
     body: "The recorded run used two Codespaces linked through tunnels. Larger meshes (up to 25 daemons) were measured with the load test on one host, not with real Claude Code sessions.",
   },
   {
-    title: "Pace your sends",
-    body: "Claude Code drops cross-session messages sent faster than about one per second, so a sender has to space them out.",
+    title: "A burst arrives merged",
+    body: "Claude Code drops cross-session messages sent faster than about one per second, so RSAP writes to a session at most every 1.2 seconds and merges what arrives in between into one message.",
   },
   {
     title: "No independent security review yet",
@@ -201,6 +209,14 @@ export const faq = [
   {
     q: "Where do the sessions run?",
     a: "On the machine that owns them, as claude --bg sessions in auto permission mode, named with a [REMOTE] or [LOCAL] prefix and visible in that machine's claude agents. A running background session cannot take a resumed message directly, so RSAP stops it, waits for the pid to exit, and resumes the same session with the new message.",
+  },
+  {
+    q: "Can a started session start others?",
+    a: "Only if you allow it. --allow-spawn N on a spawn gives the new session that right for N levels. A tree goes at most 3 levels deep, with 16 sessions running and 64 over its life started by spawned sessions; the limits are settings. rsap stop --tree ends a whole tree.",
+  },
+  {
+    q: "Do I have to install RSAP on every machine?",
+    a: "No. A machine you reach by SSH needs only sshd, an account and a signed-in Claude Code: rsap ssh add registers it, and every machine of the mesh can then start sessions there. A machine that accepts no connections can join with --no-listen.",
   },
   {
     q: "Does it survive a restart?",

@@ -118,7 +118,7 @@ export function Install() {
                 <ul className="mt-3 space-y-2 text-sm leading-relaxed text-muted-foreground">
                   <li className="flex gap-2.5">
                     <span aria-hidden="true" className="mt-[7px] size-1 shrink-0 rounded-full bg-brand" />
-                    Linux, amd64 or arm64. Not tested on macOS or Windows.
+                    Linux, amd64 or arm64. On macOS only the install and the daemon are tested; Windows is not supported.
                   </li>
                   <li className="flex gap-2.5">
                     <span aria-hidden="true" className="mt-[7px] size-1 shrink-0 rounded-full bg-brand" />

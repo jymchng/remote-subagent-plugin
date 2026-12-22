@@ -19,7 +19,7 @@ export const SITE = {
   repo: "https://github.com/jymchng/remote-subagent-plugin",
   author: { name: "jymchng", url: "https://github.com/jymchng" },
   license: "MIT",
-  version: "2.0.0",
+  version: "2.8.2",
   locale: "en",
 } as const;
 

@@ -18,7 +18,7 @@ function build(): string {
     `- Site: ${SITE.url}`,
     `- Source: ${SITE.repo}`,
     `- Version: ${SITE.version} (${SITE.license})`,
-    "- Platform: Linux, amd64 and arm64. macOS and Windows are untested.",
+    "- Platform: Linux, amd64 and arm64. On macOS only the install and the daemon are tested; Windows is not supported.",
     "",
     "## Install",
     "",
@@ -51,6 +51,7 @@ function build(): string {
     "",
     ...limits.map((l) => `- **${l.title}.** ${l.body}`),
     "",
+    `Usage reference (spawn options, nesting, SSH hosts, settings): ${SITE.repo}/blob/main/docs/USAGE.md`,
     `Full security model: ${SITE.repo}/blob/main/prds/22-security-model.md`,
     "",
   ];

@@ -27,7 +27,8 @@ is the nightly load job of #21 (run 50306884689) on a GitHub-hosted runner. The 
 result within a margin of its target (2026-12-18), which the owner set at 2x: an upper bound may
 be exceeded up to 2x (S3 p99 under 20 ms, idle CPU under 2%), a lower bound must reach half (S5 at
 least 25 machines, S6 at least 50,000 msg/s). Both verdicts are given. Release 2.2.0 ships with
-the misses below as known gaps (owner decision, 2026-12-18).
+the misses below as known gaps (owner decision, 2026-12-18). S6 has improved since, to about 10,000 msg/s: see
+"S6 redesign" below.
 
 | ID | Objective | Target | Codespace, `04597ec` | CI runner | Before (`w4-perf`) | Strict | Within 2x |
 |---|---|---|---|---|---|---|---|
