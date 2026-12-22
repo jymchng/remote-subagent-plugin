@@ -5,6 +5,8 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-22
+
 ### Added
 - Nested spawning (PRD-29). `--allow-spawn N` on an Agent call or `rsap spawn` lets the new session start sessions itself,
   N levels deep. Limits: `spawn.max_depth` (3), `spawn.max_tree` (16 running sessions started by spawned ones, per
