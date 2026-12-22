@@ -5,13 +5,14 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-22
+
 ### Added
 - Twelve proposed PRDs for new functionality (`prds/23-*.md` to `prds/34-*.md`, indexed in `prds/README.md`):
   paced delivery and receipts, turn results and waiting, repository hand-off and file transfer, lifecycle
-  policies, session inspection, an MCP interface, nested spawning (revises D24, needs the owner's agreement),
+  policies, session inspection, an MCP interface, nested spawning (revises D24),
   fan-out and groups, placement v2, outbound-only and SSH reachability, macOS sessions, environment and secrets.
-  Documentation only; no code changes.
-
+  Of these, PRD-23 and PRD-32 are built in this release.
 - Paced delivery (PRD-23). A session is written to at most once per `delivery.interval` (default 1.2 s); messages that
   arrive in between are merged into one, in order, each headed by its sender. Claude Code dropped most of a burst
   before: of 200 messages sent at once, 51 arrived; now all 200 do. `delivery.interval = "0s"` turns it off.
@@ -43,7 +44,7 @@ All notable changes to RSAP are recorded here. Format:
   written to waits for its next slot.
 - Messages from `@rsap` now come from its own address instead of a generated one.
 - Decisions: SSH guests are agreed (D32) and nested spawning within limits replaces "no recursive spawning" (D33,
-  revising D24). Neither is built yet.
+  revising D24). Nested spawning is not built yet.
 
 ### Fixed
 - A message for a machine reached through another one waited up to 30 s after that path was back. It now leaves at once.
