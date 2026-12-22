@@ -49,6 +49,7 @@ func TestSpawnRightsAreHandedDownOneLevelLess(t *testing.T) {
 	plain := d.seed(t, "alpha/00000002", string(fg), "", 0+1, 0)
 	two := d.seed(t, "alpha/00000003", string(fg), string(fg), 1, 2)
 	one := d.seed(t, "beta/00000004", string(two), string(fg), 2, 1)
+	shallow := d.seed(t, "alpha/00000005", string(fg), string(fg), 1, 1)
 	for _, c := range []struct {
 		name   string
 		parent entity.ID
@@ -64,6 +65,7 @@ func TestSpawnRightsAreHandedDownOneLevelLess(t *testing.T) {
 		{"without the right", plain, 0, false, "depth_exceeded", entity.Tree{}},
 		{"coordinator", two, 1, false, "", entity.Tree{Root: fg, Depth: 2, Grant: 1}},
 		{"coordinator passing on all it has", two, 2, false, "depth_exceeded", entity.Tree{}},
+		{"passing on all it has, within max_depth", shallow, 1, false, "depth_exceeded", entity.Tree{}},
 		{"second level", one, 0, true, "", entity.Tree{Root: fg, Depth: 3}},
 		{"second level passing on", one, 1, true, "depth_exceeded", entity.Tree{}},
 		{"unknown foreground session elsewhere", "beta/0000000f", 0, false, "", entity.Tree{Root: "beta/0000000f", Depth: 1}},
