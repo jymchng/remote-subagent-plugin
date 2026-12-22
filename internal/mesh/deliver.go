@@ -512,6 +512,9 @@ func (m *Mesh) handleDeliver(peer string) link.Handler {
 	}
 }
 
+// notReadyDetail explains the transient answer given before Config.Ready.
+const notReadyDetail = "still finding this machine's sessions"
+
 // deliverHere delivers d to its entity on this machine. With delivered nil it records the
 // delivery in the dedup table at once (synced); otherwise it appends the id for the caller's
 // group commit, which must happen before the caller answers.
@@ -522,9 +525,15 @@ func (m *Mesh) deliverHere(ctx context.Context, origin string, d deliverFrame, d
 		m.emit(ev)
 		ev.Bytes = 0
 	}
+	// Read before the lookup: a session found between the two must not be answered as gone.
+	ready := m.ready()
 	if _, ok := m.cfg.Registry.Get(d.To); !ok {
-		m.traceDelivered(ev, ResultUnknownDestination)
-		return meshproto.DeliverReply{Result: ResultUnknownDestination}, nil
+		res, detail := ResultUnknownDestination, ""
+		if !ready {
+			res, detail = ResultUnreachable, notReadyDetail
+		}
+		m.traceDelivered(ev, res)
+		return meshproto.DeliverReply{Result: res, Detail: detail}, nil
 	}
 	// Duplicate filter (PRD-09 P09-R4), keyed by the origin so a path change does not
 	// defeat it: record before delivering, confirm after.
@@ -537,6 +546,9 @@ func (m *Mesh) deliverHere(ctx context.Context, origin string, d deliverFrame, d
 		return meshproto.DeliverReply{Result: ResultDelivered, Dup: true}, nil
 	}
 	res, detail := m.cfg.Local.Deliver(ctx, d.To, d.Line, DeliverEnv{Hops: d.Hops, From: d.From, Origin: origin, Trace: d.Trace, MsgID: d.MsgID})
+	if res == ResultUnknownDestination && !ready {
+		res, detail = ResultUnreachable, notReadyDetail
+	}
 	m.traceDelivered(ev, res)
 	if res == ResultDelivered {
 		if delivered != nil {

@@ -136,6 +136,8 @@ type Daemon struct {
 	clock         func() time.Time // tests: the time health and alerts see
 	spoolProbe    string           // tests: the directory the spool health check writes in
 
+	settled chan struct{} // closed after the first reconcile and discovery scan (Start)
+
 	// config reload (reload.go)
 	reloadMu sync.Mutex
 	settings *config.Settings
@@ -176,7 +178,7 @@ func New(cfg Config) (*Daemon, error) {
 		}
 		cfg.Obs = &oc
 	}
-	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine), settings: cfg.Settings}
+	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine), settings: cfg.Settings, settled: make(chan struct{})}
 	if d.settings == nil {
 		d.settings, _ = config.Load(cfg.Home) // best effort: a bad file was reported by `rsap serve`
 	}
@@ -323,7 +325,6 @@ func (d *Daemon) Start(ctx context.Context) error {
 	// alone takes seconds on a busy machine. The restored registry already names every session,
 	// so they run beside the rest of the start, and ready waits for them at most
 	// initialSettle (S11: ready in under a second).
-	settled := make(chan struct{})
 	d.goRun(func() {
 		t0 := time.Now()
 		if _, err := d.Spawner.Reconcile(ctx); err != nil {
@@ -337,7 +338,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		}
 		d.log.Info("discovery settled", "reconcile_ms", t1.Sub(t0).Milliseconds(), "first_scan_ms", time.Since(t1).Milliseconds(),
 			"entities", d.Registry.Snapshot().Len())
-		close(settled)
+		close(d.settled) // the mesh now announces our sessions and may call a destination unknown
 		if d.Scanner != nil {
 			d.Scanner.Run(ctx)
 		}
@@ -369,7 +370,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	phase("mesh")
 	select { // a small machine is fully discovered when it reports ready
-	case <-settled:
+	case <-d.settled:
 	case <-time.After(initialSettle):
 	case <-ctx.Done():
 	}
