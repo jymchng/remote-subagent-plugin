@@ -19,11 +19,15 @@ export const commands = [
   },
   {
     command: "rsap spawn local|remote <prompt>",
-    purpose: "Start a session. Placement by --machine name or auto, plus --model and --name. --allow-spawn N lets it start sessions itself.",
+    purpose: "Start a session. Placement by --machine name or auto, plus --model and --name. --allow-spawn N lets it start sessions itself; --worktree main gives it a Git worktree of its own.",
+  },
+  {
+    command: "rsap result <address> · rsap wait <address>...",
+    purpose: "Read what a session on any machine answered last; wait until one or several are done.",
   },
   {
     command: "rsap send <address> <text>",
-    purpose: "Message a session by its uds: address or its @alias.",
+    purpose: "Message a session by its uds: address or its @alias. --wait SECONDS prints its answer.",
   },
   {
     command: "rsap stop <address>",
@@ -209,6 +213,10 @@ export const faq = [
   {
     q: "Where do the sessions run?",
     a: "On the machine that owns them, as claude --bg sessions in auto permission mode, named with a [REMOTE] or [LOCAL] prefix and visible in that machine's claude agents. A running background session cannot take a resumed message directly, so RSAP stops it, waits for the pid to exit, and resumes the same session with the new message.",
+  },
+  {
+    q: "How does Claude learn that a session is done?",
+    a: "If the answer is not there when the spawn returns, it arrives later as a message from the session, once its first turn ends. --notify every sends one after every turn. rsap wait and rsap result, and the prompts /wait and /result in Claude, get answers on demand.",
   },
   {
     q: "Can a started session start others?",

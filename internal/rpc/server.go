@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
@@ -43,6 +44,10 @@ const (
 	// can read; refusing here gives the caller a clear error, not an opaque exec failure.
 	MaxPrompt = 124 << 10         // bytes
 	MaxWait   = 120 * time.Second // cap on WaitMS
+	// MaxResultWait is how long one result request is held. The caller asks again.
+	MaxResultWait = 15 * time.Second
+	// maxHeldResults leaves most of the link's RPC handlers to spawns and stops.
+	maxHeldResults = 24
 )
 
 // Error codes beyond the spawn package's.
@@ -90,11 +95,15 @@ type ServerConfig struct {
 	// Admit places a session in its caller's spawn tree or refuses it (PRD-29). done must be called when the spawn is
 	// over. nil = every session is a plain one.
 	Admit func(ctx context.Context, req meshproto.SpawnRequest) (t entity.Tree, done func(started bool), err error)
+	// Watch arranges for req.Parent to hear when the new session is done (PRD-24) and reports whether it will. replied:
+	// the answer to this spawn carries the first reply already. nil = never.
+	Watch func(id entity.ID, req meshproto.SpawnRequest, replied bool) bool
 }
 
 // Server handles the RPC kinds on the machine that hosts the sessions.
 type Server struct {
-	cfg ServerConfig
+	cfg  ServerConfig
+	held atomic.Int32 // result requests that wait
 }
 
 // NewServer builds a Server. It performs no I/O.
@@ -173,6 +182,9 @@ func (s *Server) handleSpawn(ctx context.Context, body []byte) ([]byte, error) {
 		wait = MaxWait
 	}
 
+	if req.Worktree != "" && req.Cwd == "" {
+		return nil, bad("--worktree needs --cwd: the absolute path of a Git repository on %s", s.cfg.Machine)
+	}
 	cwd, err := s.workDir(alias, req.Cwd)
 	if err != nil {
 		return nil, err
@@ -189,7 +201,7 @@ func (s *Server) handleSpawn(ctx context.Context, body []byte) ([]byte, error) {
 	}
 	res, err := s.cfg.Spawner.Spawn(ctx, spawn.Request{
 		Label: entity.LabelRemote, Alias: alias, Prompt: req.Prompt, Model: req.Model,
-		Mode: req.Mode, Agent: req.Agent, Cwd: cwd, Parent: req.Parent, Wait: wait, Tree: tree,
+		Mode: req.Mode, Agent: req.Agent, Cwd: cwd, Parent: req.Parent, Wait: wait, Tree: tree, Worktree: req.Worktree,
 	})
 	if err != nil {
 		return nil, fromSpawn(err)
@@ -198,9 +210,10 @@ func (s *Server) handleSpawn(ctx context.Context, body []byte) ([]byte, error) {
 	if !ok {
 		return nil, &CodedError{Code: CodeInternal, Msg: fmt.Sprintf("session %s started but is not registered", res.ID)}
 	}
+	tell := s.cfg.Watch != nil && s.cfg.Watch(res.ID, req, res.FirstReply != "")
 	out, err := json.Marshal(meshproto.SpawnResponse{
 		Entity: *e, Model: res.Model, Agent: res.Agent, Mode: res.Mode, Verified: res.Verified,
-		FirstReply: res.FirstReply, ReplyError: res.ReplyError,
+		FirstReply: res.FirstReply, ReplyError: res.ReplyError, Branch: res.Branch, WillTell: tell,
 	})
 	if err != nil {
 		return nil, &CodedError{Code: CodeInternal, Msg: err.Error()}
@@ -261,6 +274,41 @@ func (s *Server) HandleStop(ctx context.Context, body []byte) ([]byte, error) {
 		return nil, fromSpawn(err)
 	}
 	out, _ := json.Marshal(meshproto.StopResponse{})
+	return out, nil
+}
+
+// HandleResult reports a turn of a background session this machine owns, waiting for it when asked to. What is said in
+// a foreground session is its user's.
+func (s *Server) HandleResult(ctx context.Context, body []byte) ([]byte, error) {
+	var req meshproto.ResultRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, bad("malformed result request: %v", err)
+	}
+	if req.ID == "" {
+		return nil, bad("missing id")
+	}
+	e, ok := s.cfg.Registry.Get(req.ID)
+	if !ok {
+		return nil, &CodedError{Code: CodeUnknownSess, Msg: fmt.Sprintf("no session %s", req.ID)}
+	}
+	if e.Machine != s.cfg.Machine || e.Role != entity.RoleBG {
+		return nil, &CodedError{Code: CodeForbiddenRole, Msg: fmt.Sprintf("%s is not a background session of %s", req.ID, s.cfg.Machine)}
+	}
+	wait := min(time.Duration(req.WaitMS)*time.Millisecond, MaxResultWait)
+	if wait > 0 {
+		if s.held.Add(1) > maxHeldResults {
+			wait = 0
+		}
+		defer s.held.Add(-1)
+	}
+	r, err := s.cfg.Spawner.Result(ctx, req.ID, req.Turn, req.After, wait)
+	if err != nil {
+		return nil, fromSpawn(err)
+	}
+	out, err := json.Marshal(r)
+	if err != nil {
+		return nil, &CodedError{Code: CodeInternal, Msg: err.Error()}
+	}
 	return out, nil
 }
 

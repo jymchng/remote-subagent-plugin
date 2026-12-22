@@ -27,7 +27,17 @@ import (
 // Claude Code keeps a native Agent field, that field is used as the fallback (R7a).
 
 // Flags is the list of valid flags, in the order the error and the context show them.
-var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude", "allow-spawn"}
+var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude", "allow-spawn", "notify", "worktree"}
+
+// When the session that started another one is told what became of the work (PRD-24).
+const (
+	NotifyAuto  = "auto"  // at the end of the first turn, unless the reply to the spawn had its answer
+	NotifyEvery = "every" // at the end of every turn
+	NotifyOff   = "off"
+)
+
+// ValidNotify reports whether s is a value of --notify.
+func ValidNotify(s string) bool { return s == NotifyAuto || s == NotifyEvery || s == NotifyOff }
 
 // DefaultWait is how long a spawn waits for the new session's first reply (P12-R5).
 const DefaultWait = 20 * time.Second
@@ -79,7 +89,9 @@ type Call struct {
 	Task       string // the prompt without the flag block
 	Title      string // the description without its machine prefix
 	Background bool
-	AllowSpawn int // levels the new session may start itself
+	AllowSpawn int    // levels the new session may start itself
+	Notify     string // NotifyAuto, NotifyEvery or NotifyOff
+	Worktree   string // the branch or commit to base a new Git worktree on; "" = none
 }
 
 // ParseOptions carries what the parser needs from outside.
@@ -258,6 +270,17 @@ func ParseCall(kind Kind, in ToolInput, o ParseOptions) (Call, error) {
 			return Call{}, errf(CodeBadValue, "--allow-spawn %q is not a number of levels, such as 1", v)
 		}
 		c.AllowSpawn = n
+	}
+	c.Notify = NotifyAuto
+	if v, ok := flags["notify"]; ok {
+		if !ValidNotify(v) {
+			return Call{}, errf(CodeBadValue, "--notify %q is not auto, every or off", v)
+		}
+		c.Notify = v
+	}
+	c.Worktree = flags["worktree"]
+	if c.Worktree != "" && kind == KindRemote && c.Cwd == "" {
+		return Call{}, errf(CodeBadValue, "--worktree needs --cwd on a RemoteClaudeSession: the absolute path of the Git repository on that machine")
 	}
 	if v, ok := flags["min-ram"]; ok {
 		n, err := parseSize(v)

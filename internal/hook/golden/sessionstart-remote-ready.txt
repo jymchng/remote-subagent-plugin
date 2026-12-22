@@ -13,8 +13,11 @@ Options. Put flag lines FIRST in `prompt`, then the task text; or use the native
   --cwd <dir>      working directory (default: this session's)
   --allow-spawn <n> let the session start sessions itself, n levels deep (default 0: it cannot)
   --wait <secs>    wait for the first reply (default 20, 0 = return at once)
+  --notify <when>  message you when its work is done: auto (default: after the first turn, if the reply here had no answer yet), every (turn), off
+  --worktree <base> give it a Git worktree and branch of its own, made from <base> (HEAD, main), so sessions can edit one repository in parallel
   --machine <name|auto>  host (Remote only; or description "<machine>: <title>"); --min-ram 16g --min-disk 50g --tag gpu --exclude m1
 Example: --machine auto --name builder --model claude-sonnet-5-5\nBuild X.
+Prompts that start nothing: `@<alias> /result` (its last answer), `/wait [any] [secs] <alias>...` (until they are done, with answers), `@<alias> /kill`, `/list`, `/machines`.
 
 Machines (free/total):
   gpu1 ram 31G/64G disk 800G/1024G load 0.4 tags gpu

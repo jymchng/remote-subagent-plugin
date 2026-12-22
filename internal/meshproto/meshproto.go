@@ -61,6 +61,7 @@ const (
 	KindSpawn         = "spawn"          // ClassRPC,  request/reply
 	KindStop          = "stop"           // ClassRPC,  request/reply
 	KindInventory     = "inventory"      // ClassRPC,  request/reply
+	KindResult        = "result"         // ClassRPC,  request/reply; since 2.9.0
 	KindAliasReserve  = "alias_reserve"  // ClassReg,  request/reply: ask a member to hold an alias for an entity (PRD-07 P07-R4, D18)
 	KindRelayRPC      = "relay_rpc"      // ClassRPC,  request/reply: a spawn, stop or inventory request for a machine the sender has no link to
 	KindCertRenew     = "cert_renew"     // ClassRPC,  request/reply: a certificate renewal for the signer (PRD-04 P04-R5)
@@ -165,6 +166,10 @@ type SpawnRequest struct {
 	// PRD-29. The receiver checks both against its own copy of the caller's registry entry.
 	AllowSpawn int  `json:"allow_spawn,omitempty"` // levels the new session may start
 	Nested     bool `json:"nested,omitempty"`      // the caller was itself started by RSAP
+	// Notify: when the receiver tells Parent what became of the work, "auto", "every" or "off" (PRD-24). "" is a caller
+	// from before 2.9.0, and means auto.
+	Notify   string `json:"notify,omitempty"`
+	Worktree string `json:"worktree,omitempty"` // the base of a Git worktree to make for the session (PRD-36)
 }
 
 // SpawnResponse mirrors spawn.Result for a session on the receiver. Entity is the registered
@@ -179,6 +184,17 @@ type SpawnResponse struct {
 	FirstReply string        `json:"first_reply,omitempty"`
 	ReplyError bool          `json:"reply_error,omitempty"`
 	Placement  string        `json:"placement,omitempty"`
+	Branch     string        `json:"branch,omitempty"`    // of the worktree; Entity.Cwd is its directory
+	WillTell   bool          `json:"will_tell,omitempty"` // Parent will get a message when the work is done
+}
+
+// ResultRequest asks for the answer of a turn of a background session of the receiver (PRD-24); the reply is a
+// spawn.TurnResult. The receiver holds the request up to WaitMS for more than After turns to have finished.
+type ResultRequest struct {
+	ID     entity.ID `json:"id"`
+	Turn   int       `json:"turn,omitempty"` // 0: the last finished one
+	After  int       `json:"after,omitempty"`
+	WaitMS int64     `json:"wait_ms,omitempty"`
 }
 
 // StopRequest / StopResponse stop a background session owned by the receiver.

@@ -1,0 +1,15 @@
+usage: rsap wait <addr>... [--any] [--timeout DURATION] [--json]
+
+Wait until every session given, on any machine, is done with what it is working on, or one
+of them with --any, and print the answers. Exits 0 when all are done, 1 when one failed or
+ended early, 8 when --timeout (default 10m) passed, 9 when one has stopped to ask something.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed
+  8  timed out
+  9  the session has stopped to ask something

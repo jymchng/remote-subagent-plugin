@@ -1,7 +1,8 @@
-usage: rsap send <addr> <text>
+usage: rsap send [--wait SECONDS] <addr> <text>|-
 
-Send a message to a session by ID, alias, @alias or uds: address. Prints delivered or
-queued.
+Send a message to a session by ID, alias, @alias or uds: address; - reads it from standard
+input. Prints delivered or queued. --wait instead waits until the background session has
+read the message and finished the turn, and prints what it answered.
 
 exit codes:
   0  ok
@@ -9,3 +10,6 @@ exit codes:
   2  usage error, bad argument or bad config.toml
   4  the daemon is not running (start it with `rsap up`)
   6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed
+  8  timed out
+  9  the session has stopped to ask something

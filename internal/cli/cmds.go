@@ -65,7 +65,7 @@ func orPending(s string) string {
 }
 
 // cmdSpawn is `rsap spawn local ...` (PRD-16 P16-R1, PRD-12).
-func cmdSpawn(args []string, stdout, stderr io.Writer) int {
+func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		fmt.Fprintln(stderr, `usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR] [--wait SECONDS] [--json] "<prompt>"`)
 		return ExitUsage
@@ -74,7 +74,7 @@ func cmdSpawn(args []string, stdout, stderr io.Writer) int {
 	switch kind {
 	case "local":
 	case "remote":
-		return cmdSpawnRemote(args, stdout, stderr)
+		return cmdSpawnRemote(args, stdin, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "rsap spawn: unknown kind %q (want local or remote)\n", kind)
 		return ExitUsage
@@ -88,6 +88,8 @@ func cmdSpawn(args []string, stdout, stderr io.Writer) int {
 	cwd := fs.String("cwd", "", "working directory (default the daemon's work dir)")
 	wait := fs.Float64("wait", 20, "seconds to wait for the first reply; 0 returns at once")
 	allow := fs.Int("allow-spawn", 0, "let the session start sessions itself, this many levels deep")
+	notify := fs.String("notify", "", "when a session runs this command: message it at the end of the first turn (auto), of every turn, or off")
+	worktree := fs.String("worktree", "", "make a Git worktree and branch for the session from this branch or commit")
 	machine := fs.String("machine", "", "not allowed for local sessions")
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	pos, err := parseInterspersed(fs, args)
@@ -105,7 +107,8 @@ func cmdSpawn(args []string, stdout, stderr io.Writer) int {
 	if *machine != "" {
 		return fail("bad_machine", fmt.Sprintf("a Local session always runs on this machine (%s); --machine is only for Remote sessions (D16)", MachineName()), ExitUsage)
 	}
-	if len(pos) == 0 || strings.TrimSpace(strings.Join(pos, " ")) == "" {
+	prompt, err := promptText(pos, stdin)
+	if err != nil || strings.TrimSpace(prompt) == "" {
 		fmt.Fprintln(stderr, `usage: rsap spawn local [flags] "<prompt>"`)
 		return ExitUsage
 	}
@@ -117,10 +120,13 @@ func cmdSpawn(args []string, stdout, stderr io.Writer) int {
 	if *wait < 0 {
 		return fail("bad_request", "--wait must be 0 or more", ExitUsage)
 	}
+	if *worktree != "" && *cwd == "" {
+		*cwd, _ = os.Getwd()
+	}
 	req := map[string]any{
-		"op": "spawn", "prompt": strings.Join(pos, " "), "alias": *name, "model": *model,
+		"op": "spawn", "prompt": prompt, "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait,
-		"allow_spawn": *allow, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
 	}
 	var r daemon.SpawnReply
 	if err := adminRPCTimeout(req, &r, time.Duration(*wait*float64(time.Second))+120*time.Second); err != nil {
@@ -150,6 +156,9 @@ func cmdSpawn(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  agent:   %s\n", orPending(r.Agent))
 	fmt.Fprintf(stdout, "  address: %s\n", r.Address)
 	fmt.Fprintf(stdout, "  also:    %s\n", r.AliasAddress)
+	if r.Branch != "" {
+		fmt.Fprintf(stdout, "  branch:  %s\n  cwd:     %s\n", r.Branch, r.Cwd)
+	}
 	if r.Note != "" {
 		fmt.Fprintf(stdout, "  note:    %s\n", r.Note)
 	}
@@ -157,7 +166,7 @@ func cmdSpawn(args []string, stdout, stderr io.Writer) int {
 	case r.FirstReply != "":
 		fmt.Fprintf(stdout, "first reply:\n%s\n", r.FirstReply)
 	case *wait > 0:
-		fmt.Fprintf(stdout, "no reply within %gs; it keeps working. Message it with: rsap send %s <text>\n", *wait, r.Alias)
+		fmt.Fprintf(stdout, "no reply within %gs; it keeps working. Wait for its answer with: rsap wait %s\n", *wait, r.Alias)
 	}
 	return ExitOK
 }

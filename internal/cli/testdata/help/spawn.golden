@@ -1,4 +1,4 @@
-usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--json] "<prompt>"
+usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off] [--worktree BASE] [--json] "<prompt>"|-
        rsap spawn remote --machine NAME|auto|ssh:NAME|ssh://[USER@]HOST[:PORT] [--min-ram N] [--min-disk N] [--tag T] [--exclude M] [same flags] "<prompt>"
 
 Start a [LOCAL] background session on this machine, or a [REMOTE] one on a machine of the
@@ -6,7 +6,12 @@ mesh (auto: the one with the most free resources that matches; ssh: a registered
 or any host by address, see `rsap ssh`). Waits --wait seconds (default 20, 0: not at all)
 for the first reply. --allow-spawn N lets the session start sessions itself, N levels deep
 (default 0: it cannot), within spawn.max_depth, spawn.max_tree and spawn.max_tree_total. The
-same limits hold when a session runs this command.
+same limits hold when a session runs this command. --notify says when that session is told
+what became of the work: auto (default: at the end of the first turn, if the first reply was
+not there in time), every (turn) or off. --worktree BASE gives the new session a Git
+worktree of its own under .claude/worktrees of the repository at --cwd, on a new branch
+rsap/ALIAS made from BASE; both stay when it stops. A prompt of - is read from standard
+input.
 
 exit codes:
   0  ok

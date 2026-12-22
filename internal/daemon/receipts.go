@@ -187,6 +187,12 @@ func (d *Daemon) observeOutcome(sender entity.Entity, line []byte, r router.Resu
 
 // meshOutcome is the mesh's OnOutcome: a message that was in the spool.
 func (d *Daemon) meshOutcome(m spool.Message, result string) {
+	if strings.HasPrefix(m.MsgID, noticePrefix) {
+		if result != mesh.ResultDelivered {
+			d.log.Warn("a session was not told that its work is done", "from", m.From, "to", m.Dest, "result", result)
+		}
+		return
+	}
 	if result == mesh.ResultDelivered {
 		d.receipts.set(m.MsgID, m.From, string(m.Dest), MsgWritten, "")
 		return

@@ -1,6 +1,6 @@
 # PRD-29: Nested spawning with depth and fan-out limits
 
-Status: built (2026-12-22, D33), except R7; see "As built". It revises decision D24 ("no recursive spawning in v2").
+Status: built (2026-12-22, D33); R7 followed with PRD-24 in 2.9.0; see "As built". It revises decision D24 ("no recursive spawning in v2").
 
 ## Summary
 
@@ -84,8 +84,7 @@ model.
 - Sessions on SSH hosts (PRD-35) cannot be given rights: there is no plugin there. `--machine auto` skips those hosts
   when `--allow-spawn` is given.
 - R5: on a foreground session, `stop --tree` stops everything below it and leaves the session itself.
-- R7 waits for PRD-24. Until then a worker's first reply comes back with the spawn, and later ones by `SendMessage` to
-  its direct parent, whose address its task names.
+- R7: since 2.9.0 a worker's daemon tells its direct parent when the work is done (PRD-24 R3).
 - Tests: `tests/nested_e2e.sh` (two daemons), `internal/daemon/tree_test.go`, `internal/hook/nested_test.go`; a live run
   with Claude Code 2.1.355 on one machine.
 

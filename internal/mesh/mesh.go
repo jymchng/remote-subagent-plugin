@@ -505,6 +505,7 @@ func (m *Mesh) handleMember(peer string, c *link.Conn) {
 	c.Handle(meshproto.KindInventory, m.handleRPC(peer, meshproto.KindInventory))
 	c.Handle(meshproto.KindSpawn, m.handleRPC(peer, meshproto.KindSpawn))
 	c.Handle(meshproto.KindStop, m.handleRPC(peer, meshproto.KindStop))
+	c.Handle(meshproto.KindResult, m.handleRPC(peer, meshproto.KindResult))
 	c.Handle(meshproto.KindRelayRPC, m.handleRelayRPC(peer))
 	c.Handle(meshproto.KindCertRenew, m.handleCertRenew(peer))
 	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))

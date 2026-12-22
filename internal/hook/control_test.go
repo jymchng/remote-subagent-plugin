@@ -2,8 +2,10 @@ package hook
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeControl struct{ stopped []string }
@@ -15,6 +17,11 @@ func (f *fakeControl) List(context.Context) string {
 func (f *fakeControl) Stop(_ context.Context, a string) string {
 	f.stopped = append(f.stopped, a)
 	return "Remote session " + a + ": stopped."
+}
+
+func (f *fakeControl) Result(_ context.Context, a string) string { return "result of " + a }
+func (f *fakeControl) Wait(_ context.Context, a []string, anyOne bool, d time.Duration) string {
+	return fmt.Sprintf("wait %v any=%v %s", a, anyOne, d)
 }
 
 func ctlPayload(prompt string) Payload {
@@ -29,6 +36,10 @@ func TestControlCommands(t *testing.T) {
 		Spawner: SpawnerFunc(func(context.Context, SpawnRequest) (SpawnResult, error) { spawned++; return SpawnResult{}, nil })}
 	for _, tc := range []struct{ prompt, want string }{
 		{"/machines", "Machines:"},
+		{"@builder /result", "result of builder"},
+		{"/wait a b", "wait [a b] any=false 10m0s"},
+		{"/wait any 90 a b", "wait [a b] any=true 1m30s"},
+		{"/wait any", "wait [any] any=false 10m0s"},
 		{"  /list  ", "Sessions:"},
 		{"@[REMOTE]beta/ab12cd34 /kill", "Remote session [REMOTE]beta/ab12cd34: stopped."},
 		{"@builder /kill", "Remote session builder: stopped."},

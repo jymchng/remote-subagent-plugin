@@ -105,6 +105,9 @@ func (s *Spawner) Stop(ctx context.Context, id entity.ID) (err error) {
 	}
 	s.cancelTrack(id)
 	_ = s.reg.Update(id, func(x *entity.Entity) { x.Status = entity.StatusStopped })
+	if s.cfg.OnStop != nil {
+		s.cfg.OnStop(id)
+	}
 	return nil
 }
 
