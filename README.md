@@ -38,7 +38,9 @@ curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main
   | bash -s -- --yes --name box2 --token <TOKEN>
 ```
 
-Machines must reach each other on TCP ports `7777` (mesh) and, to join, `7778` on machine 1.
+Machines reach each other on TCP ports `7777` (mesh) and, to join, `7778` on machine 1. A machine that accepts no
+connections (a laptop behind NAT, a container) joins with `--no-listen` and dials the others. Where only SSH is open,
+add `--join-via ssh://<user>@<host>`: the link then runs inside your own `ssh`.
 To pin a release instead of taking the latest, add `--version vX.Y.Z`.
 
 ## Use
