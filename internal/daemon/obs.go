@@ -609,6 +609,19 @@ func (d *Daemon) traceFromLog(id string) []obs.Event {
 // observeLine records one line the router finished for a peer socket: its latency, its
 // destination as a talker, and, for a session on this machine, its ingress and delivered events.
 func (d *Daemon) observeLine(t0 time.Time, dest string, line, res []byte) {
+	if !obs.Enabled() {
+		d.routerLatency.Since(t0)
+		return
+	}
+	msgID := ""
+	if sc, err := wire.Scan(line); err == nil {
+		msgID = sc.MsgID()
+	}
+	d.observeResult(t0, dest, len(line), msgID, routerResult(res))
+}
+
+// observeResult is observeLine for a line that is no longer at hand.
+func (d *Daemon) observeResult(t0 time.Time, dest string, size int, msgID, result string) {
 	d.routerLatency.Since(t0)
 	if !obs.Enabled() {
 		return
@@ -618,13 +631,9 @@ func (d *Daemon) observeLine(t0 time.Time, dest string, line, res []byte) {
 	if !ok || (e.Machine != "" && e.Machine != d.cfg.Machine) {
 		return // another machine's session: the mesh traces it from its own ingress
 	}
-	msgID := ""
-	if sc, err := wire.Scan(line); err == nil {
-		msgID = sc.MsgID()
-	}
 	trace := obs.NewTraceID()
-	d.tracer.EmitAt(t0, obs.Event{Name: obs.SpanIngress, TraceID: trace, MsgID: msgID, Entity: dest, Bytes: len(line)})
-	d.tracer.Emit(obs.Event{Name: obs.SpanDelivered, TraceID: trace, MsgID: msgID, Entity: dest, Result: routerResult(res)})
+	d.tracer.EmitAt(t0, obs.Event{Name: obs.SpanIngress, TraceID: trace, MsgID: msgID, Entity: dest, Bytes: size})
+	d.tracer.Emit(obs.Event{Name: obs.SpanDelivered, TraceID: trace, MsgID: msgID, Entity: dest, Result: result})
 }
 
 // routerResult pulls "result" out of the router's JSON answer without decoding it all.

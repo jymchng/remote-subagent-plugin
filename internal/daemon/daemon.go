@@ -136,6 +136,8 @@ type Daemon struct {
 	clock         func() time.Time // tests: the time health and alerts see
 	spoolProbe    string           // tests: the directory the spool health check writes in
 
+	receipts *receipts // what became of the messages sent here (receipts.go)
+
 	settled chan struct{} // closed after the first reconcile and discovery scan (Start)
 
 	// config reload (reload.go)
@@ -178,7 +180,7 @@ func New(cfg Config) (*Daemon, error) {
 		}
 		cfg.Obs = &oc
 	}
-	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine), settings: cfg.Settings, settled: make(chan struct{})}
+	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine), settings: cfg.Settings, settled: make(chan struct{}), receipts: newReceipts()}
 	if d.settings == nil {
 		d.settings, _ = config.Load(cfg.Home) // best effort: a bad file was reported by `rsap serve`
 	}
@@ -232,12 +234,17 @@ func New(cfg Config) (*Daemon, error) {
 		Waker:         d.Spawner,
 		// @rsap: a session that sends to it gets the live machine table back (PRD-14 P14-R10)
 		Control:       func(ctx context.Context) string { return controlAdapter{d}.Machines(ctx) },
-		ControlSocket: filepath.Join(cfg.PeersDir(), "@rsap.sock"),
+		ControlSocket: d.controlSocket(),
+		Observe:       d.observeOutcome,
 	}
 	if err := d.openMesh(&rc); err != nil {
 		return nil, err
 	}
 	d.Router = router.New(rc)
+	if cfg.Settings != nil { // as with the weights: only a daemon started from config paces
+		d.applyPacing(cfg.Settings)
+		d.receipts.setTTL(cfg.Settings.Duration("delivery.receipt_ttl"))
+	}
 	fwd.set(d.Router)
 	if err := d.buildMesh(); err != nil {
 		return nil, err
@@ -601,6 +608,16 @@ func (f *forwardHandler) Handle(ctx context.Context, dest string, line []byte) [
 		return nil
 	}
 	t0 := time.Now()
+	if f.d != nil && f.d.Router.Paced() {
+		// The message may wait for its slot. The sender's connection is not kept open for that: it is
+		// told what became of the message by a receipt, or a notice when it was dropped.
+		n := len(line)
+		f.d.Router.SubmitFunc(ctx, dest, line, router.Envelope{}, func(r router.Result) {
+			f.d.observeResult(t0, dest, n, r.MsgID, string(r.Result))
+			f.log.Debug("peer line routed", "dest", dest, "result", r.Result, "msg_id", r.MsgID, "detail", r.Detail)
+		})
+		return nil
+	}
 	res := h.Handle(ctx, dest, line)
 	if f.d != nil {
 		f.d.observeLine(t0, dest, line, res)

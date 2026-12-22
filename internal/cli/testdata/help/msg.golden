@@ -1,0 +1,13 @@
+usage: rsap msg <msg_id> [--json]
+       rsap msg --from <addr> [-n N] [--json]
+
+What became of a message sent from this machine: accepted (waiting for the session's next
+delivery slot), queued (for another machine), written (to the session), seen (in its
+transcript) or dropped, with the reason. --from: the last N (default 20) messages of a
+session. Kept for delivery.receipt_ttl, not across a restart of the daemon.
+
+exit codes:
+  0  ok
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message

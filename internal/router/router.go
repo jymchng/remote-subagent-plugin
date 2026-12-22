@@ -100,6 +100,9 @@ type Envelope struct {
 	Sender entity.ID
 	// Group, when set, keeps the messages submitted with it in order across a failure (see Group).
 	Group *Group
+	// Control marks a message from @rsap itself, whatever the line's from says. Only the daemon sets it: a
+	// line that merely names the control socket is an ordinary unknown sender.
+	Control bool
 }
 
 // MaxHops is the number of router hops after which a message is dropped (P08-R9).
@@ -448,7 +451,9 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	var sender entity.Entity
 	var code Code
 	var detail string
-	if env.Sender != "" {
+	if env.Control {
+		sender = entity.Entity{ID: entity.ID(r.cfg.Machine + "/@rsap"), Machine: r.cfg.Machine, Alias: "rsap", Role: entity.RoleExt, Socket: r.cfg.ControlSocket}
+	} else if env.Sender != "" {
 		if e, ok := r.cfg.Registry.Get(env.Sender); ok {
 			sender = *e
 		} else if m, _, ok := env.Sender.Split(); ok && m != r.cfg.Machine {
@@ -476,7 +481,7 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	var queued func(entity.ID) func()
 	if env.Sender != "" {
 		key = string(sender.ID) + " " + base.MsgID
-	} else if r.cfg.Observe != nil {
+	} else if r.cfg.Observe != nil && !env.Control {
 		// line belongs to the caller again once submit returns, but a paced or woken delivery ends
 		// later, so those are reported with a copy.
 		kept := line
@@ -520,7 +525,7 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 		return
 	}
 	peer := ""
-	if r.cfg.PeerSocketFor != nil {
+	if r.cfg.PeerSocketFor != nil && !env.Control {
 		peer = r.cfg.PeerSocketFor(sender)
 	}
 	if peer == "" {
@@ -535,7 +540,7 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	r.st.broadcasts.Add(1)
 	col := &collector{r: r, base: base, left: len(targets), total: len(targets), done: done}
 	child := col.child
-	if env.Sender == "" && r.cfg.Observe != nil {
+	if env.Sender == "" && !env.Control && r.cfg.Observe != nil {
 		kept := append([]byte(nil), line...)
 		child = func(res Result) { r.cfg.Observe(sender, kept, res); col.child(res) }
 	}
@@ -590,7 +595,7 @@ func displayFrom(e entity.Entity) string {
 // dispatch delivers one rewritten line: through the destination's inbox when delivery is paced
 // (inbox.go), else at once.
 func (r *Router) dispatch(ctx context.Context, e entity.Entity, wire []byte, base Result, inline bool, key string, g *Group, queued func(), done func(Result)) {
-	if !r.isRemote(e) && (r.Paced() || r.inbox.active.Load() > 0) {
+	if !r.isRemote(e) && (r.Paced() || g != nil || r.inbox.active.Load() > 0) {
 		r.inbox.offer(ctx, e, wire, base, inline, key, g, queued, done)
 		return
 	}

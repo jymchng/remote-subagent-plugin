@@ -229,9 +229,11 @@ func TestGroupStopsAtTheFirstFailure(t *testing.T) {
 			t.Fatalf("retry: %+v", r)
 		}
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	inOrder(t, strings.Join(got, ""), "r", 5)
+	text := func() string { mu.Lock(); defer mu.Unlock(); return strings.Join(got, "") }
+	for end := time.Now().Add(2 * time.Second); !strings.Contains(text(), "body r-004.") && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond) // the reader records a line just after the write returned
+	}
+	inOrder(t, text(), "r", 5)
 }
 
 // The origin sends a message again when the owner took too long to answer. While the first copy still waits,

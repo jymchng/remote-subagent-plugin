@@ -27,6 +27,7 @@ var commandTree = map[string]struct {
 	"tail":            {flags: []string{"-n", "--json"}},
 	"alias":           {subs: []string{"ls", "set", "rm"}, flags: []string{"--json"}},
 	"resolve":         {flags: []string{"--json"}},
+	"msg":             {flags: []string{"--from", "-n", "--json"}},
 	"spool":           {subs: []string{"ls", "stats", "purge"}, flags: []string{"--all", "--yes", "--json"}},
 	"config":          {subs: []string{"show", "check", "reload", "example"}, flags: []string{"--json"}},
 	"completion":      {subs: []string{"bash", "zsh", "fish"}},

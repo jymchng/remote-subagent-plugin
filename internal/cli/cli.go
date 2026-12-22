@@ -181,6 +181,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdAlias(rest, stdout, stderr)
 	case "resolve":
 		return cmdResolve(rest, stdout, stderr)
+	case "msg":
+		return cmdMsg(rest, stdout, stderr)
 	case "spool":
 		return cmdSpool(rest, stdin, stdout, stderr)
 	case "config":
@@ -520,6 +522,9 @@ func cmdSend(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, r.Result)
 	if r.Error != "" {
 		fmt.Fprintln(stderr, "rsap send:", r.Error)
+	}
+	if r.MsgID != "" {
+		fmt.Fprintln(stderr, "msg_id", r.MsgID)
 	}
 	switch r.Result {
 	case "delivered", "queued":

@@ -354,6 +354,48 @@ func formatEvent(ev obs.Event) string {
 
 // --- spool ----------------------------------------------------------------------------------
 
+func cmdMsg(args []string, stdout, stderr io.Writer) int {
+	fs, asJSON := newFlags("msg", stderr)
+	from := fs.String("from", "", "list the messages this session sent")
+	n := fs.Int("n", 20, "with --from: how many, newest first")
+	pos, err := parseInterspersed(fs, args)
+	if err != nil || len(pos) > 1 || (len(pos) == 1) == (*from != "") || *n < 1 {
+		fmt.Fprintln(stderr, "usage: rsap msg <msg_id> [--json] | msg --from <addr> [-n N] [--json]")
+		return ExitUsage
+	}
+	req := map[string]any{"op": "msg", "to": *from, "n": *n}
+	if len(pos) == 1 {
+		req["id"] = pos[0]
+	}
+	var r daemon.MsgReply
+	if err := adminRPC(req, &r); err != nil {
+		return notRunning("msg", stderr)
+	}
+	if r.Code != "" {
+		return opFail("msg", *asJSON, stdout, stderr, r, r.OpError)
+	}
+	if *asJSON {
+		printJSON(stdout, r)
+		return ExitOK
+	}
+	fmt.Fprintf(stdout, "%-36s %-9s %-19s %-8s %s\n", "MSG_ID", "STATE", "SENT", "TOOK", "TO")
+	for _, m := range r.Messages {
+		took := "-"
+		if m.State == daemon.MsgWritten || m.State == daemon.MsgDropped {
+			took = m.Updated.Sub(m.Accepted).Round(time.Millisecond).String()
+		}
+		to := m.To
+		if m.ToAlias != "" {
+			to += " " + m.ToAlias
+		}
+		if m.Reason != "" {
+			to += "  (" + m.Reason + ")"
+		}
+		fmt.Fprintf(stdout, "%-36s %-9s %-19s %-8s %s\n", m.MsgID, m.State, m.Accepted.Local().Format("2006-01-02 15:04:05"), took, to)
+	}
+	return ExitOK
+}
+
 func cmdSpool(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	const use = "usage: rsap spool ls|stats [--json] | spool purge (<addr> | --all) [--yes] [--json]"
 	if len(args) == 0 {

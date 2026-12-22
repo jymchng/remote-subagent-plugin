@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
@@ -84,12 +85,12 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 	if err != nil {
 		return fmt.Errorf("daemon: dedup: %w", err)
 	}
-	rc.Remote = func(to, sender entity.Entity, line []byte, hops int) (router.Code, string) {
+	rc.Remote = func(to, sender entity.Entity, line []byte, hops int, msgID string) (router.Code, string) {
 		if d.Mesh == nil {
 			return router.Unreachable, "mesh not started"
 		}
 		d.talkers.add(string(sender.ID))
-		res, detail := d.Mesh.Send(to.ID, sender.ID, line, hops)
+		res, detail := d.Mesh.SendID(to.ID, sender.ID, line, hops, msgID)
 		return router.Code(res), detail
 	}
 	return nil
@@ -120,6 +121,7 @@ func (d *Daemon) buildMesh() error {
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",
 		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log, Tracer: d.tracer,
 		Peers: peers, ListenAddr: listen, GrantsFile: d.cfg.GrantsFile(), Ready: d.settled,
+		OnOutcome: d.meshOutcome, Seen: d.seenHere,
 		Revocations: func() []byte {
 			l := d.Identity.LoadRevocations()
 			if l.Version == 0 {
@@ -139,9 +141,11 @@ func (d *Daemon) buildMesh() error {
 		SignFrame:   d.Identity.SignFrame, VerifyFrame: d.Identity.VerifyFrame,
 		ClientTLS: d.Identity.ClientTLS, ServerTLS: d.Identity.ServerTLS(), PeerName: pki.PeerName,
 		Local: mesh.Local{
-			Deliver:   d.deliverLocal,
-			Inventory: d.inventoryLine,
-			Server:    d.RPC,
+			Deliver:     d.deliverLocal,
+			DeliverMany: d.deliverLocalMany,
+			Paced:       func() bool { return d.Router.Paced() },
+			Inventory:   d.inventoryLine,
+			Server:      d.RPC,
 		},
 	}
 	if d.cfg.MeshLink != nil {
@@ -159,7 +163,8 @@ func (d *Daemon) buildMesh() error {
 // the remote sender by entity ID, and reports the router's result code.
 func (d *Daemon) deliverLocal(ctx context.Context, to entity.ID, line []byte, env mesh.DeliverEnv) (string, string) {
 	t0 := time.Now()
-	out := d.Router.HandleEnv(ctx, string(to), line, router.Envelope{Hops: env.Hops, Sender: env.From})
+	// Not cancelled when the link drops: the origin sends the line again, and that joins this one.
+	out := d.Router.HandleEnv(context.WithoutCancel(ctx), string(to), line, router.Envelope{Hops: env.Hops, Sender: env.From})
 	d.routerLatency.Since(t0)
 	d.talkers.add(string(env.From))
 	d.talkers.add(string(to))
@@ -171,6 +176,28 @@ func (d *Daemon) deliverLocal(ctx context.Context, to entity.ID, line []byte, en
 		return "unreachable", "bad router result"
 	}
 	return r.Result, r.Detail
+}
+
+// deliverLocalMany is deliverLocal for several lines to one session, submitted together so that those which wait
+// for its next delivery slot are merged (PRD-23).
+func (d *Daemon) deliverLocalMany(ctx context.Context, to entity.ID, lines []mesh.DeliverLine) []mesh.DeliverResult {
+	ctx = context.WithoutCancel(ctx) // as in deliverLocal
+	t0 := time.Now()
+	out := make([]mesh.DeliverResult, len(lines))
+	group := &router.Group{}
+	var wg sync.WaitGroup
+	wg.Add(len(lines))
+	for i, l := range lines {
+		d.Router.SubmitFunc(ctx, string(to), l.Line, router.Envelope{Hops: l.Env.Hops, Sender: l.Env.From, Group: group}, func(r router.Result) {
+			out[i] = mesh.DeliverResult{Result: string(r.Result), Detail: r.Detail}
+			d.routerLatency.Since(t0)
+			d.talkers.add(string(l.Env.From))
+			d.talkers.add(string(to))
+			wg.Done()
+		})
+	}
+	wg.Wait()
+	return out
 }
 
 func (d *Daemon) inventoryLine() (string, []byte) {

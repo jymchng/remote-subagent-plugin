@@ -418,6 +418,7 @@ func (d *Daemon) spoolOp(req adminRequest) SpoolReply {
 	}
 	r.Purged = 0
 	for _, t := range targets {
+		d.receipts.drop(t, "purged")
 		n, err := d.Spool.Purge(t)
 		r.Purged += n
 		res, detail := audit.ResultOK, fmt.Sprintf("%d messages", n)
