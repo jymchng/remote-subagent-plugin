@@ -23,6 +23,7 @@ trap 'cleanup; rm -rf "$E"' EXIT
 rm -rf "$E"; mkdir -p "$E"/{a,b,c,d,s,bin,ssh}; chmod 700 "$E/ssh"
 (cd "$P" && CGO_ENABLED=0 go build -buildvcs=false -o "$E/bin/rsap" ./cmd/rsap) || fail "build"
 
+has() { case "$1" in *"$2"*) return 0 ;; esac; return 1; } # not `| grep -q`: with pipefail its early exit fails the pipe
 ls_field() { m "$1" mesh ls --json | python3 -c 'import json,sys
 r=json.load(sys.stdin); x=[k for k in r["machines"] if k["name"]==sys.argv[1]]; print(x[0].get(sys.argv[2],"") if x else "")' "$2" "$3"; }
 wait_field() { # machine, about, field, value, seconds
@@ -30,15 +31,16 @@ wait_field() { # machine, about, field, value, seconds
   for _ in $(seq $(( ${5:-20} * 4 ))); do v=$(ls_field "$1" "$2" "$3") || v=""; [ "$v" = "$4" ] && return 0; sleep 0.25; done
   fail "$1 shows $3 of $2 as '$v', want '$4'"
 }
-token() { local w=$1; shift; m "$w" mesh token "$@" 2>"$E/token.err" | grep '^rsap1\.' || fail "no token: $(cat "$E/token.err")"; }
+token() { local w=$1; shift; m "$w" mesh token "$@" >"$E/token.out" 2>"$E/token.err" || true; grep '^rsap1\.' "$E/token.out" || fail "no token: $(cat "$E/token.err")"; }
 
 say "founder a listens; b listens; c joins with --no-listen"
 m a mesh init --name a --listen 127.0.0.1:$PA >/dev/null; m a up >/dev/null
 m b mesh join "$(token a --host 127.0.0.1:$PA)" --name b --listen 127.0.0.1:$((PA+10)) >/dev/null || fail "join b"; m b up >/dev/null
-m c mesh join "$(token a --host 127.0.0.1:$PA)" --name c --no-listen | grep -q outbound-only || fail "join c"; m c up >/dev/null
+OUT=$(m c mesh join "$(token a --host 127.0.0.1:$PA)" --name c --no-listen) || fail "join c"
+has "$OUT" outbound-only || fail "join c does not say outbound-only: $OUT"; m c up >/dev/null
 wait_field c a up True; wait_field c b up True
 wait_field a c outbound_only True; wait_field a c path direct
-m c status | grep -q "reachable: no (outbound-only)" || fail "status of c"
+OUT=$(m c status); has "$OUT" "reachable: no (outbound-only)" || fail "status of c: $OUT"
 
 say "founder stops listening; d joins at b, which passes the join on"
 m b mesh peer a 127.0.0.1:$PA >/dev/null || fail "mesh peer"
@@ -89,7 +91,7 @@ m s mesh join "$(token a --join-via "$VIA")" --name s --no-listen >/dev/null || 
 grep -q "ssh://" "$E/s/.rsap/mesh.json" || fail "s does not remember the ssh address"
 m s up >/dev/null
 wait_field s a path ssh
-SSH_PID=$(pgrep -f "$E/ssh/config.*-W 127.0.0.1:$PA" | head -n 1); [ -n "$SSH_PID" ] || fail "no ssh process carries the link"
+SSH_PID=$(pgrep -o -f "$E/ssh/config.*-W 127.0.0.1:$PA") || true; [ -n "$SSH_PID" ] || fail "no ssh process carries the link"
 SINCE=$(ls_field s a since)
 kill -9 "$SSH_PID"
 for _ in $(seq 40); do NOW=$(ls_field s a since); [ -n "$NOW" ] && [ "$NOW" != "$SINCE" ] && [ "$(ls_field s a up)" = True ] && break; sleep 0.25; done
@@ -99,6 +101,6 @@ sleep 0.5; if pgrep -f "$E/ssh/config.*-W" >/dev/null; then fail "ssh outlives t
 
 say "what ssh complains about is shown"
 : > "$E/ssh/authorized_keys"; m s up >/dev/null
-for _ in $(seq 40); do m s mesh ls | grep -q "cannot dial ssh://.*Permission denied" && break; sleep 0.25; done
-m s mesh ls | grep -q "cannot dial ssh://.*Permission denied" || fail "mesh ls does not say why: $(m s mesh ls)"
+for _ in $(seq 40); do OUT=$(m s mesh ls); has "$OUT" "Permission denied" && break; sleep 0.25; done
+has "$OUT" "cannot dial ssh://" && has "$OUT" "Permission denied" || fail "mesh ls does not say why: $OUT"
 echo "W8 REACH OK"
