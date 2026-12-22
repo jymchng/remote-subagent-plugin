@@ -61,6 +61,8 @@ type Event struct {
 	Peer    string    `json:"peer,omitempty"`   // the other machine of this hop
 	Result  string    `json:"result,omitempty"`
 	Bytes   int       `json:"bytes,omitempty"` // size of the line, never the line
+	Root    string    `json:"root,omitempty"`  // spawn_done in a nested tree: its top session (PRD-29)
+	Depth   int       `json:"depth,omitempty"`
 }
 
 // DefaultRing is how many events a Tracer keeps for `rsap trace`.

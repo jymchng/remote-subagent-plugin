@@ -97,7 +97,7 @@ these. A change here needs the user's say-so.
 ## Round 6 (resolves the open questions in the first draft of the PRDs)
 
 - D24. **No recursive spawning in v2** (revised by D33). Only foreground sessions spawn. Spawned
-  background sessions keep `RSAP_DISABLE=1` for hooks, but can message anyone.
+  background sessions keep `RSAP_DISABLE=1` for hooks, but can message anyone. (Not enforced in practice until PRD-29.)
 - D25. **Control and broadcast entities are in v2:** `@rsap` (message it to get the live
   machine table), `@all` (every live session) and `@machine:<name>` (every session on one
   machine).
@@ -128,4 +128,4 @@ these. A change here needs the user's say-so.
   usable by the whole mesh, in line with D15 and D27. Touches D8 (the sponsor-guest link is pinned TLS, not mesh
   mTLS) and D4 (a guest depends on one sponsor).
 - D33. **Nested spawning, within limits** (user, 2026-12-22): revises D24. Spawned sessions may spawn when their own
-  spawn allowed it, up to the depth and tree budgets of PRD-29. Until PRD-29 is built, D24's behaviour stands.
+  spawn allowed it, up to the depth and tree budgets of PRD-29 (built).

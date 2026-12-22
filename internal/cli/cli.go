@@ -98,7 +98,7 @@ func usage(w io.Writer) {
   metrics          print the daemon's Prometheus metrics
   debug pprof cpu|heap|goroutine|allocs [--seconds N] [-o FILE]
                    take a profile over the admin socket (never TCP)
-  ls [--json]      list sessions
+  ls [--tree] [--json]   list sessions (--tree: under the sessions that started them)
   machines [--detail] [--json]   the machines of the mesh: RAM, disk, load, sessions
                    (--detail: CPUs, CPU%, OS, Claude version, round-trip time)
   resolve <addr> [--json]        what an address (ID, alias, @alias, uds: path) leads to
@@ -106,9 +106,10 @@ func usage(w io.Writer) {
   send <addr> <text>   send a message to a session
   tail [<addr>] [-n N] [--json]  watch messages and spawns as they happen
   spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR]
-              [--wait SECONDS] [--json] "<prompt>"
+              [--wait SECONDS] [--allow-spawn N] [--json] "<prompt>"
                    start a [LOCAL] background session on this machine
-  stop <addr> [--yes] [--json]   stop a background session (asks on a terminal)
+  stop [--tree] <addr> [--yes] [--json]   stop a background session (asks on a terminal;
+                   --tree: and every session below it)
   resume <addr> [message] [--json]   start a stopped background session again
   msg <msg_id> | --from <addr>   what became of a message (queued, written, seen, dropped)
   spool ls|stats [--json]        messages queued for other machines
@@ -250,6 +251,7 @@ func daemonConfig() daemon.Config {
 		Tags:         s.List("machine.tags"),
 		MaxEntities:  int(s.Int("limits.max_entities")),
 		SpoolMinFree: uint64(s.Int("spool.min_free")), ReachEvery: s.Duration("mesh.reach_every"),
+		Tree:       daemon.TreeLimits{Depth: int(s.Int("spawn.max_depth")), Live: int(s.Int("spawn.max_tree")), Total: int(s.Int("spawn.max_tree_total"))},
 		AllowAdhoc: s.Bool("ssh.allow_adhoc"), GuestIdleExit: s.Duration("ssh.guest_idle_exit"), FetchBinary: fetchBinary,
 		Settings: s,
 	}
@@ -520,6 +522,7 @@ func cmdLs(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "machine-readable output")
+	tree := fs.Bool("tree", false, "indent sessions under the ones that started them")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
@@ -535,10 +538,43 @@ func cmdLs(args []string, stdout, stderr io.Writer) int {
 		return ExitOK
 	}
 	fmt.Fprintf(stdout, "%-20s %-24s %-3s %-8s %-8s %s\n", "ID", "ALIAS", "ROLE", "STATUS", "LABEL", "ADDRESS")
+	depth := map[string]int{}
+	if *tree {
+		r.Entities, depth = treeOrder(r.Entities)
+	}
 	for _, e := range r.Entities {
+		e.ID = strings.Repeat("  ", depth[e.ID]) + e.ID
 		fmt.Fprintf(stdout, "%-20s %-24s %-3s %-8s %-8s %s\n", e.ID, e.Alias, e.Role, e.Status, e.Label, e.Address)
 	}
 	return ExitOK
+}
+
+// treeOrder puts every session under the one that started it. What started a session may be gone: it then stands at the
+// top. It returns how far each is indented.
+func treeOrder(all []daemon.Listed) ([]daemon.Listed, map[string]int) {
+	have, below := map[string]bool{}, map[string][]daemon.Listed{}
+	for _, e := range all {
+		have[e.ID] = true
+	}
+	for _, e := range all {
+		p := e.Parent
+		if !have[p] || p == e.ID {
+			p = ""
+		}
+		below[p] = append(below[p], e)
+	}
+	var out []daemon.Listed
+	depth := map[string]int{}
+	var walk func(p string, n int)
+	walk = func(p string, n int) {
+		for _, e := range below[p] {
+			depth[e.ID] = n
+			out = append(out, e)
+			walk(e.ID, n+1)
+		}
+	}
+	walk("", 0)
+	return out, depth
 }
 
 func cmdSend(args []string, stdout, stderr io.Writer) int {

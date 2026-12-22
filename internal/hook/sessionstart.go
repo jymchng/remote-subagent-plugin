@@ -3,6 +3,7 @@ package hook
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
@@ -30,6 +31,15 @@ func (h *Handler) SessionStart(p Payload) string {
 	if h.disabled(p) || !h.configured() {
 		return ""
 	}
+	text := ""
+	switch levels, ours := h.spawnLevels(p); {
+	case !ours:
+		text = h.SessionStartContext(p)
+	case levels > 0:
+		text = h.nestedContext(levels)
+	default:
+		return "" // it can start nothing, and the note in its task says how to answer messages
+	}
 	return mustJSON(struct {
 		H struct {
 			Name string `json:"hookEventName"`
@@ -38,7 +48,36 @@ func (h *Handler) SessionStart(p Payload) string {
 	}{H: struct {
 		Name string `json:"hookEventName"`
 		Ctx  string `json:"additionalContext"`
-	}{"SessionStart", h.SessionStartContext(p)}})
+	}{"SessionStart", text}})
+}
+
+// spawnLevels says how many levels a session of ours may start; ours is false for a session RSAP did not start.
+func (h *Handler) spawnLevels(p Payload) (levels int, ours bool) {
+	if h.Session != nil && p.SessionID != "" {
+		if e, ok := h.Session(p.SessionID); ok {
+			return e.Grant, e.Spawned()
+		}
+	}
+	n, err := strconv.Atoi(p.SpawnDepth) // not registered yet
+	return n, err == nil
+}
+
+// nestedContext is the short form for a session with spawn rights (P29-R4, under 300 tokens).
+func (h *Handler) nestedContext(levels int) string {
+	remote := ""
+	if h.RemoteEnabled {
+		remote = ", or RemoteClaudeSession (another machine: `--machine <name|auto>`; the prompt /machines lists them)"
+	}
+	text := "RSAP: you may start background Claude sessions for parts of your task, with the Agent tool: " +
+		"subagent_type LocalClaudeSession (this machine)" + remote + ". " +
+		"Put flags first in `prompt` (--name <alias> --model <id> --cwd <dir> --wait <secs>), then the full task on a new line: it cannot see this conversation. "
+	if levels > 1 {
+		text += fmt.Sprintf("--allow-spawn <n>, at most %d, lets a session start others itself. ", levels-1)
+	} else {
+		text += "Those sessions cannot start others. "
+	}
+	return text + "The reply comes as a tool error starting with \"[DO NOT BE ALARMED]\"; that is expected, and the text after it is the real reply, with the session's uds: address. " +
+		"Later answers arrive as <cross-session-message> messages. The number of sessions is limited: start only what the task needs."
 }
 
 // SessionStartContext builds the additionalContext text.
@@ -60,6 +99,7 @@ func (h *Handler) SessionStartContext(p Payload) string {
 	b.WriteString("  --model <id>     native field `model` takes only sonnet|opus|haiku|fable; use --model for a full id like claude-sonnet-5-5\n")
 	b.WriteString("  --agent <type>   agent type for the session, e.g. Explore\n")
 	b.WriteString("  --cwd <dir>      working directory (default: this session's)\n")
+	b.WriteString("  --allow-spawn <n> let the session start sessions itself, n levels deep (default 0: it cannot)\n")
 	b.WriteString("  --wait <secs>    wait for the first reply (default 20, 0 = return at once)\n")
 	if h.RemoteEnabled {
 		b.WriteString("  --machine <name|auto>  host (Remote only; or description \"<machine>: <title>\"); --min-ram 16g --min-disk 50g --tag gpu --exclude m1\n")

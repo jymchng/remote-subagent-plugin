@@ -81,6 +81,7 @@ type Config struct {
 	// without its sponsor stays (ssh.* settings). FetchBinary returns the release binary of this version for another
 	// platform.
 	AllowAdhoc    bool
+	Tree          TreeLimits // of nested spawning (PRD-29); zero values: the defaults
 	GuestIdleExit time.Duration
 	FetchBinary   func(ctx context.Context, goos, goarch string) (path string, err error)
 
@@ -106,8 +107,9 @@ func (c Config) RegistryFile() string { return filepath.Join(c.Home, "registry.d
 
 // Daemon is a running instance. Create with New, start with Start, stop with Close.
 type Daemon struct {
-	cfg Config
-	log *slog.Logger
+	tree treeState
+	cfg  Config
+	log  *slog.Logger
 
 	Registry  *registry.Registry
 	Spawner   *spawn.Spawner
@@ -220,6 +222,7 @@ func New(cfg Config) (*Daemon, error) {
 			d.Mesh.ReleaseAliasGrants(alias, id)
 		}
 	}
+	sc.GrantSettings = d.grantSettings
 	if cfg.Guest != nil {
 		sc.Transport = "ssh"
 	}
@@ -543,6 +546,19 @@ func (d *Daemon) sessionCounts() inventory.SessionCounts {
 type spawnerAdapter struct{ d *Daemon }
 
 func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.SpawnResult, error) {
+	if r.Tree == nil {
+		if r.Alias == "" {
+			r.Alias = hook.DefaultAlias(a.d.cfg.Machine, r.Kind)
+		}
+		t, done, err := a.d.admit(ctx, r.Parent, r.Alias, r.AllowSpawn, false, true)
+		if err != nil {
+			return hook.SpawnResult{}, err
+		}
+		r.Tree = &t
+		res, err := a.Spawn(ctx, r)
+		done(err == nil)
+		return res, err
+	}
 	if r.Kind == hook.KindRemote {
 		return a.d.spawnRemote(ctx, r)
 	}
@@ -563,7 +579,7 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	res, err := a.d.Spawner.Spawn(ctx, spawn.Request{
 		Label: entity.LabelLocal, Alias: r.Alias, Prompt: r.Task,
 		Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
-		Parent: r.Parent, Wait: r.Wait,
+		Parent: r.Parent, Wait: r.Wait, Tree: *r.Tree,
 	})
 	if err != nil {
 		code := string(spawn.CodeOf(err))
@@ -575,7 +591,7 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 		return hook.SpawnResult{}, &codedErr{string(spawn.CodeOf(err)), err.Error()}
 	}
 	done("")
-	a.d.tracer.Emit(obs.Event{Name: obs.SpanSpawnDone, TraceID: trace, Entity: string(res.ID), Result: "ok"})
+	a.d.tracer.Emit(obs.Event{Name: obs.SpanSpawnDone, TraceID: trace, Entity: string(res.ID), Result: "ok", Root: treeRoot(*r.Tree, res.ID), Depth: treeDepth(*r.Tree)})
 	out := hook.SpawnResult{
 		Label: res.Label, Machine: a.d.cfg.Machine, Alias: res.Alias, ID: res.ID,
 		Model: res.Model, Agent: res.Agent, FirstReply: res.FirstReply, Status: entity.StatusIdle,

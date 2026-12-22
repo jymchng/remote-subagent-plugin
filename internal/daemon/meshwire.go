@@ -133,6 +133,7 @@ func (d *Daemon) buildMesh() error {
 		Inventory: d.inventoryLine,
 		Trust:     d.trustDir,
 		Tracer:    d.tracer,
+		Admit:     d.admitRemote,
 	})
 	cfg := mesh.Config{
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",

@@ -46,13 +46,17 @@ type adminReq struct {
 	Event   string          `json:"event"`
 	Payload json.RawMessage `json:"payload"`
 	// AgentSock is SSH_AUTH_SOCK of the calling session: a daemon run as a service has none (PRD-35 P35-R13).
-	AgentSock string `json:"agent_sock,omitempty"`
+	AgentSock  string `json:"agent_sock,omitempty"`
+	SpawnDepth string `json:"spawn_depth,omitempty"` // RSAP_SPAWN_DEPTH of the calling session (PRD-29)
 }
 
 type adminResp struct {
 	Output string `json:"output"`
 	Error  string `json:"error,omitempty"`
 }
+
+// SpawnDepthEnv is set in every session RSAP starts, to the levels it may start itself.
+const SpawnDepthEnv = "RSAP_SPAWN_DEPTH"
 
 // Dispatch runs one hook event for the admin socket. event is "sessionstart" or
 // "pretooluse" (case-insensitive). It returns the hook JSON, or "" to let Claude proceed.
@@ -61,6 +65,7 @@ func (h *Handler) Dispatch(ctx context.Context, event string, raw []byte) (strin
 	if err != nil {
 		return "", fmt.Errorf("hook: bad payload: %w", err)
 	}
+	p.SpawnDepth = callerEnv(ctx).SpawnDepth
 	switch strings.ToLower(event) {
 	case "sessionstart":
 		t0 := time.Now()
@@ -78,16 +83,14 @@ func (h *Handler) Dispatch(ctx context.Context, event string, raw []byte) (strin
 	return "", fmt.Errorf("hook: unknown event %q", event)
 }
 
-type agentSockKey struct{}
+type callerEnvKey struct{}
 
-func withAgentSock(ctx context.Context, sock string) context.Context {
-	if sock == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, agentSockKey{}, sock)
+func withCallerEnv(ctx context.Context, r adminReq) context.Context {
+	return context.WithValue(ctx, callerEnvKey{}, r)
 }
 
-func agentSock(ctx context.Context) string { s, _ := ctx.Value(agentSockKey{}).(string); return s }
+func callerEnv(ctx context.Context) adminReq { r, _ := ctx.Value(callerEnvKey{}).(adminReq); return r }
+func agentSock(ctx context.Context) string   { return callerEnv(ctx).AgentSock }
 
 // ServeAdminConn serves one request on conn and closes it.
 func (h *Handler) ServeAdminConn(ctx context.Context, conn net.Conn) error {
@@ -100,7 +103,7 @@ func (h *Handler) ServeAdminConn(ctx context.Context, conn net.Conn) error {
 	resp := adminResp{}
 	if err := json.Unmarshal(line, &req); err != nil || req.Op != "hook" {
 		resp.Error = "bad request"
-	} else if out, err := h.Dispatch(withAgentSock(ctx, req.AgentSock), req.Event, req.Payload); err != nil {
+	} else if out, err := h.Dispatch(withCallerEnv(ctx, req), req.Event, req.Payload); err != nil {
 		resp.Error = err.Error()
 	} else {
 		resp.Output = out
@@ -151,7 +154,7 @@ func HookCommand(event string, stdin io.Reader, stdout io.Writer, admin Dialer) 
 		return nil // daemon down: print nothing, Claude proceeds
 	}
 	defer conn.Close()
-	b, _ := json.Marshal(adminReq{Op: "hook", Event: ev, Payload: json.RawMessage(raw), AgentSock: os.Getenv("SSH_AUTH_SOCK")})
+	b, _ := json.Marshal(adminReq{Op: "hook", Event: ev, Payload: json.RawMessage(raw), AgentSock: os.Getenv("SSH_AUTH_SOCK"), SpawnDepth: os.Getenv(SpawnDepthEnv)})
 	wait := 30 * time.Second
 	if ev == "pretooluse" {
 		wait = DefaultHookTimeout + 30*time.Second

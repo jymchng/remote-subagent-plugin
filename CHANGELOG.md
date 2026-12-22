@@ -5,6 +5,21 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-22
+
+### Added
+- Nested spawning (PRD-29). `--allow-spawn N` on an Agent call or `rsap spawn` lets the new session start sessions itself,
+  N levels deep. Limits: `spawn.max_depth` (3), `spawn.max_tree` (16 running sessions started by spawned ones, per
+  tree) and `spawn.max_tree_total` (64 over the tree's life); beyond them a spawn fails with `depth_exceeded` or
+  `tree_budget`. Upgrade every machine of the mesh before using it.
+- `rsap stop --tree <addr>` stops a session and everything below it, on every machine. `rsap ls --tree` indents sessions
+  under the ones that started them; `rsap ls --json` has `parent`, `root` and `depth`, and nested spawns carry `root` and
+  `depth` in the audit trail and the trace.
+
+### Fixed
+- A spawned session could start further sessions without limit, although RSAP was documented to prevent it. It now needs
+  `--allow-spawn`, also when it runs `rsap spawn` in its shell.
+
 ## [2.7.0] - 2026-12-22
 
 ### Added

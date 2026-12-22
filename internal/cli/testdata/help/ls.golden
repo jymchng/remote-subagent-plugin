@@ -1,6 +1,7 @@
-usage: rsap ls [--json]
+usage: rsap ls [--tree] [--json]
 
-Every session the mesh knows: ID, alias, role, status, label and uds: address.
+Every session the mesh knows: ID, alias, role, status, label and uds: address. --tree puts
+each under the session that started it.
 
 exit codes:
   0  ok

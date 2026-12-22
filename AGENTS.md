@@ -87,8 +87,9 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 - Claude Code drops cross-session messages sent faster than about 1/s (`prds/WAVE2.md`), so the router's inboxes
   pace and merge them (`router/inbox.go`, PRD-23). Only a daemon started from config paces: tests that count lines
   per message set `RSAP_DELIVERY_INTERVAL=0s`.
-- Every hook does nothing for tool calls that are not ours. Remote sessions run with `RSAP_DISABLE=1`, so they
-  never proxy onward.
+- Every hook does nothing for tool calls that are not ours. Whether a spawned session may start others is decided by the
+  daemon from its registry (`daemon/tree.go`, PRD-29), never from the environment: variables given to `claude --bg` do
+  not reach the session. What a session's hooks must see goes through its `--settings` file.
 - Keep the README short: install, use, evidence. Update `CHANGELOG.md` (under `[Unreleased]`) and whichever of
   `REQUIREMENTS.md` (private), `AGENTS.md`, `CLAUDE.md`, `README.md` a change affects. Bump `version` in
   `.claude-plugin/plugin.json` when releasing.
@@ -206,6 +207,7 @@ warns outside 2.1.332 to 2.1.352):
   Where and with what to run them is in `PRIVATE_RULES.md`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
 - `tests/w8_reach_e2e.sh`: outbound-only machines, a join through a member, links over a real `sshd` (needs `sshd`).
+- `tests/nested_e2e.sh`: sessions that start sessions, on two daemons with a fake claude: rights, budgets, `stop --tree`.
 - `tests/ssh_e2e.sh`: sessions on SSH hosts without RSAP, from the first copy to purge and promotion (needs `sshd`).
 - `.github/workflows/nightly-sim.yml`: 10,000 simulation seeds and 10 minutes of fuzzing per target, nightly. A
   fuzz failure uploads its input: check it in under the package's `testdata/fuzz/` with the fix.
