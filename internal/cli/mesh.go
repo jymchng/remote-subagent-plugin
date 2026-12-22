@@ -317,6 +317,7 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 	agent := fs.String("agent", "", "agent type")
 	cwd := fs.String("cwd", "", "absolute working directory that already exists on the remote machine")
 	wait := fs.Float64("wait", 20, "seconds to wait for the first reply; 0 returns at once")
+	allow := fs.Int("allow-spawn", 0, "let the session start sessions itself, this many levels deep")
 	minRAM := fs.String("min-ram", "", "auto placement: at least this much free RAM, e.g. 16g")
 	minDisk := fs.String("min-disk", "", "auto placement: at least this much free disk")
 	tag := fs.String("tag", "", "auto placement: only machines with this tag")
@@ -334,6 +335,7 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 	req := map[string]any{
 		"op": "spawn", "remote": true, "machine": *machine, "agent_sock": os.Getenv("SSH_AUTH_SOCK"), "prompt": prompt, "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait, "min_ram": *minRAM, "min_disk": *minDisk,
+		"allow_spawn": *allow, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
 	}
 	if *tag != "" {
 		req["tags"] = []string{*tag}
@@ -370,6 +372,9 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if !r.OK {
+		if r.Code == "depth_exceeded" || r.Code == "tree_budget" {
+			return ExitAuth
+		}
 		return ExitGeneric
 	}
 	return ExitOK

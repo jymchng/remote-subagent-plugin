@@ -35,6 +35,7 @@ type Request struct {
 	Agent  string        // empty = none
 	Cwd    string        // empty = Config.Cwd
 	Parent entity.ID     // spawning entity, may be empty
+	Tree   entity.Tree   // checked by the daemon (PRD-29)
 	Wait   time.Duration // how long to wait for the first reply; 0 = return at once
 }
 
@@ -108,6 +109,10 @@ type Config struct {
 	// Audit receives one record per spawn (started or refused) and per stop (PRD-22 P22-R3). nil
 	// records nothing. The actor is audit.ActorFrom(ctx) when the caller set it (the mesh RPC sets
 	// the machine the request came from), otherwise this machine and Request.Parent.
+	// GrantSettings returns the --settings file for a session that may start `grant` further levels (PRD-29). nil, or
+	// an answer of "": SettingsFile.
+	GrantSettings func(grant int) string
+
 	Audit     *audit.Log
 	Transport string // goes into those records
 
@@ -334,8 +339,14 @@ func (s *Spawner) spawnArgs(req Request) []string {
 	if req.Agent != "" {
 		args = append(args, "--agent", req.Agent)
 	}
-	if s.cfg.SettingsFile != "" {
-		args = append(args, "--settings", s.cfg.SettingsFile)
+	settings := s.cfg.SettingsFile
+	if s.cfg.GrantSettings != nil {
+		if f := s.cfg.GrantSettings(req.Tree.Grant); f != "" {
+			settings = f
+		}
+	}
+	if settings != "" {
+		args = append(args, "--settings", settings)
 	}
 	return appendPrompt(args, req.Prompt)
 }
@@ -460,6 +471,12 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 		Parent: req.Parent, SessionID: ref.SessionID, PID: ref.PID, Socket: ref.Socket,
 		Cwd: req.Cwd, Name: entity.DisplayName(req.Label, req.Alias), Status: entity.StatusBusy,
 	}
+	if t := req.Tree; t.Depth > 1 || t.Grant > 0 {
+		e.Root, e.Depth, e.Grant = t.Root, t.Depth, t.Grant
+		if e.Root == "" {
+			e.Root = id
+		}
+	}
 	s.aliasMu.Lock()
 	s.reg.ReleaseAlias(req.Alias, pending)
 	perr := s.reg.Put(e)
@@ -560,6 +577,12 @@ func (s *Spawner) auditSpawn(ctx context.Context, req Request, res Result, err e
 		Target: string(res.ID), Alias: entity.StripLabel(req.Alias), Mode: req.Mode, Model: req.Model, Agent: req.Agent,
 	}
 	ev.Transport = s.cfg.Transport
+	if t := req.Tree; t.Depth > 1 || t.Grant > 0 {
+		ev.Root, ev.Depth = string(t.Root), t.Depth
+		if ev.Root == "" {
+			ev.Root = string(res.ID)
+		}
+	}
 	if ev.Alias == "" {
 		ev.Alias = res.Alias
 	}

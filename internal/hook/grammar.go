@@ -27,7 +27,7 @@ import (
 // Claude Code keeps a native Agent field, that field is used as the fallback (R7a).
 
 // Flags is the list of valid flags, in the order the error and the context show them.
-var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude"}
+var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude", "allow-spawn"}
 
 // DefaultWait is how long a spawn waits for the new session's first reply (P12-R5).
 const DefaultWait = 20 * time.Second
@@ -44,6 +44,8 @@ const (
 	CodeBadAlias      = "bad_alias"
 	CodeSpawnFailed   = "spawn_failed"
 	CodeNotConfigured = "not_configured"
+	CodeDepth         = "depth_exceeded" // PRD-29
+	CodeCallerUnknown = "caller_unknown"
 )
 
 // Error is a request error with a stable code, shown to the model in the deny reason.
@@ -77,6 +79,7 @@ type Call struct {
 	Task       string // the prompt without the flag block
 	Title      string // the description without its machine prefix
 	Background bool
+	AllowSpawn int // levels the new session may start itself
 }
 
 // ParseOptions carries what the parser needs from outside.
@@ -249,6 +252,13 @@ func ParseCall(kind Kind, in ToolInput, o ParseOptions) (Call, error) {
 		}
 		c.Wait = d
 	}
+	if v, ok := flags["allow-spawn"]; ok {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 100 {
+			return Call{}, errf(CodeBadValue, "--allow-spawn %q is not a number of levels, such as 1", v)
+		}
+		c.AllowSpawn = n
+	}
 	if v, ok := flags["min-ram"]; ok {
 		n, err := parseSize(v)
 		if err != nil {
@@ -315,6 +325,9 @@ func normalizeAlias(s string) string {
 
 // defaultAlias is <machine>-local-<4hex> (P12-R3). The machine part is cut so the whole
 // alias stays within 32 characters and valid.
+// DefaultAlias makes an alias for a session that was given none.
+func DefaultAlias(machine string, kind Kind) string { return defaultAlias(machine, kind, rand4()) }
+
 func defaultAlias(machine string, kind Kind, hex4 string) string {
 	word := "local"
 	if kind == KindRemote {

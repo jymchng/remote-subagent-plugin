@@ -1,7 +1,8 @@
-usage: rsap stop <addr> [--yes] [--json]
+usage: rsap stop [--tree] <addr> [--yes] [--json]
 
-Stop a background session. On a terminal it asks; elsewhere it needs --yes. A foreground
-session is refused; one already stopped is left alone.
+Stop a background session. --tree also stops every session below it, the deepest first;
+given a foreground session it stops only those below. On a terminal it asks; elsewhere it
+needs --yes. A foreground session is refused; one already stopped is left alone.
 
 exit codes:
   0  ok

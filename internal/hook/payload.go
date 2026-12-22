@@ -26,6 +26,9 @@ type Payload struct {
 	// Disabled is set by the transport (header or process environment), never decoded:
 	// RSAP_DISABLE=1 in the calling session (REQUIREMENTS: remote sessions never proxy).
 	Disabled bool `json:"-"`
+	// SpawnDepth is RSAP_SPAWN_DEPTH of the calling session ("" when unset). RSAP sets it, through --settings, in every
+	// session it starts: the levels that session may start itself (PRD-29).
+	SpawnDepth string `json:"-"`
 }
 
 // ToolInput is the Agent tool's input as it reaches the hook. Claude Code has already

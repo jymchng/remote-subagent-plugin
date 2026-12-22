@@ -80,7 +80,10 @@ type Listed struct {
 	Role    string `json:"role"`
 	Label   string `json:"label"`
 	Status  string `json:"status"`
-	Address string `json:"address"` // "uds:<peer socket>"
+	Address string `json:"address"`          // "uds:<peer socket>"
+	Parent  string `json:"parent,omitempty"` // the session that started it
+	Root    string `json:"root,omitempty"`   // the top of its spawn tree (PRD-29)
+	Depth   int    `json:"depth,omitempty"`
 }
 
 type ListReply struct {
@@ -114,9 +117,14 @@ type adminRequest struct {
 	MinDisk string   `json:"min_disk"`
 	Tags    []string `json:"tags"`
 	Exclude []string `json:"exclude"`
+	// CallerSession is CLAUDE_CODE_SESSION_ID of the shell `rsap spawn` ran in: a session that uses the command is held
+	// to the same limits as one that calls the Agent tool (PRD-29).
+	CallerSession string `json:"caller_session"`
+	AllowSpawn    int    `json:"allow_spawn"`
 
 	// stop, spool purge
 	DryRun bool `json:"dry_run"` // resolve and check only
+	Tree   bool `json:"tree"`    // stop: the session and all below it
 
 	// alias, spool: the subcommand; spool purge --all
 	Sub string `json:"sub"`
@@ -182,7 +190,11 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 	case "mesh":
 		reply(c, d.meshStatus())
 	case "stop":
-		reply(c, d.stop(ctx, req.To, req.DryRun))
+		if req.Tree {
+			reply(c, d.stopTree(ctx, req.To, req.DryRun))
+		} else {
+			reply(c, d.stop(ctx, req.To, req.DryRun))
+		}
 	case "machines":
 		reply(c, d.machines())
 	case "resolve":
@@ -278,6 +290,7 @@ func (d *Daemon) list() ListReply {
 		out.Entities = append(out.Entities, Listed{
 			ID: string(e.ID), Alias: e.Alias, Role: string(e.Role), Label: string(e.Label),
 			Status: string(e.Status), Address: "uds:" + d.Peers.SocketFor(*e),
+			Parent: string(e.Parent), Root: string(e.TreeRoot()), Depth: e.TreeDepth(),
 		})
 	}
 	return out
@@ -408,7 +421,14 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 			machine = "auto"
 		}
 	}
+	var parent entity.ID
+	if req.CallerSession != "" {
+		if e, ok := d.sessionByClaudeID(req.CallerSession); ok {
+			parent = e.ID
+		}
+	}
 	res, err := spawnerAdapter{d}.Spawn(ctx, hook.SpawnRequest{
+		Parent: parent, AllowSpawn: req.AllowSpawn,
 		Kind: kind, Machine: machine, Alias: alias, AliasGiven: alias != "",
 		Model: req.Model, Mode: mode, Agent: req.Agent, Cwd: req.Cwd,
 		Task: req.Prompt, Wait: wait, AgentSock: req.AgentSock, FromCLI: true,
@@ -440,14 +460,15 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 // run, "would_stop". Code is "not_found", "foreground_session", "not_stoppable" or a
 // spawn.Code when Result is empty.
 type StopReply struct {
-	Result string `json:"result,omitempty"`
-	Code   string `json:"code,omitempty"`
-	Error  string `json:"error,omitempty"`
-	ID     string `json:"id,omitempty"`
-	Alias  string `json:"alias,omitempty"`
-	Role   string `json:"role,omitempty"`
-	Label  string `json:"label,omitempty"`
-	Status string `json:"status,omitempty"`
+	Result string      `json:"result,omitempty"`
+	Code   string      `json:"code,omitempty"`
+	Error  string      `json:"error,omitempty"`
+	ID     string      `json:"id,omitempty"`
+	Alias  string      `json:"alias,omitempty"`
+	Role   string      `json:"role,omitempty"`
+	Label  string      `json:"label,omitempty"`
+	Status string      `json:"status,omitempty"`
+	Tree   []StopReply `json:"tree,omitempty"` // stop --tree: every session below, in the order they were stopped
 }
 
 // stop resolves addr like `send` does and stops a background session. Foreground sessions

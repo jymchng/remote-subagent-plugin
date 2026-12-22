@@ -55,6 +55,44 @@ type Entity struct {
 	UpdatedAt   int64 // unix millis
 	AliasAt     int64 // hybrid-clock stamp when its owner claimed Alias; decides alias races (PRD-07 P07-R4)
 	Ver         int64 // hybrid-clock stamp of the owner's last write; tombstones compare against it (P07-R5, R7)
+
+	// The spawn tree (PRD-29). Set only on sessions of a nested tree, so that the frames of a mesh that does not nest
+	// stay byte for byte what older versions sign and verify. Read them through TreeRoot and TreeDepth.
+	Root    ID  `json:",omitempty"` // the session at the top
+	Depth   int `json:",omitempty"` // steps below Root
+	Grant   int `json:",omitempty"` // how many further levels this session may start
+	Started int `json:",omitempty"` // how many sessions this one has started, ended ones included
+}
+
+// Tree is a session's place in its spawn tree.
+type Tree struct {
+	Root  ID // "" for a session nobody but the operator started: it becomes the root itself
+	Depth int
+	Grant int
+}
+
+// Spawned reports whether RSAP started this session.
+func (e Entity) Spawned() bool { return e.Label != LabelNone }
+
+// TreeRoot is the session at the top of e's tree: e itself when RSAP did not start it.
+func (e Entity) TreeRoot() ID {
+	switch {
+	case !e.Spawned():
+		return e.ID
+	case e.Root != "":
+		return e.Root
+	case e.Parent != "":
+		return e.Parent
+	}
+	return e.ID
+}
+
+// TreeDepth is 0 for a session RSAP did not start.
+func (e Entity) TreeDepth() int {
+	if !e.Spawned() {
+		return 0
+	}
+	return max(e.Depth, 1)
 }
 
 // ID is "<machine>/<short>" (PRD-03 P03-R1).

@@ -10,6 +10,7 @@ Options. Put flag lines FIRST in `prompt`, then the task text; or use the native
   --model <id>     native field `model` takes only sonnet|opus|haiku|fable; use --model for a full id like claude-sonnet-5-5
   --agent <type>   agent type for the session, e.g. Explore
   --cwd <dir>      working directory (default: this session's)
+  --allow-spawn <n> let the session start sessions itself, n levels deep (default 0: it cannot)
   --wait <secs>    wait for the first reply (default 20, 0 = return at once)
 Example: prompt="--name builder --model claude-sonnet-5-5 --mode auto\nBuild X."; --machine is an error on a Local call.
 

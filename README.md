@@ -60,8 +60,8 @@ call, so Claude Code labels it an error. No local subagent runs.
 | command | does |
 |---|---|
 | `rsap mesh ls` · `rsap ls` | machines · every session in the mesh |
-| `rsap spawn local\|remote "<prompt>"` | start a session (`--machine NAME\|auto`, `--model`, `--name`, …) |
-| `rsap send <address> "<text>"` · `rsap stop\|resume <address>` | message · stop or restart a session |
+| `rsap spawn local\|remote "<prompt>"` | start a session (`--machine NAME\|auto`, `--model`, `--name`, …; `--allow-spawn N` lets it start sessions itself, N levels deep) |
+| `rsap send <address> "<text>"` · `rsap stop\|resume <address>` | message · stop or restart a session (`stop --tree`: and all below it) |
 | `rsap machines --detail` · `rsap tail [<address>]` | each machine's resources · messages as they happen |
 | `rsap alias set\|rm\|ls` · `rsap resolve` · `rsap spool ls\|purge` | rename · look up an address · queued messages |
 | `rsap msg <msg_id>` · `rsap msg --from <address>` | what became of a message: queued, written, seen, dropped |
