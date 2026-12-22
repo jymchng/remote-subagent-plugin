@@ -33,7 +33,7 @@ var commandTree = map[string]struct {
 	"completion":      {subs: []string{"bash", "zsh", "fish"}},
 	"doctor":          {flags: []string{"--json", "--wire", "--fix", "--hooks"}},
 	"hook":            {subs: []string{"sessionstart", "pretooluse"}},
-	"mesh":            {subs: []string{"init", "token", "join", "ls", "revoke", "unrevoke"}, flags: []string{"--name", "--listen", "--host", "--ttl", "--uses", "--replace", "--yes"}},
+	"mesh":            {subs: []string{"init", "token", "join", "ls", "peer", "revoke", "unrevoke"}, flags: []string{"--name", "--listen", "--no-listen", "--host", "--join-at", "--join-via", "--rm", "--ttl", "--uses", "--replace", "--yes"}},
 	"trust":           {},
 	"ping":            {},
 	"upgrade":         {flags: []string{"--check", "--version", "--force", "--no-verify-signature", "--yes"}},

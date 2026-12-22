@@ -19,12 +19,28 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
+	"github.com/jymchng/remote-subagent-plugin/internal/sshconn"
 )
 
 // MeshConfig is Home/mesh.json: written by `rsap mesh init|join`, read by the daemon.
 type MeshConfig struct {
-	Listen string      `json:"listen,omitempty"` // "host:port" this machine accepts links on
-	Peers  []mesh.Peer `json:"peers,omitempty"`  // machines to dial
+	Listen string      `json:"listen,omitempty"` // "host:port" this machine accepts links on, or ListenNone
+	Peers  []mesh.Peer `json:"peers,omitempty"`  // machines to dial: "host:port" or "ssh://[user@]host[:port][/mesh-port]"
+}
+
+// ListenNone in MeshConfig.Listen makes a machine outbound-only (PRD-32 P32-R1).
+const ListenNone = "none"
+
+// meshListen is where this machine accepts links, and whether it accepts none on purpose.
+func (d *Daemon) meshListen(mc MeshConfig) (addr string, none bool) {
+	addr = d.cfg.MeshListen
+	if addr == "" {
+		addr = mc.Listen
+	}
+	if addr == ListenNone {
+		return "", true
+	}
+	return addr, false
 }
 
 // LoadMeshConfig reads Home/mesh.json; a missing file is an empty config.
@@ -107,10 +123,7 @@ func (d *Daemon) buildMesh() error {
 	}
 	peers := append([]mesh.Peer(nil), d.cfg.MeshPeers...)
 	peers = append(peers, mc.Peers...)
-	listen := d.cfg.MeshListen
-	if listen == "" {
-		listen = mc.Listen
-	}
+	listen, noListen := d.meshListen(mc)
 	d.RPC = rpc.NewServer(rpc.ServerConfig{
 		Machine: d.cfg.Machine, Spawner: d.Spawner, Registry: d.Registry, WorkRoot: d.cfg.WorkDir,
 		Inventory: d.inventoryLine,
@@ -121,6 +134,7 @@ func (d *Daemon) buildMesh() error {
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",
 		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log, Tracer: d.tracer,
 		Peers: peers, ListenAddr: listen, GrantsFile: d.cfg.GrantsFile(), Ready: d.settled,
+		NoListen: noListen, ReachEvery: d.cfg.ReachEvery, JoinRPC: d.joinRPC,
 		OnOutcome: d.meshOutcome, Seen: d.seenHere,
 		Revocations: func() []byte {
 			l := d.Identity.LoadRevocations()
@@ -242,6 +256,9 @@ type MeshReply struct {
 	Queued   int                `json:"queued"`
 	CertEnds string             `json:"cert_expires,omitempty"`
 	CertErr  string             `json:"cert_renew_error,omitempty"` // why the last renewal attempt failed
+	// Reachable: can other machines dial this one? "yes", "no" (outbound-only) or "unknown" (PRD-32).
+	Reachable  string            `json:"reachable,omitempty"`
+	DialErrors map[string]string `json:"dial_errors,omitempty"` // configured peers that cannot be dialled, and why
 }
 
 func (d *Daemon) meshStatus() MeshReply {
@@ -253,12 +270,23 @@ func (d *Daemon) meshStatus() MeshReply {
 	r.Machines = d.Mesh.Machines()
 	r.Queued = d.Spool.Stats().TotalDepth
 	r.CertEnds, r.CertErr = d.certStatus()
+	r.Reachable, r.DialErrors = d.Mesh.Reachable(), d.Mesh.DialErrors()
 	return r
 }
 
 // JoinAddr is where a founder accepts `rsap mesh join`: the mesh listen address with the port
 // plus one. The token's seed carries the mesh address; the joiner derives this from it.
 func JoinAddr(meshAddr string) (string, error) {
+	if sshconn.Is(meshAddr) {
+		t, err := sshconn.Parse(meshAddr)
+		if err != nil {
+			return "", err
+		}
+		if t.MeshPort++; t.MeshPort > 65535 {
+			return "", fmt.Errorf("bad port in %q", meshAddr)
+		}
+		return t.String(), nil
+	}
 	host, port, err := net.SplitHostPort(meshAddr)
 	if err != nil {
 		return "", err
@@ -279,12 +307,8 @@ func (d *Daemon) listenJoin() (net.Listener, *pki.Mesh, error) {
 	if m == nil {
 		return nil, nil, nil // not the founder
 	}
-	listen := d.cfg.MeshListen
-	if listen == "" {
-		if mc, err := LoadMeshConfig(d.cfg.MeshFile()); err == nil {
-			listen = mc.Listen
-		}
-	}
+	mc, _ := LoadMeshConfig(d.cfg.MeshFile()) // buildMesh has reported a bad file
+	listen, _ := d.meshListen(mc)
 	if listen == "" {
 		return nil, nil, nil
 	}

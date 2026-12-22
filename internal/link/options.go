@@ -64,6 +64,12 @@ type Options struct {
 	// (the load test's in-process network shaper, P19-R4). It must honour ctx.
 	Dialer func(ctx context.Context, addr string) (net.Conn, error)
 
+	// Resolve, if set, is asked for the address before each dial of Maintain, whose addr argument is then ignored.
+	// "" means not now (asked again within BackoffMax or a second, whichever is sooner); ok false ends Maintain.
+	Resolve func() (addr string, ok bool)
+	// OnDialError, if set, is told why a dial of Maintain failed.
+	OnDialError func(addr string, err error)
+
 	// OnHandshakeError, if set, is told about inbound connections that failed TLS or Hello
 	// (Listener only).
 	OnHandshakeError func(remote string, err error)

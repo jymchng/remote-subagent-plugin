@@ -1,6 +1,6 @@
 # PRD-32: Reachability: outbound-only machines and SSH transport
 
-Status: proposed (2026-12-19). Extends PRD-04 (join), PRD-05 (membership), PRD-06 (transport) and the relay
+Status: built (2026-12-22); see "As built". Extends PRD-04 (join), PRD-05 (membership), PRD-06 (transport) and the relay
 (`mesh/relay.go`).
 
 ## Summary
@@ -46,6 +46,30 @@ connection when only SSH is open.
   stdout, with the process killed when the link closes.
 - Reach probes reuse the RPC stream; a probe dials with a 3 s timeout and reports only success or failure, never
   the prober's view of the address (no address oracle).
+
+## As built
+
+Where the code differs from the requirements and design above:
+
+- **Settings (interfaces below).** `listen` and the peers stay in `mesh.json`, where `rsap mesh init|join` already
+  write them (`"listen": "none"`); `rsap mesh peer <machine> <address>` edits the peers. `config.toml` holds only
+  `mesh.reach_every`.
+- **An `ssh://` address counts only from this machine's own configuration.** One heard through gossip is ignored:
+  otherwise any member could choose where another runs `ssh`.
+- **`ssh://[user@]host[:port][/mesh-port]`**: the mesh port on the far side is 7777 unless given; `--join-via`
+  takes it from the token.
+- **Reach probe (R2).** The peer completes a TLS handshake that proves the asking machine's certificate, so a probe
+  is no port scanner. Two failed rounds, 10 s apart, are needed; with one linked peer its answer alone decides. The
+  machine keeps asking and switches back when it can be dialled again.
+- **Keep-alive (R3)** needed nothing new: every link already pings every 10 s.
+- **Path (R5).** A link accepted from an SSH forward shows as `direct` on the accepting side, which cannot tell.
+- **`--join-at` (R6).** The member opens its join port only while such a token lives, and carries the joiner's TLS
+  connection to the founder unread. A founder that others can `ssh` to should listen on `127.0.0.1:7777`, not on
+  `none`, so that ssh has something to forward to.
+- **A token for a founder found unreachable** (not configured so) is made with a warning, not refused: `--host` may
+  name a forwarded address the probes do not know.
+
+Tests: `tests/w8_reach_e2e.sh` (real daemons, a real `sshd`), `internal/mesh/reach_test.go`, `internal/sshconn`.
 
 ## Interfaces
 

@@ -16,6 +16,8 @@ Usage: install.sh [options]
   --name NAME              machine name (default: hostname)
   --token TOKEN            join an existing mesh (from `rsap mesh token` elsewhere)
   --listen ADDR            address this machine's bridge listens on
+  --no-listen              nobody can connect to this machine: it connects to the others
+  --join-via ssh://U@HOST  reach the machine that made the token with ssh
   --host ADDR              address other machines reach this one at (for the next-machine command)
   --project DIR            trust DIR for background sessions (repeatable)
   --no-service             do not install the background service
@@ -101,12 +103,12 @@ step() {
 }
 
 main() {
-  local VERSION=latest PREFIX="${PREFIX:-$HOME/.local}" NAME="" TOKEN="" LISTEN="" HOST=""
+  local VERSION=latest PREFIX="${PREFIX:-$HOME/.local}" NAME="" TOKEN="" LISTEN="" HOST="" JOIN_VIA=""
   local NO_SERVICE=0 NO_PLUGIN=0 VERIFY=1 CLAUDE_CHECK=1 YES=0 HARDEN=1
   local PROJECTS=()
   while [ $# -gt 0 ]; do
     case "$1" in
-      --version|--prefix|--home|--name|--token|--listen|--host|--project)
+      --version|--prefix|--home|--name|--token|--listen|--host|--join-via|--project)
         [ $# -ge 2 ] || die "$1 needs a value"
         case "$1" in
           --version) VERSION="$2" ;;
@@ -116,9 +118,11 @@ main() {
           --token) TOKEN="$2" ;;
           --listen) LISTEN="$2" ;;
           --host) HOST="$2" ;;
+          --join-via) JOIN_VIA="$2" ;;
           --project) PROJECTS+=("$2") ;;
         esac
         shift 2 ;;
+      --no-listen) LISTEN=none; shift ;;
       --no-service) NO_SERVICE=1; shift ;;
       --no-harden) HARDEN=0; shift ;;
       --no-plugin) NO_PLUGIN=1; shift ;;
@@ -246,6 +250,7 @@ main() {
   local mesh_args=() did_init=0
   [ -z "$LISTEN" ] || mesh_args+=(--listen "$LISTEN")
   if [ -n "$TOKEN" ]; then
+    [ -z "$JOIN_VIA" ] || mesh_args+=(--join-via "$JOIN_VIA")
     step "join mesh" "$RSAP" mesh join "$TOKEN" --name "$NAME" ${mesh_args[@]+"${mesh_args[@]}"}
   elif [ ! -f "$RSAP_HOME/pki/machine.crt" ]; then
     step "create mesh" "$RSAP" mesh init --name "$NAME" ${mesh_args[@]+"${mesh_args[@]}"}

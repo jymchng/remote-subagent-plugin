@@ -225,8 +225,25 @@ func Maintain(ctx context.Context, addr string, cfg *tls.Config, opts Options, o
 	}
 	delay := o.BackoffMin
 	for ctx.Err() == nil {
+		if o.Resolve != nil {
+			a, ok := o.Resolve()
+			if !ok {
+				return
+			}
+			if a == "" {
+				if !sleepCtx(ctx, jitter(min(o.BackoffMax, time.Second))) {
+					return
+				}
+				delay = o.BackoffMin
+				continue
+			}
+			addr = a
+		}
 		c, err := Dial(ctx, addr, cfg, opts)
 		if err != nil {
+			if o.OnDialError != nil && ctx.Err() == nil {
+				o.OnDialError(addr, err)
+			}
 			if !sleepCtx(ctx, jitter(delay)) {
 				return
 			}

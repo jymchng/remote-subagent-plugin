@@ -24,6 +24,9 @@ type member struct {
 	addr    string
 	state   string
 	dialing bool
+	// noListen: nobody can dial it (addr is then ""). inc is its ReachInc.
+	noListen bool
+	inc      uint64
 }
 
 // advertisedAddr is the address we tell others to use: Config.Advertise, else the listener's.
@@ -54,7 +57,7 @@ func completeAddr(addr, remote string) string {
 }
 
 func (m *Mesh) gossipBody() []byte {
-	g := meshproto.Gossip{Self: meshproto.Member{Name: m.cfg.Machine, Addr: m.advertisedAddr(), State: meshproto.MemberAlive, Inc: m.selfIncarnation()}}
+	g := meshproto.Gossip{Self: m.selfMember(meshproto.MemberAlive)}
 	if m.cfg.Local.Inventory != nil {
 		if _, j := m.cfg.Local.Inventory(); len(j) > 0 {
 			g.Inv = j
@@ -67,9 +70,9 @@ func (m *Mesh) gossipBody() []byte {
 	}
 	m.kmu.Lock()
 	for n, k := range m.known {
-		if k.addr != "" {
+		if k.addr != "" || k.noListen {
 			st, inc := m.swimViewLocked(n, k.state)
-			g.Members = append(g.Members, meshproto.Member{Name: n, Addr: k.addr, State: st, Inc: inc})
+			g.Members = append(g.Members, meshproto.Member{Name: n, Addr: k.addr, State: st, Inc: inc, NoListen: k.noListen, ReachInc: k.inc})
 		}
 	}
 	m.kmu.Unlock()
@@ -114,19 +117,23 @@ func (m *Mesh) handleGossip(peer string, c *link.Conn) link.Handler {
 			m.kmu.Unlock()
 		}
 		revChanged := m.acceptRevoked(g.Revoked)
-		changed := m.learn(peer, completeAddr(g.Self.Addr, c.Peer().Addr), g.Self.State, true)
+		addr := m.usableAddr(g.Self.Addr, c.Peer().Addr)
+		cannotDial := g.Self.NoListen || (g.Self.Addr != "" && addr == "")
+		changed := m.learnMember(meshproto.Member{Name: peer, Addr: addr, State: g.Self.State, ReachInc: g.Self.ReachInc, NoListen: cannotDial}, true)
 		changed = m.swimMerge(peer, g.Self.State, g.Self.Inc) || changed
 		changed = changed || revChanged
 		for _, mb := range g.Members {
 			if mb.Name == peer {
 				continue // the sender speaks for itself only through Self
 			}
+			state := mb.State
 			if mb.State == "" || mb.State == meshproto.MemberAlive || mb.State == meshproto.MemberSuspect {
-				if m.learn(mb.Name, mb.Addr, meshproto.MemberAlive, false) {
+				mb.State = meshproto.MemberAlive
+				if mb.Addr = m.usableAddr(mb.Addr, ""); m.learnMember(mb, false) {
 					changed = true
 				}
 			}
-			if m.swimMerge(mb.Name, mb.State, mb.Inc) {
+			if m.swimMerge(mb.Name, state, mb.Inc) {
 				changed = true
 			}
 		}
@@ -137,11 +144,20 @@ func (m *Mesh) handleGossip(peer string, c *link.Conn) link.Handler {
 	}
 }
 
-// learn records what we were told about a machine and starts dialling it when that is our job.
+// learn is learnMember for a machine that listens on addr.
+func (m *Mesh) learn(name, addr, state string, firstHand bool) bool {
+	return m.learnMember(meshproto.Member{Name: name, Addr: addr, State: state}, firstHand)
+}
+
+// learnMember records what we were told about a machine and starts dialling it when that is our job.
 // first-hand information (from the member itself) beats hearsay. It reports whether anything
 // we gossip changed.
-func (m *Mesh) learn(name, addr, state string, firstHand bool) bool {
-	if name == "" || name == m.cfg.Machine || addr == "" || m.IsRevoked(name) {
+func (m *Mesh) learnMember(mb meshproto.Member, firstHand bool) bool {
+	name, addr, state := mb.Name, mb.Addr, mb.State
+	if mb.NoListen {
+		addr = ""
+	}
+	if name == "" || name == m.cfg.Machine || (addr == "" && !mb.NoListen) || m.IsRevoked(name) {
 		return false
 	}
 	if state == "" {
@@ -149,37 +165,70 @@ func (m *Mesh) learn(name, addr, state string, firstHand bool) bool {
 	}
 	m.kmu.Lock()
 	k := m.known[name]
-	if k == nil {
+	fresh := k == nil
+	if fresh {
 		k = &member{}
 		m.known[name] = k
 	}
-	changed := k.addr != addr || k.state != state
-	if k.addr != "" && k.addr != addr && !firstHand {
-		changed = false // hearsay never rewrites an address we already have
-	} else {
-		k.addr = addr
+	old := *k
+	// Hearsay never rewrites an address we already have, except that a machine which started or stopped being
+	// reachable raised its incarnation to say so.
+	if fresh || firstHand || (mb.NoListen != k.noListen && mb.ReachInc > k.inc) {
+		k.addr, k.noListen, k.inc = addr, mb.NoListen, mb.ReachInc
 	}
 	if firstHand || k.state == "" {
 		k.state = state
 	}
-	dial := state == meshproto.MemberAlive && !k.dialing && m.cfg.Machine < name && m.cfg.ClientTLS != nil && !m.cfg.NoGossipDial && m.ctx != nil && !m.staticAddr[k.addr]
-	if dial {
-		k.dialing = true
-	}
-	ctx, a := m.ctx, k.addr
+	changed := fresh || k.addr != old.addr || k.noListen != old.noListen || k.state != old.state
 	m.kmu.Unlock()
-	if dial && m.connTo(name) == nil {
-		m.goRun(func() {
-			link.Maintain(ctx, a, m.cfg.ClientTLS(name), m.linkOptions(),
-				func(c *link.Conn) { m.linkUp(ctx, c, false) },
-				func(err error) { m.log.Debug("link dial failed", "peer", name, "err", err) })
-		})
-	} else if dial {
-		m.kmu.Lock()
-		k.dialing = false
-		m.kmu.Unlock()
+	if state == meshproto.MemberAlive {
+		m.considerDial(name)
 	}
 	return changed
+}
+
+// wantDial reports whether dialling k is our job; m.kmu must be held. Of two machines that listen the one with the
+// smaller name dials. A machine nobody can dial dials everyone.
+func (m *Mesh) wantDial(name string, k *member) bool {
+	return k.addr != "" && (m.cfg.Machine < name || m.OutboundOnly()) &&
+		m.cfg.ClientTLS != nil && !m.cfg.NoGossipDial && m.ctx != nil && !m.staticAddr[k.addr]
+}
+
+// considerDial starts the dial loop for a member unless it runs already, is not our job, or is not needed yet.
+func (m *Mesh) considerDial(name string) {
+	linked := m.connTo(name) != nil
+	m.kmu.Lock()
+	k := m.known[name]
+	if k == nil || k.dialing || !m.wantDial(name, k) || (linked && !m.OutboundOnly()) {
+		m.kmu.Unlock()
+		return
+	}
+	k.dialing = true
+	ctx := m.ctx
+	m.kmu.Unlock()
+	o := m.linkOptions()
+	o.Resolve = func() (string, bool) { // the address may change, and so may whose job it is
+		up := m.connTo(name) != nil
+		m.kmu.Lock()
+		defer m.kmu.Unlock()
+		k := m.known[name]
+		if k == nil {
+			return "", false
+		}
+		if !m.wantDial(name, k) {
+			k.dialing = false
+			return "", false
+		}
+		if up {
+			return "", true
+		}
+		return k.addr, true
+	}
+	m.goRun(func() {
+		link.Maintain(ctx, "", m.cfg.ClientTLS(name), o,
+			func(c *link.Conn) { m.reach.dialErrs.Delete(m.AddrOf(name)); m.linkUp(ctx, c, false) },
+			func(err error) { m.log.Debug("link down", "peer", name, "err", err) })
+	})
 }
 
 // knownNames lists machines learned through gossip.
@@ -202,7 +251,7 @@ func (m *Mesh) Leave() { m.announceLeave() }
 // higher one for us (from a refutation, or a restart) would otherwise ignore a "left" at incarnation
 // 0 and later declare us dead instead (SWIM merge, PRD-05 P05-R4).
 func (m *Mesh) leaveBody() []byte {
-	b, _ := json.Marshal(meshproto.Gossip{Self: meshproto.Member{Name: m.cfg.Machine, Addr: m.advertisedAddr(), State: meshproto.MemberLeft, Inc: m.selfIncarnation()}})
+	b, _ := json.Marshal(meshproto.Gossip{Self: m.selfMember(meshproto.MemberLeft)})
 	return b
 }
 
