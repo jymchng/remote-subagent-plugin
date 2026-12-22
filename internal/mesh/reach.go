@@ -145,6 +145,17 @@ func (m *Mesh) relayPath(name string) string {
 	return ""
 }
 
+// Reach lists the machines a request can be sent to now: those we have a link to, and those a linked peer has one to.
+func (m *Mesh) Reach() []string {
+	out := m.Peers()
+	for _, mi := range m.Machines() {
+		if !mi.Self && !mi.Up && mi.Path != "" {
+			out = append(out, mi.Name)
+		}
+	}
+	return out
+}
+
 func (m *Mesh) outboundOnly(name string) bool {
 	m.kmu.Lock()
 	defer m.kmu.Unlock()

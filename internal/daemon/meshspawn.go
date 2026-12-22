@@ -70,7 +70,7 @@ func (d *Daemon) refreshInventory(ctx context.Context) {
 		return
 	}
 	var wg sync.WaitGroup
-	for _, m := range d.Mesh.Peers() {
+	for _, m := range d.Mesh.Reach() {
 		m := m
 		if e, ok := d.invFor(m); ok && time.Since(e.At) < rpc.StaleAfter/2 {
 			continue // its gossip keeps this fresh: no RPC (PRD-15)
@@ -116,7 +116,7 @@ func (d *Daemon) candidates() []rpc.Candidate {
 		return out
 	}
 	live := map[string]bool{}
-	for _, m := range d.Mesh.Peers() {
+	for _, m := range d.Mesh.Reach() {
 		live[m] = true
 	}
 	for _, mi := range d.Mesh.Machines() {
@@ -154,7 +154,7 @@ func (d *Daemon) machineTable() []hook.MachineInfo {
 	}
 	add(d.cfg.Machine, d.Inventory.Current())
 	if d.Mesh != nil {
-		for _, m := range d.Mesh.Peers() {
+		for _, m := range d.Mesh.Reach() {
 			if e, ok := d.invFor(m); ok {
 				add(m, e.Rec)
 			} else {
@@ -276,7 +276,7 @@ func (d *Daemon) ensureInventory(ctx context.Context, machine string) {
 		return
 	}
 	var want []string
-	for _, m := range d.Mesh.Peers() {
+	for _, m := range d.Mesh.Reach() {
 		if machine != "" && m != machine {
 			continue
 		}

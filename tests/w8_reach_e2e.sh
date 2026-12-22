@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# PRD-32 on ONE host with real daemons and a real sshd (as this user, on a loopback port, with throwaway keys). No
-# Claude Code or gateway needed.
+# PRD-32 on ONE host with real daemons, a fake claude and a real sshd (as this user, on a loopback port, with
+# throwaway keys). No Claude Code or gateway needed.
 #   1. a founder and two outbound-only machines, one joined with --no-listen, one that joined THROUGH a member with
 #      --join-at because nobody can dial the founder;
 #   2. a machine whose only path to the founder is ssh: joins and links with ssh://, and the link is back within 10 s
@@ -13,15 +13,15 @@ PA=${W8_PORT:-28777}
 SSHD=$(command -v sshd || echo /usr/sbin/sshd)
 fail() { echo "W8 REACH FAIL: $*" >&2; for m in a b c d s; do echo "--- $m"; tail -n 8 "$E/$m/.rsap/log/rsapd.log" 2>/dev/null || true; done; cat "$E/sshd.log" 2>/dev/null | tail -n 5; exit 1; }
 say()  { echo "== $*"; }
-m() { local w=$1; shift; PATH="$E/bin:$PATH" HOME=$E/$w RSAP_HOME=$E/$w/.rsap RSAP_MACHINE=$w RSAP_HOOK_ADDR=127.0.0.1:0 timeout 60 "$E/bin/rsap" "$@"; }
+m() { local w=$1; shift; PATH="$E/bin:$PATH" HOME=$E/$w FAKE_STATE=$E/$w/state FAKE_CLAUDE_HOME=$E/$w/.claude RSAP_HOME=$E/$w/.rsap RSAP_MACHINE=$w RSAP_HOOK_ADDR=127.0.0.1:0 timeout 60 "$E/bin/rsap" "$@"; }
 SSHD_PID=""
 cleanup() {
   for w in a b c d s; do [ -x "$E/bin/rsap" ] && m "$w" down >/dev/null 2>&1 || true; done
   [ -z "$SSHD_PID" ] || kill "$SSHD_PID" 2>/dev/null || true
 }
 trap 'cleanup; rm -rf "$E"' EXIT
-rm -rf "$E"; mkdir -p "$E"/{a,b,c,d,s,bin,ssh}; chmod 700 "$E/ssh"
-(cd "$P" && CGO_ENABLED=0 go build -buildvcs=false -o "$E/bin/rsap" ./cmd/rsap) || fail "build"
+rm -rf "$E"; mkdir -p "$E"/{a,b,c,d,s}/{state,.claude} "$E"/{bin,ssh}; chmod 700 "$E/ssh"
+(cd "$P" && CGO_ENABLED=0 go build -buildvcs=false -o "$E/bin/rsap" ./cmd/rsap && go build -o "$E/bin/claude" ./internal/spawn/testdata/fakeclaude) || fail "build"
 
 has() { case "$1" in *"$2"*) return 0 ;; esac; return 1; } # not `| grep -q`: with pipefail its early exit fails the pipe
 ls_field() { m "$1" mesh ls --json | python3 -c 'import json,sys
@@ -58,6 +58,14 @@ m d mesh join "$TOK" --name d --no-listen >/dev/null || fail "join d through b";
 wait_field d b up True
 if m d mesh join "$TOK" --name d2 --no-listen --replace >/dev/null 2>&1; then fail "the token worked twice"; fi
 wait_field a d path "relayed via b"; wait_field d a path "relayed via b"
+say "neither a nor d accepts connections: a starts a session on d and writes to it"
+OUT=$(m a spawn remote --machine d --name far --wait 15 "hello" 2>&1) || fail "spawn on d: $OUT"
+has "$OUT" "on d" || fail "spawn landed elsewhere: $OUT"
+OUT=$(m a send @far "TOKEN-FAR" 2>/dev/null) || true
+has "$OUT" queued || has "$OUT" delivered || fail "send to d: $OUT"
+for _ in $(seq 80); do grep -rqs TOKEN-FAR "$E/d/state" "$E/d/.claude" && break; sleep 0.25; done
+grep -rqs TOKEN-FAR "$E/d/state" "$E/d/.claude" || fail "the message never reached the session on d"
+m a stop @far --yes >/dev/null || fail "stop on d"
 
 say "s reaches b only with ssh"
 ssh-keygen -q -t ed25519 -N '' -C test -f "$E/ssh/host"; ssh-keygen -q -t ed25519 -N '' -C test -f "$E/ssh/id"
