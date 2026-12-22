@@ -64,6 +64,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `tools/loadtest` | load test: real daemons, sessions as threads of stub hosts, network shaper, S3 to S12 report; `benchgate` for CI |
 | `tools/` | `termshot.py` (terminal capture to PNG), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends), `benchgate.sh` (the benchmark gate of CI and the release), `release-notes.sh` (a version's CHANGELOG section, the release notes) |
 | `spikes/` | Wave 0 experiments, own Go module |
+| `docs/` | `USAGE.md`, the user reference (its settings table is generated: `go test ./internal/cli -run TestUsageDoc -update`); `PERFORMANCE.md` |
 | `website/` | the marketing site: Next.js App Router, Tailwind v4, shadcn/ui and some CPNUI components; `src/lib/site-data.ts` holds the copy that must match the repository, and `src/lib/site.ts` the one place the domain is named |
 | `website-screenshots/` | renders of the site at desktop, tablet and phone widths, plus the generated social card |
 | `netlify.toml` | builds `website/` with `@netlify/plugin-nextjs`; production is <https://rsap.cc-plugins.uvwx.ai> |
@@ -90,7 +91,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 - Every hook does nothing for tool calls that are not ours. Whether a spawned session may start others is decided by the
   daemon from its registry (`daemon/tree.go`, PRD-29), never from the environment: variables given to `claude --bg` do
   not reach the session. What a session's hooks must see goes through its `--settings` file.
-- Keep the README short: install, use, evidence. Update `CHANGELOG.md` (under `[Unreleased]`) and whichever of
+- Keep the README short: install, use, evidence; details go in `docs/USAGE.md`. Update `CHANGELOG.md` (under `[Unreleased]`) and whichever of
   `REQUIREMENTS.md` (private), `AGENTS.md`, `CLAUDE.md`, `README.md` a change affects. Bump `version` in
   `.claude-plugin/plugin.json` when releasing.
 - Never write to the real `~/.claude.json` or `~/.rsap` in tests. Set `HOME` and `RSAP_HOME` to a throwaway directory.
@@ -126,7 +127,8 @@ exists only in the owner's main checkout (a new worktree does not have it: read 
   `dev`: once `dev`'s CI is green, the integration owner carries on with the release steps below, without waiting to be
   asked, and reports the work as done only when the release is published and its install check has passed.
 - For every release (a merge of `dev` into `main`), the integration owner must:
-  1. On `dev`, increment `version` in `.claude-plugin/plugin.json` to the next appropriate semantic version, move
+  1. On `dev`, increment `version` in `.claude-plugin/plugin.json` and `website/src/lib/site.ts` (a test compares them) to the
+     next appropriate semantic version, move
      `CHANGELOG.md`'s `[Unreleased]` entries under that version, and ensure the `v<version>` tag does not exist.
   2. Open a pull request from `dev` into `main`, wait for its CI (the full suite) to pass, and merge it.
   3. Tag the merge commit on `main` as `v<version>` and push that tag to `origin`. Never move or force-push an

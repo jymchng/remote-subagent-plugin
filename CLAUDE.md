@@ -19,6 +19,6 @@
 - The development environment (gateway, model, machines, temporary files) is described in `PRIVATE_RULES.md`. It,
   `REQUIREMENTS.md`, `PROGRESS.md` and `ANSWERS.md` exist only in the development workspace, never in Git: see
   "Workspace files that are not in Git" in `AGENTS.md`.
-- Branches: feature branches → `dev` → `main`. Releasing: bump `.claude-plugin/plugin.json` on `dev`, merge `dev`
+- Branches: feature branches → `dev` → `main`. Releasing: bump `.claude-plugin/plugin.json` and `website/src/lib/site.ts` on `dev`, merge `dev`
   into `main` by pull request, then `git tag -a vX.Y.Z` on that merge and push the tag. If the workflow fails,
   nothing is published; fix on `dev`, merge again and tag the new commit.

@@ -4,7 +4,7 @@ What was built before Wave 3 so that a user can install the Go version from a re
 the installer, the plugin install, `rsap upgrade` and `rsap uninstall`. The Python version (v1) and `rsap migrate`
 were **deleted, not migrated** (D31, 2026-12-09): nobody used v1, so migration is not a criterion.
 
-Status: `v2.0.0-rc2` is published as a pre-release. What is still open is in section 5.
+This is a record of `v2.0.0-rc2` (December 2026), not of the present release: see `CHANGELOG.md` for what came after.
 
 ## 1. Release pipeline (D28, D29; PRD-17)
 

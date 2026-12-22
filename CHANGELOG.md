@@ -5,6 +5,17 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.8.2] - 2026-12-22
+
+Documentation and website only; the program is that of 2.8.1.
+
+### Added
+- `docs/USAGE.md`: every option of a spawn, nested spawning, SSH hosts, messages, all settings and the common errors.
+
+### Changed
+- README: the performance figures were older than the fixes since; they now match `docs/PERFORMANCE.md`.
+- Website: the current version, the commands and settings added since 2.0.0, and present limits.
+
 ## [2.8.1] - 2026-12-22
 
 (2.8.0 was tagged but not published.)

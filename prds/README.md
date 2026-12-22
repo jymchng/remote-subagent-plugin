@@ -60,9 +60,8 @@ is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12
 | 34 | [Environment and secrets](34-session-environment-and-secrets.md) | `--env` forwarding by name, secret files, machine profiles | |
 | 35 | [SSH spawn](35-ssh-spawn.md) | Spawn on any machine reachable by `ssh` with no install or join: a guest daemon started over SSH, sponsored by the caller's daemon; `rsap ssh add|test|promote|rm` (adds D32) | 32 (SSH carrier) |
 
-Suggested order: 23 and 24 first (they fix silent loss and give fan-in, and most others build on them), then 25
-and 26 (the largest gains in what remote sessions can do, and in what they cost), then 30, 27, 28, 31, 32, 34, 33,
-and 29. PRD-35 reuses PRD-32's SSH carrier.
+Suggested order of what is left: 24 first (fan-in; most others build on it, and so does PRD-29's R7), then 25 and 26 (the
+largest gains in what remote sessions can do, and in what they cost), then 30, 27, 28, 31, 34 and 33.
 
 Also: [`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in
 `v2.0.0-rc2` and what is still open).
