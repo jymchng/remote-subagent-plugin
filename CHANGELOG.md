@@ -5,7 +5,9 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
-## [2.8.0] - 2026-12-22
+## [2.8.1] - 2026-12-22
+
+(2.8.0 was tagged but not published.)
 
 ### Added
 - Nested spawning (PRD-29). `--allow-spawn N` on an Agent call or `rsap spawn` lets the new session start sessions itself,
@@ -19,6 +21,11 @@ All notable changes to RSAP are recorded here. Format:
 ### Fixed
 - A spawned session could start further sessions without limit, although RSAP was documented to prevent it. It now needs
   `--allow-spawn`, also when it runs `rsap spawn` in its shell.
+
+## [2.8.0] - 2026-12-22 (tagged, not published)
+
+The tag's release workflow stopped at its tests (a flaky test, fixed in 2.8.1), so nothing was published. All of it is
+in 2.8.1.
 
 ## [2.7.0] - 2026-12-22
 
