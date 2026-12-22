@@ -1,6 +1,6 @@
 # PRD-23: Paced delivery and delivery receipts
 
-Status: proposed (2026-12-19). Builds on PRD-08 and PRD-09.
+Status: built (2026-12-22), except P23-R4, which waits for the PRD-24 spike. See "As built". Builds on PRD-08 and PRD-09.
 
 ## Summary
 
@@ -58,6 +58,28 @@ tells the sender what happened to each message (`rsap msg <id>`, the P09-R8 rece
 - `seen` detection reuses the transcript reader of `internal/spawn/transcript.go`: a user record whose text
   contains the message's `msg_id` marker. The marker is a short trailer RSAP already owns in the line
   (`<!-- rsap:msg 0193… -->`), so detection needs no fuzzy matching.
+
+## As built
+
+Where the code differs from the requirements and design above:
+
+- **No control frame for receipts (R6).** The owner acknowledges a message only once it has been written, so the
+  acknowledgement itself tells the origin `written`. A new message is `accepted` only while it waits in an inbox of
+  its own machine; for another machine it is `queued` until it is written.
+- **`seen` is looked up when `rsap msg` asks** (link kind `seen`, answered by the owner from the transcript), not
+  tracked. A message in Claude Code's own queue, not yet given to the model, is still `written`.
+- **Separators are unpredictable (R3).** Each merged line has a random token in its separators, so the text of one
+  message cannot fake the header of another sender's.
+- **Timers, not a wheel.** An inbox has one timer while it is in use and is deleted after an idle interval.
+- **A failure keeps the order.** When a write fails, the later messages of the same batch are refused too, because
+  the origin will retry the failed one. A message sent again while its first copy still waits joins it.
+- **Peer sockets do not wait.** A session's connection closes at once; `rsap send` waits for the write.
+- **Notices (R7)** go to live sessions only (a stopped one is not woken), at most 20 a minute per session.
+- **Receipts are in memory:** at most 20,000, lost when the daemon restarts, except for messages still in the spool.
+- **Cost:** a paced session holds up its delivery lane (one of eight per machine) for up to one interval.
+
+Measured with Claude Code 2.1.355 (`tests/w7_pacing_e2e.sh`): 200 messages from ten senders within 0.1 s, 200 seen
+with pacing, 51 without.
 
 ## Interfaces
 

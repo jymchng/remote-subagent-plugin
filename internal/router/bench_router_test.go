@@ -41,7 +41,7 @@ func BenchmarkShardDispatch(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		wg.Add(1)
-		e.r.dispatch(ctx, ds[i&3], wire, Result{}, false, done)
+		e.r.dispatchNow(ctx, ds[i&3], wire, Result{}, false, done)
 		if i&255 == 255 {
 			wg.Wait() // keep the shard queues from filling
 		}

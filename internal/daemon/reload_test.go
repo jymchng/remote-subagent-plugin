@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func writeTOML(t *testing.T, home, body string) {
@@ -76,5 +77,25 @@ func TestReloadAppliesLinkWeights(t *testing.T) {
 	writeTOML(t, r.cfg.Home, "[link]\nweight_msg = 17\n")
 	if rep := r.d.Reload(); rep.Code != "bad_config" {
 		t.Fatalf("weight 17 accepted: %+v", rep)
+	}
+}
+
+// delivery.* reloads into the router's pacing.
+func TestReloadAppliesPacing(t *testing.T) {
+	r := newRig(t, nil)
+	if r.d.Router.Paced() {
+		t.Fatal("a daemon without settings is paced")
+	}
+	writeTOML(t, r.cfg.Home, "[delivery]\ninterval = \"2s\"\nreceipt_ttl = \"1h\"\n")
+	if rep := r.d.Reload(); rep.Error != "" || len(rep.Applied) != 2 || !r.d.Router.Paced() || r.d.receipts.ttl != time.Hour {
+		t.Fatalf("%+v paced=%v ttl=%v", rep, r.d.Router.Paced(), r.d.receipts.ttl)
+	}
+	writeTOML(t, r.cfg.Home, "[delivery]\ninterval = \"0s\"\n")
+	if rep := r.d.Reload(); rep.Error != "" || r.d.Router.Paced() {
+		t.Fatalf("%+v", rep)
+	}
+	writeTOML(t, r.cfg.Home, "[delivery]\ninterval = \"soon\"\n")
+	if rep := r.d.Reload(); rep.Code != "bad_config" {
+		t.Fatalf("a bad interval was accepted: %+v", rep)
 	}
 }

@@ -43,11 +43,25 @@ type Local struct {
 	// router, which rewrites `from` for this machine and writes into the session (PRD-08).
 	// It returns the router result code.
 	Deliver func(ctx context.Context, to entity.ID, line []byte, env DeliverEnv) (result, detail string)
+	// DeliverMany hands over several lines for one entity at once and returns their results in order. After a
+	// result that is not final (delivered or unknown destination) it must not deliver a later line. It lets
+	// the daemon merge what waits for the session's next slot (PRD-23). Used while Paced reports true.
+	DeliverMany func(ctx context.Context, to entity.ID, lines []DeliverLine) []DeliverResult
+	Paced       func() bool
 	// Inventory returns this machine's compact line and JSON record.
 	Inventory func() (line string, json []byte)
 	// Server answers the spawn/stop/inventory RPCs for sessions on this machine.
 	Server *rpc.Server
 }
+
+// DeliverLine is one line of DeliverMany.
+type DeliverLine struct {
+	Line []byte
+	Env  DeliverEnv
+}
+
+// DeliverResult is the router result code of one line.
+type DeliverResult struct{ Result, Detail string }
 
 // DeliverEnv is the router metadata that travels with a delivery.
 type DeliverEnv struct {
@@ -74,6 +88,14 @@ type Config struct {
 	// transient, because the origin drops a message on a final answer, and the incomplete entity
 	// set is not announced, because peers would forget the sessions missing from it. nil: ready.
 	Ready <-chan struct{}
+
+	// OnOutcome, when set, is told how a message this machine spooled ended: ResultDelivered,
+	// ResultUnknownDestination (dropped) or ResultExpired (dropped). It must not block.
+	OnOutcome func(msg spool.Message, result string)
+
+	// Seen answers another machine's question whether a message shows in the transcript of a session here
+	// (seen.go). nil: not known.
+	Seen func(to entity.ID, msgID string) bool
 
 	// Peers are dialled and kept up (Maintain). Peers that dial US need no entry here.
 	Peers []Peer
@@ -382,6 +404,7 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 	c.Handle(meshproto.KindCertRenew, m.handleCertRenew(peer))
 	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))
 	c.Handle(KindTrace, m.handleTrace())
+	c.Handle(KindSeen, m.handleSeen())
 
 	m.mu.Lock()
 	ps := m.peers[peer]
@@ -676,6 +699,7 @@ func (m *Mesh) housekeeping(ctx context.Context) {
 			for _, dead := range m.cfg.Spool.Expire(m.cfg.Now()) {
 				m.log.Warn("message expired in spool", "msg_id", dead.MsgID, "to", dead.Dest)
 				m.traces.done(dead.MsgID)
+				m.outcome(dead, ResultExpired)
 			}
 			m.cfg.Dedup.Prune(m.cfg.Now())
 		}

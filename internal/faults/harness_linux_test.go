@@ -74,7 +74,7 @@ func (m *machine) env() []string {
 		}
 	}
 	return append(append(env, "HOME="+m.dir, "RSAP_HOME="+m.home(), "RSAP_MACHINE="+m.name,
-		"RSAP_HOOK_ADDR=127.0.0.1:0", "RSAP_CLAUDE="+fakeBin, "RSAP_CLAUDE_HOME="+m.claudeHome(),
+		"RSAP_HOOK_ADDR=127.0.0.1:0", "RSAP_DELIVERY_INTERVAL=0s", "RSAP_CLAUDE="+fakeBin, "RSAP_CLAUDE_HOME="+m.claudeHome(),
 		"FAKE_STATE="+filepath.Join(m.dir, "fake"), "FAKE_CLAUDE_HOME="+m.claudeHome()), m.extra...)
 }
 

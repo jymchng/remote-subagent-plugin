@@ -109,6 +109,7 @@ func usage(w io.Writer) {
                    start a [LOCAL] background session on this machine
   stop <addr> [--yes] [--json]   stop a background session (asks on a terminal)
   resume <addr> [message] [--json]   start a stopped background session again
+  msg <msg_id> | --from <addr>   what became of a message (queued, written, seen, dropped)
   spool ls|stats [--json]        messages queued for other machines
   spool purge (<addr>|--all) [--yes]   drop queued messages (asks on a terminal)
   config show [--json]           every setting, its value and where it came from
@@ -181,6 +182,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdAlias(rest, stdout, stderr)
 	case "resolve":
 		return cmdResolve(rest, stdout, stderr)
+	case "msg":
+		return cmdMsg(rest, stdout, stderr)
 	case "spool":
 		return cmdSpool(rest, stdin, stdout, stderr)
 	case "config":
@@ -520,6 +523,9 @@ func cmdSend(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, r.Result)
 	if r.Error != "" {
 		fmt.Fprintln(stderr, "rsap send:", r.Error)
+	}
+	if r.MsgID != "" {
+		fmt.Fprintln(stderr, "msg_id", r.MsgID)
 	}
 	switch r.Result {
 	case "delivered", "queued":

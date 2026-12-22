@@ -43,7 +43,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 |---|---|
 | `entity`, `registry` | session identity (`machine/id`, alias) and the in-memory table with Watch |
 | `wire` | Claude Code cross-session message lines (parse, rewrite `from`) |
-| `router`, `peers` | sharded delivery; one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
+| `router`, `peers` | sharded delivery behind a paced inbox per session (`inbox.go`); one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
 | `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `@x /kill` |
 | `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA, one-time join tokens and the signed revocation list, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery, gossip membership and SWIM (`mesh/gossip.go`, `mesh/swim.go`), relay through other machines (`mesh/relay.go`, `regrelay.go`, `relayrpc.go`), digest anti-entropy (`mesh/regsync.go`), certificate renewal (`pki/renew.go`, `mesh/certrenew.go`) |
@@ -82,7 +82,9 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 - Tests run the real binary and need free disk (the spawn guard refuses under 512 MiB); `internal/cli` tests skip
   on a nearly full temp dir.
 - Peer sockets never write a reply line (Claude's SendMessage would report a timeout).
-- Claude Code drops cross-session messages sent faster than about 1/s (`prds/WAVE2.md`).
+- Claude Code drops cross-session messages sent faster than about 1/s (`prds/WAVE2.md`), so the router's inboxes
+  pace and merge them (`router/inbox.go`, PRD-23). Only a daemon started from config paces: tests that count lines
+  per message set `RSAP_DELIVERY_INTERVAL=0s`.
 - Every hook does nothing for tool calls that are not ours. Remote sessions run with `RSAP_DISABLE=1`, so they
   never proxy onward.
 - Keep the README short: install, use, evidence. Update `CHANGELOG.md` (under `[Unreleased]`) and whichever of
@@ -195,7 +197,8 @@ warns outside 2.1.332 to 2.1.352):
   upgrade and uninstall commands against a local release of the checkout), `tests/pii_test.sh` (no names, emails,
   hostnames, home paths or keys in tracked files).
 - Live runs with real Claude Code: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`,
-  `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`. Where and with what to run them is in `PRIVATE_RULES.md`.
+  `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`, `tests/w7_pacing_e2e.sh` (a burst to one session).
+  Where and with what to run them is in `PRIVATE_RULES.md`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
 - `.github/workflows/nightly-sim.yml`: 10,000 simulation seeds and 10 minutes of fuzzing per target, nightly. A
   fuzz failure uploads its input: check it in under the package's `testdata/fuzz/` with the fix.

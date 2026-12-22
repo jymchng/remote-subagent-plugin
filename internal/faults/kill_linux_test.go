@@ -71,6 +71,34 @@ func TestKilledReceiverFindsItsSessionsAfterTheLink(t *testing.T) {
 	checkDelivery(t, s, sent, 30*time.Second)
 }
 
+// The same with paced delivery (PRD-23): a message is acknowledged to the origin only once it has been written, so
+// those that were waiting in the receiver's inbox when it was killed are still in the origin's spool.
+func TestKillReceiverWithAPacedInbox(t *testing.T) {
+	t.Parallel()
+	ms := newMesh(t, "a", "b")
+	a, b := ms.m["a"], ms.m["b"]
+	b.signal(syscall.SIGTERM)
+	b.extra = append(b.extra, "RSAP_DELIVERY_INTERVAL=1500ms")
+	b.start()
+	s := b.sink("s1")
+	a.knows(s.id, 15*time.Second)
+	var sent []sendResult
+	for i := 1; i <= 40; i++ {
+		if i == 21 { // the first is written, most of the others wait for the slot
+			b.signal(syscall.SIGKILL)
+		}
+		if i == 31 {
+			b.start()
+		}
+		r := a.send(s.id, i, 0)
+		sent = append(sent, r)
+		if !r.acked() {
+			t.Fatalf("send %d not acknowledged: %+v", i, r)
+		}
+	}
+	checkDelivery(t, s, sent, 30*time.Second)
+}
+
 // SIGKILL of the SENDING daemon while its spool holds messages for a machine that is down.
 // Documented behaviour: what was acknowledged was persisted first, so after the restart the
 // sender delivers all of it once the receiver is back.

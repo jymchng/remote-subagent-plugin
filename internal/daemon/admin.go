@@ -87,6 +87,7 @@ type ListReply struct {
 
 type SendReply struct {
 	Result string `json:"result"`
+	MsgID  string `json:"msg_id,omitempty"` // for `rsap msg`
 	Error  string `json:"error,omitempty"`
 	Detail string `json:"detail,omitempty"`
 }
@@ -122,6 +123,7 @@ type adminRequest struct {
 	// observability: log-level, trace, pprof
 	Level   string  `json:"level"`
 	ID      string  `json:"id"`
+	N       int     `json:"n"` // msg: at most this many
 	Profile string  `json:"profile"`
 	Seconds float64 `json:"seconds"`
 }
@@ -180,6 +182,8 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.resumeOp(ctx, req.To, req.Text))
 	case "tail":
 		d.tailOp(ctx, c, req.To)
+	case "msg":
+		reply(c, d.msgOp(ctx, req.ID, req.To, req.N))
 	case "spool":
 		reply(c, d.spoolOp(req))
 	case "metrics":
@@ -281,10 +285,11 @@ func (d *Daemon) send(ctx context.Context, addr, text string) SendReply {
 	d.observeLine(t0, dest, body, res)
 	var r struct {
 		Result string `json:"result"`
+		MsgID  string `json:"msg_id"`
 		Detail string `json:"detail"`
 	}
 	_ = json.Unmarshal(res, &r)
-	return SendReply{Result: r.Result, Detail: r.Detail}
+	return SendReply{Result: r.Result, MsgID: r.MsgID, Detail: r.Detail}
 }
 
 func escapeBody(s string) string {

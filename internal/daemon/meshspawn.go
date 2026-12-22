@@ -17,6 +17,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
+	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 )
 
@@ -324,16 +325,28 @@ func (d *Daemon) aliasRenamed(e entity.Entity, old string) {
 	d.auditAliasRenamed(e, old)
 	text := fmt.Sprintf("Your alias %q was also claimed by a session on another machine that claimed it first. "+
 		"This session is now %q; use that name to address it. Nothing else changed.", old, e.Alias)
-	from := "uds:" + filepath.Join(d.cfg.PeersDir(), "@rsap.sock")
+	d.tellSession(e.ID, text, func(res string) {
+		d.log.Info("told a session its alias was renamed", "id", e.ID, "old", old, "new", e.Alias, "result", res)
+	})
+}
+
+// controlSocket is the peer socket of @rsap.
+func (d *Daemon) controlSocket() string { return filepath.Join(d.cfg.PeersDir(), "@rsap.sock") }
+
+// tellSession sends a session a message from @rsap, in the background. done (may be nil) gets the router's answer.
+func (d *Daemon) tellSession(id entity.ID, text string, done func(res string)) {
+	from := "uds:" + d.controlSocket()
 	body, _ := json.Marshal(map[string]any{
 		"msgV": 1, "type": "user", "priority": "next", "from": from,
 		"message": map[string]any{"role": "user", "content": fmt.Sprintf(
 			`<cross-session-message from=%q from-name="rsap">%s</cross-session-message>`, from, escapeBody(text))},
 	})
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		res := d.Router.Handle(ctx, string(e.ID), body)
-		d.log.Info("told a session its alias was renamed", "id", e.ID, "old", old, "new", e.Alias, "result", string(res))
+		res := d.Router.HandleEnv(ctx, string(id), body, router.Envelope{Control: true})
+		if done != nil {
+			done(string(res))
+		}
 	}()
 }

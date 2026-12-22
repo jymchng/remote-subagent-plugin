@@ -6,6 +6,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/config"
 	"github.com/jymchng/remote-subagent-plugin/internal/link"
 	"github.com/jymchng/remote-subagent-plugin/internal/obs"
+	"github.com/jymchng/remote-subagent-plugin/internal/router"
 )
 
 // ReloadReport is the answer to SIGHUP and `rsap config reload` (PRD-16 P16-R4).
@@ -18,7 +19,7 @@ type ReloadReport struct {
 }
 
 // Reload reads config.toml again and applies the settings that are safe to change in a running
-// daemon: limits.max_entities, spool.min_free, link.weight_*, log.level and log.payloads. A setting is applied
+// daemon: limits.max_entities, spool.min_free, delivery.*, link.weight_*, log.level and log.payloads. A setting is applied
 // only when its value differs from the last load, so a reload does not undo `rsap log-level`
 // unless log.level itself changed. Other changed settings are listed as needing a restart and
 // keep their running value. An invalid file applies nothing.
@@ -63,6 +64,12 @@ func (d *Daemon) applyWeights(s *config.Settings) {
 	}
 }
 
+// applyPacing sets the paced delivery (PRD-23) from s.
+func (d *Daemon) applyPacing(s *config.Settings) {
+	d.Router.SetPacing(router.Pacing{Interval: s.Duration("delivery.interval"),
+		MaxBatch: int(s.Int("delivery.max_batch_bytes")), MaxQueue: int(s.Int("delivery.inbox_max"))})
+}
+
 func (d *Daemon) applyHot(s *config.Settings, name string) {
 	switch name {
 	case "limits.max_entities":
@@ -73,6 +80,10 @@ func (d *Daemon) applyHot(s *config.Settings, name string) {
 		}
 	case "link.weight_reg", "link.weight_msg", "link.weight_rpc", "link.weight_bulk":
 		d.applyWeights(s)
+	case "delivery.interval", "delivery.max_batch_bytes", "delivery.inbox_max":
+		d.applyPacing(s)
+	case "delivery.receipt_ttl":
+		d.receipts.setTTL(s.Duration(name))
 	case "log.level":
 		if l, err := obs.ParseLevel(s.String(name)); err == nil {
 			d.cfg.LogControl.Level.Set(l)

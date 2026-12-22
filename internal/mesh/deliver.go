@@ -25,6 +25,7 @@ const (
 	ResultUnknownDestination = "unknown_destination"
 	ResultQueueFull          = "queue_full"
 	ResultUnreachable        = "unreachable"
+	ResultExpired            = "expired" // OnOutcome only: it waited in the spool longer than its TTL
 )
 
 // Send accepts one cross-session line for an entity owned by ANOTHER machine. The line is
@@ -35,6 +36,11 @@ const (
 // from is the sending entity as THIS machine knows it. line is the original line from the
 // sender's SendMessage, unmodified: the owning machine rewrites `from` for itself (PRD-08 P08-R4).
 func (m *Mesh) Send(to, from entity.ID, line []byte, hops int) (result, detail string) {
+	return m.SendID(to, from, line, hops, "")
+}
+
+// SendID is Send for a line whose message id the caller already knows ("": the line's own, or a new one).
+func (m *Mesh) SendID(to, from entity.ID, line []byte, hops int, msgID string) (result, detail string) {
 	if m.closed.Load() {
 		return ResultUnreachable, "mesh closed"
 	}
@@ -50,9 +56,10 @@ func (m *Mesh) Send(to, from entity.ID, line []byte, hops int) (result, detail s
 		// than acknowledge a message that would wait in the spool until it expires.
 		return ResultUnreachable, "machine " + owner + " is revoked"
 	}
-	msgID := ""
-	if sc, err := wire.Scan(line); err == nil {
-		msgID = sc.MsgID()
+	if msgID == "" {
+		if sc, err := wire.Scan(line); err == nil {
+			msgID = sc.MsgID()
+		}
 	}
 	if msgID == "" {
 		msgID = wire.NewMsgID() // the line is not edited to carry it (P08-R12); the spool and dedup use it
@@ -429,32 +436,25 @@ func (m *Mesh) account(msg spool.Message, ev obs.Event, dr meshproto.DeliverRepl
 		ev.Result = ResultUnknownDestination
 	}
 	m.traceAcked(ev)
+	m.outcome(msg, dr.Result)
+}
+
+func (m *Mesh) outcome(msg spool.Message, result string) {
+	if m.cfg.OnOutcome != nil {
+		m.cfg.OnOutcome(msg, result)
+	}
 }
 
 // finish applies the owner's answer for msg: true when it has left the spool for good.
 func (m *Mesh) finish(msg spool.Message, ev obs.Event, dr meshproto.DeliverReply) bool {
-	switch dr.Result {
-	case ResultDelivered:
-		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
-		m.stats.Delivered.Add(1)
-		ev.Result = ResultDelivered
-		if dr.Dup {
-			m.stats.Duplicates.Add(1)
-			ev.Result = "duplicate"
-		}
-		m.traceAcked(ev)
-		return true
-	case ResultUnknownDestination:
-		// the entity is gone for good on the owner: drop, do not retry forever
-		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
-		m.log.Warn("message dropped: unknown destination", "to", msg.Dest, "msg_id", msg.MsgID)
-		ev.Result = ResultUnknownDestination
-		m.traceAcked(ev)
-		return true
-	default: // unreachable, busy, ...: transient, retry later
+	if !m.finished(msg, dr) { // unreachable, busy, ...: transient, retry later
 		m.traceRetry(ev, dr.Result)
 		return false
 	}
+	// delivered, or gone for good on the owner: drop it, do not retry forever
+	_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
+	m.account(msg, ev, dr)
+	return true
 }
 
 func (m *Mesh) traceAcked(ev obs.Event) {
@@ -528,12 +528,9 @@ func (m *Mesh) deliverHere(ctx context.Context, origin string, d deliverFrame, d
 	// Read before the lookup: a session found between the two must not be answered as gone.
 	ready := m.ready()
 	if _, ok := m.cfg.Registry.Get(d.To); !ok {
-		res, detail := ResultUnknownDestination, ""
-		if !ready {
-			res, detail = ResultUnreachable, notReadyDetail
-		}
-		m.traceDelivered(ev, res)
-		return meshproto.DeliverReply{Result: res, Detail: detail}, nil
+		dr := m.unknownHere(ready)
+		m.traceDelivered(ev, dr.Result)
+		return dr, nil
 	}
 	// Duplicate filter (PRD-09 P09-R4), keyed by the origin so a path change does not
 	// defeat it: record before delivering, confirm after.
@@ -619,6 +616,16 @@ func (m *Mesh) applyBatch(ctx context.Context, peer string, items []deliverFrame
 	var delivered []string
 	run := func(idx []int) {
 		var mine []string
+		if len(idx) > 1 && m.cfg.Local.DeliverMany != nil && m.cfg.Local.Paced() {
+			for _, i := range idx {
+				tried[i] = true
+			}
+			mine = m.deliverMany(ctx, peer, items, idx, res, errs)
+			mu.Lock()
+			delivered = append(delivered, mine...)
+			mu.Unlock()
+			return
+		}
 		for _, i := range idx {
 			if i > 0 && time.Since(start) > batchBudget {
 				break // the owner starts no new message after the budget
@@ -661,6 +668,68 @@ func (m *Mesh) applyBatch(ctx context.Context, peer string, items []deliverFrame
 		}
 	}
 	return out, delivered, nil
+}
+
+// deliverMany is deliverHere for several messages of a batch, items[i] for i in idx, that are for one entity:
+// they are handed over together, so that those which wait for the session's next slot are merged. It fills res
+// and errs and returns the ids delivered.
+func (m *Mesh) deliverMany(ctx context.Context, origin string, items []deliverFrame, idx []int, res []meshproto.DeliverReply, errs []error) (delivered []string) {
+	ready := m.ready() // before the lookup, as in deliverHere
+	to := items[idx[0]].To
+	_, known := m.cfg.Registry.Get(to)
+	ev := func(i int) obs.Event {
+		return obs.Event{TraceID: items[i].Trace, MsgID: items[i].MsgID, Entity: string(to), Peer: origin}
+	}
+	var lines []DeliverLine
+	var at []int
+	for _, i := range idx {
+		d := items[i]
+		if m.cfg.Tracer != nil {
+			e := ev(i)
+			e.Name, e.Bytes = obs.SpanOwnerRecv, len(d.Line)
+			m.emit(e)
+		}
+		if !known {
+			res[i] = m.unknownHere(ready)
+			m.traceDelivered(ev(i), res[i].Result)
+			continue
+		}
+		st, err := m.cfg.Dedup.Begin(origin, d.MsgID)
+		if err != nil { // nothing after it may be delivered
+			errs[i] = coded("internal", "dedup: "+err.Error())
+			break
+		}
+		if st == spool.DedupDelivered {
+			m.traceDelivered(ev(i), "duplicate")
+			res[i] = meshproto.DeliverReply{Result: ResultDelivered, Dup: true}
+			continue
+		}
+		lines = append(lines, DeliverLine{Line: d.Line, Env: DeliverEnv{Hops: d.Hops, From: d.From, Origin: origin, Trace: d.Trace, MsgID: d.MsgID}})
+		at = append(at, i)
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	for k, r := range m.cfg.Local.DeliverMany(ctx, to, lines) {
+		i := at[k]
+		res[i] = meshproto.DeliverReply{Result: r.Result, Detail: r.Detail}
+		if r.Result == ResultUnknownDestination {
+			res[i] = m.unknownHere(ready)
+		}
+		m.traceDelivered(ev(i), res[i].Result)
+		if r.Result == ResultDelivered {
+			delivered = append(delivered, items[i].MsgID)
+		}
+	}
+	return delivered
+}
+
+// unknownHere is the answer for a destination this machine does not have: final once it knows its sessions.
+func (m *Mesh) unknownHere(ready bool) meshproto.DeliverReply {
+	if !ready {
+		return meshproto.DeliverReply{Result: ResultUnreachable, Detail: notReadyDetail}
+	}
+	return meshproto.DeliverReply{Result: ResultUnknownDestination}
 }
 
 func finishedResult(r string) bool { return r == ResultDelivered || r == ResultUnknownDestination }
