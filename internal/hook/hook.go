@@ -47,9 +47,11 @@ type SpawnRequest struct {
 	Parent        entity.ID
 	CallerSession string // payload session_id
 	CallerCwd     string
-	CallerAddress string // "uds:<path>" of the caller, "" when unknown
-	AgentSock     string // the caller's SSH_AUTH_SOCK, for a spawn over SSH (PRD-35 P35-R13)
-	FromCLI       bool   // typed by a person (`rsap spawn`), not called by a model
+	CallerAddress string       // "uds:<path>" of the caller, "" when unknown
+	AgentSock     string       // the caller's SSH_AUTH_SOCK, for a spawn over SSH (PRD-35 P35-R13)
+	AllowSpawn    int          // levels the new session may start itself (PRD-29)
+	Tree          *entity.Tree // set by the daemon once it has admitted the spawn
+	FromCLI       bool         // typed by a person (`rsap spawn`), not called by a model
 }
 
 // SpawnResult is what the reply shows. Model and Agent are read back from the session's
@@ -173,6 +175,10 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		return deny(errorText(&Error{Code: "remote_unavailable",
 			Msg: "RemoteClaudeSession is not available in this RSAP version; use LocalClaudeSession to run a session on this machine"})), decError
 	}
+	self, known := h.caller(ctx, p)
+	if err := mayStart(self, known, p); err != nil {
+		return deny(errorText(err)), decError
+	}
 	if h.Spawner == nil {
 		return deny(errorText(&Error{Code: CodeNotConfigured, Msg: "the RSAP daemon has no spawner"})), decError
 	}
@@ -190,16 +196,15 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		Model: c.Model, Mode: c.Mode, Agent: c.Agent, Cwd: c.Cwd, Task: c.Task, Title: c.Title,
 		Wait: c.Wait, MinRAM: c.MinRAM, MinDisk: c.MinDisk, Tags: c.Tags, Exclude: c.Exclude,
 		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd, AgentSock: agentSock(ctx),
+		AllowSpawn: c.AllowSpawn,
 	}
 	caller := ""
-	if h.Session != nil && p.SessionID != "" {
-		if e, ok := h.Session(p.SessionID); ok {
-			req.Parent = e.ID
-			caller = ident(e)
-			if h.PeerPath != nil {
-				if sock := h.PeerPath(e); sock != "" {
-					req.CallerAddress = "uds:" + sock
-				}
+	if known {
+		req.Parent = self.ID
+		caller = ident(self)
+		if h.PeerPath != nil {
+			if sock := h.PeerPath(self); sock != "" {
+				req.CallerAddress = "uds:" + sock
 			}
 		}
 	}
@@ -209,6 +214,35 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		return deny(errorText(err)), decError
 	}
 	return deny(resultText(kind, res)), decDeny
+}
+
+// caller finds the session that makes the call. One that has just been started may be ahead of its own registration.
+func (h *Handler) caller(ctx context.Context, p Payload) (e entity.Entity, ok bool) {
+	if h.Session == nil || p.SessionID == "" {
+		return e, false
+	}
+	for end := time.Now().Add(registrationWait); ; {
+		if e, ok = h.Session(p.SessionID); ok || p.SpawnDepth == "" || time.Now().After(end) || ctx.Err() != nil {
+			return e, ok
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+const registrationWait = 5 * time.Second
+
+// mayStart refuses calls from sessions that RSAP started without spawn rights (D24, D33). It goes by the daemon's own
+// record of the session. The environment cannot decide this: Claude Code's background service hands its own to every
+// session it runs. It only tells a session of ours that has no record yet from one that is not ours.
+func mayStart(self entity.Entity, known bool, p Payload) error {
+	switch {
+	case known && self.Spawned() && self.Grant <= 0:
+		return errf(CodeDepth, "this session was itself started by RSAP, without the right to start others. "+
+			"Do the work here, or ask the session that started you to start one (it can grant the right with --allow-spawn)")
+	case !known && p.SpawnDepth != "":
+		return errf(CodeCallerUnknown, "RSAP has no record of this session yet; try again in a few seconds")
+	}
+	return nil
 }
 
 // ReplyNote is appended to the task of every session the hook starts. A spawned session runs with

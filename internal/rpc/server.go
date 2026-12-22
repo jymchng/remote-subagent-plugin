@@ -87,6 +87,9 @@ type ServerConfig struct {
 	Trust func(dir string) error
 	// Tracer records spawn_start and spawn_done for spawns served here (PRD-18). nil = none.
 	Tracer *obs.Tracer
+	// Admit places a session in its caller's spawn tree or refuses it (PRD-29). done must be called when the spawn is
+	// over. nil = every session is a plain one.
+	Admit func(ctx context.Context, req meshproto.SpawnRequest) (t entity.Tree, done func(started bool), err error)
 }
 
 // Server handles the RPC kinds on the machine that hosts the sessions.
@@ -175,9 +178,18 @@ func (s *Server) handleSpawn(ctx context.Context, body []byte) ([]byte, error) {
 		return nil, err
 	}
 
+	var tree entity.Tree
+	if s.cfg.Admit != nil {
+		t, done, err := s.cfg.Admit(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		tree = t
+		defer func() { done(false) }()
+	}
 	res, err := s.cfg.Spawner.Spawn(ctx, spawn.Request{
 		Label: entity.LabelRemote, Alias: alias, Prompt: req.Prompt, Model: req.Model,
-		Mode: req.Mode, Agent: req.Agent, Cwd: cwd, Parent: req.Parent, Wait: wait,
+		Mode: req.Mode, Agent: req.Agent, Cwd: cwd, Parent: req.Parent, Wait: wait, Tree: tree,
 	})
 	if err != nil {
 		return nil, fromSpawn(err)

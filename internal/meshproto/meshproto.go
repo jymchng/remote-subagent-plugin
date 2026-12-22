@@ -162,6 +162,9 @@ type SpawnRequest struct {
 	WaitMS int64     `json:"wait_ms,omitempty"`
 	Parent entity.ID `json:"parent,omitempty"` // the caller's entity, as the caller's machine knows it
 	Caller string    `json:"caller,omitempty"` // caller machine name
+	// PRD-29. The receiver checks both against its own copy of the caller's registry entry.
+	AllowSpawn int  `json:"allow_spawn,omitempty"` // levels the new session may start
+	Nested     bool `json:"nested,omitempty"`      // the caller was itself started by RSAP
 }
 
 // SpawnResponse mirrors spawn.Result for a session on the receiver. Entity is the registered

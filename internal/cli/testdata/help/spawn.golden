@@ -1,10 +1,12 @@
-usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR] [--wait SECONDS] [--json] "<prompt>"
+usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--json] "<prompt>"
        rsap spawn remote --machine NAME|auto|ssh:NAME|ssh://[USER@]HOST[:PORT] [--min-ram N] [--min-disk N] [--tag T] [--exclude M] [same flags] "<prompt>"
 
 Start a [LOCAL] background session on this machine, or a [REMOTE] one on a machine of the
 mesh (auto: the one with the most free resources that matches; ssh: a registered SSH host,
 or any host by address, see `rsap ssh`). Waits --wait seconds (default 20, 0: not at all)
-for the first reply.
+for the first reply. --allow-spawn N lets the session start sessions itself, N levels deep
+(default 0: it cannot), within spawn.max_depth, spawn.max_tree and spawn.max_tree_total. The
+same limits hold when a session runs this command.
 
 exit codes:
   0  ok

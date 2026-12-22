@@ -46,7 +46,7 @@ func exitForCode(code string) int {
 		return ExitTimeout
 	case "not_found", "unknown_session":
 		return ExitNotFound
-	case "not_trusted", "foreground_session", "not_stoppable":
+	case "not_trusted", "depth_exceeded", "tree_budget", "foreground_session", "not_stoppable":
 		return ExitAuth
 	}
 	return ExitGeneric
@@ -87,6 +87,7 @@ func cmdSpawn(args []string, stdout, stderr io.Writer) int {
 	agent := fs.String("agent", "", "agent type, saved with the session")
 	cwd := fs.String("cwd", "", "working directory (default the daemon's work dir)")
 	wait := fs.Float64("wait", 20, "seconds to wait for the first reply; 0 returns at once")
+	allow := fs.Int("allow-spawn", 0, "let the session start sessions itself, this many levels deep")
 	machine := fs.String("machine", "", "not allowed for local sessions")
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	pos, err := parseInterspersed(fs, args)
@@ -119,6 +120,7 @@ func cmdSpawn(args []string, stdout, stderr io.Writer) int {
 	req := map[string]any{
 		"op": "spawn", "prompt": strings.Join(pos, " "), "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait,
+		"allow_spawn": *allow, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
 	}
 	var r daemon.SpawnReply
 	if err := adminRPCTimeout(req, &r, time.Duration(*wait*float64(time.Second))+120*time.Second); err != nil {
@@ -178,21 +180,77 @@ var isTerminal = func(r io.Reader) bool {
 }
 
 // cmdStop is `rsap stop <addr> [--yes]` (PRD-16 P16-R1, R10, PRD-11 P11-R8).
+// stopTree is `rsap stop --tree` (P29-R5).
+func stopTree(addr string, yes, asJSON bool, stdin io.Reader, stdout, stderr io.Writer) int {
+	op := func(dry bool) (r daemon.StopReply, code int) {
+		if err := adminRPCTimeout(map[string]any{"op": "stop", "to": addr, "tree": true, "dry_run": dry}, &r, 5*time.Minute); err != nil {
+			if !running() {
+				return r, notRunning("stop", stderr)
+			}
+			fmt.Fprintln(stderr, "rsap stop:", err)
+			return r, ExitGeneric
+		}
+		if r.Code != "" {
+			if !asJSON {
+				for _, s := range r.Tree {
+					if s.Error != "" {
+						fmt.Fprintf(stderr, "  %s (%s): [%s] %s\n", s.ID, s.Alias, s.Code, s.Error)
+					}
+				}
+			}
+			return r, opFail("stop", asJSON, stdout, stderr, r, daemon.OpError{Code: r.Code, Error: r.Error})
+		}
+		return r, ExitOK
+	}
+	r, code := op(true)
+	if code != ExitOK {
+		return code
+	}
+	if len(r.Tree) > 0 {
+		var names []string
+		for _, s := range r.Tree {
+			names = append(names, s.ID+" ("+s.Alias+")")
+		}
+		what := fmt.Sprintf("stopping %d session(s): %s", len(names), strings.Join(names, ", "))
+		if code := confirm(yes, stdin, stderr, "stop --tree", what, "Stop "+strings.Join(names, ", ")+"?"); code != ExitOK {
+			return code
+		}
+		if r, code = op(false); code != ExitOK {
+			return code
+		}
+	}
+	if asJSON {
+		printJSON(stdout, r)
+		return ExitOK
+	}
+	for _, s := range r.Tree {
+		fmt.Fprintf(stdout, "stopped %s (%s)\n", s.ID, s.Alias)
+	}
+	if len(r.Tree) == 0 {
+		fmt.Fprintf(stdout, "nothing runs in the tree of %s\n", r.ID)
+	}
+	return ExitOK
+}
+
 func cmdStop(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("stop", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	yes := fs.Bool("yes", false, "do not ask for confirmation")
 	fs.BoolVar(yes, "y", false, "same as --yes")
 	asJSON := fs.Bool("json", false, "machine-readable output")
+	tree := fs.Bool("tree", false, "also stop every session below it")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return ExitUsage
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(stderr, "usage: rsap stop <addr> [--yes] [--json]")
+		fmt.Fprintln(stderr, "usage: rsap stop [--tree] <addr> [--yes] [--json]")
 		return ExitUsage
 	}
 	addr := pos[0]
+	if *tree {
+		return stopTree(addr, *yes, *asJSON, stdin, stdout, stderr)
+	}
 	report := func(r daemon.StopReply, exit int) int {
 		if *asJSON {
 			printJSON(stdout, r)

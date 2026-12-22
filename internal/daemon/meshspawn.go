@@ -137,14 +137,14 @@ func (d *Daemon) candidates() []rpc.Candidate {
 }
 
 // autoCandidates are candidates without, for `--machine auto`, those that asked not to be chosen.
-func (d *Daemon) autoCandidates(prefer string) []rpc.Candidate {
+func (d *Daemon) autoCandidates(prefer string, allowSpawn int) []rpc.Candidate {
 	all := d.candidates()
 	if prefer != "" {
 		return all
 	}
 	return slices.DeleteFunc(all, func(c rpc.Candidate) bool {
 		e, ok := d.invFor(c.Machine)
-		return ok && e.Rec.NoAuto
+		return ok && e.Rec.NoAuto || allowSpawn > 0 && d.Mesh != nil && d.Mesh.SponsorOf(c.Machine) != "" // no plugin on SSH hosts
 	})
 }
 
@@ -236,12 +236,12 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	// now. This is what makes a spawn right after a link comes up work.
 	d.ensureInventory(ctx, prefer)
 	req := rpc.PlaceRequest{MinRAM: uint64(r.MinRAM), MinDisk: uint64(r.MinDisk), Tags: r.Tags, Exclude: r.Exclude, Prefer: prefer}
-	chosen, reason, err := rpc.Place(d.autoCandidates(prefer), req)
-	if err != nil && prefer == "" {
+	chosen, reason, err := rpc.Place(d.autoCandidates(prefer, r.AllowSpawn), req)
+	if err != nil && prefer == "" && r.AllowSpawn == 0 {
 		if name, how := d.coldAuto(ctx, r.AgentSock, r.Exclude); name != "" {
 			d.ensureInventory(ctx, name)
 			var again error
-			if chosen, reason, again = rpc.Place(d.autoCandidates(prefer), req); again == nil {
+			if chosen, reason, again = rpc.Place(d.autoCandidates(prefer, r.AllowSpawn), req); again == nil {
 				err, via = nil, how
 			}
 		}
@@ -285,8 +285,12 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	resp, err := d.RPCClient.Spawn(obs.WithTrace(ctx, trace), chosen.Machine, meshproto.SpawnRequest{
 		Alias: r.Alias, Prompt: r.Task, Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
 		WaitMS: r.Wait.Milliseconds(), Parent: r.Parent, Caller: d.cfg.Machine,
+		AllowSpawn: r.AllowSpawn, Nested: r.Tree != nil && r.Tree.Depth > 1,
 	})
 	done := obs.Event{Name: obs.SpanSpawnDone, TraceID: trace, Peer: chosen.Machine, Result: "ok", Entity: string(resp.Entity.ID)}
+	if r.Tree != nil {
+		done.Root, done.Depth = treeRoot(*r.Tree, resp.Entity.ID), treeDepth(*r.Tree)
+	}
 	if err != nil {
 		done.Result = "error"
 		var ce interface{ ErrorCode() string }
@@ -312,7 +316,11 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	if err := d.Registry.Put(resp.Entity); err != nil && !errors.Is(err, registry.ErrAliasTaken) {
 		d.log.Warn("registering remote session", "err", err)
 	}
-	return withVia(d.remoteResult(chosen.Machine, reason, resp, "")), nil
+	note := ""
+	if r.AllowSpawn > 0 && resp.Entity.Grant == 0 {
+		note = "the session cannot start others: rsap on " + chosen.Machine + " is too old for --allow-spawn"
+	}
+	return withVia(d.remoteResult(chosen.Machine, reason, resp, note)), nil
 }
 
 func (d *Daemon) remoteResult(machine string, reason rpc.Reason, resp meshproto.SpawnResponse, note string) hook.SpawnResult {

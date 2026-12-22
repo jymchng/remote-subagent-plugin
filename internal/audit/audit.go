@@ -81,6 +81,8 @@ type Event struct {
 	Model        string    `json:"model,omitempty"`
 	Agent        string    `json:"agent,omitempty"`
 	Transport    string    `json:"transport,omitempty"` // "ssh": a spawn on an SSH guest
+	Root         string    `json:"root,omitempty"`      // spawn: the session at the top of a nested tree (PRD-29)
+	Depth        int       `json:"depth,omitempty"`     // spawn: steps below it
 	Serials      []string  `json:"serials,omitempty"`   // certificate serials (revoke, join, renew)
 	Count        int       `json:"count,omitempty"`     // token uses, list sizes
 	Version      int64     `json:"version,omitempty"`   // revocation list version

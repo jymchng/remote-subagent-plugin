@@ -26,6 +26,7 @@ jobs:
         run: |
           shellcheck -S warning scripts/*.sh tools/*.sh tests/install_test.sh tests/launcher_test.sh tests/readme_test.sh tests/pii_test.sh tests/release_notes_test.sh tests/w3_e2e.sh tests/w8_reach_e2e.sh tests/ssh_e2e.sh
           shellcheck -S warning -s sh internal/sshhost/script.sh
+          shellcheck -S warning tests/nested_e2e.sh
           bash tests/install_test.sh
           bash tests/launcher_test.sh
           bash tests/readme_test.sh
@@ -34,6 +35,7 @@ jobs:
           bash tests/w3_e2e.sh
           bash tests/w8_reach_e2e.sh
           bash tests/ssh_e2e.sh
+          bash tests/nested_e2e.sh
       - name: staticcheck
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@latest
