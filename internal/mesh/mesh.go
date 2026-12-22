@@ -69,6 +69,12 @@ type Config struct {
 	Local    Local
 	Logger   *slog.Logger
 
+	// Ready is closed once this machine knows its own sessions (the first reconcile and discovery
+	// scan are done). Links come up before that, so until then "unknown destination" is answered as
+	// transient, because the origin drops a message on a final answer, and the incomplete entity
+	// set is not announced, because peers would forget the sessions missing from it. nil: ready.
+	Ready <-chan struct{}
+
 	// Peers are dialled and kept up (Maintain). Peers that dial US need no entry here.
 	Peers []Peer
 
@@ -542,9 +548,22 @@ func (m *Mesh) ownFrame() meshproto.Registry {
 	return reg
 }
 
+// ready reports whether this machine knows its own sessions (Config.Ready).
+func (m *Mesh) ready() bool {
+	if m.cfg.Ready == nil {
+		return true
+	}
+	select {
+	case <-m.cfg.Ready:
+		return true
+	default:
+		return false
+	}
+}
+
 func (m *Mesh) sendRegistry(c *link.Conn) {
-	if m.swim.frozen.Load() {
-		return // tests: a hung daemon announces nothing
+	if m.swim.frozen.Load() || !m.ready() {
+		return // not ready: watchRegistry announces as soon as we are. frozen: tests, a hung daemon
 	}
 	m.sendFrame(c, m.ownFrame())
 }
@@ -616,10 +635,14 @@ func (m *Mesh) watchRegistry(ctx context.Context) {
 	dirty := false
 	flush := time.NewTimer(time.Hour)
 	flush.Stop()
+	ready := m.cfg.Ready // nil blocks for ever: a mesh without Ready announced at link up
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-ready:
+			ready = nil
+			m.broadcastRegistry()
 		case e, ok := <-ev:
 			if !ok {
 				return

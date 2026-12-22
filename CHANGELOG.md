@@ -11,6 +11,18 @@ All notable changes to RSAP are recorded here. Format:
   policies, session inspection, an MCP interface, nested spawning (revises D24, needs the owner's agreement),
   fan-out and groups, placement v2, outbound-only and SSH reachability, macOS sessions, environment and secrets.
   Documentation only; no code changes.
+- Proposed PRD-35 (`prds/35-ssh-spawn.md`): spawn sessions over SSH on machines with no RSAP set up. Documentation
+  only.
+
+### Changed
+- Decisions: SSH guests are agreed (D32) and nested spawning within limits replaces "no recursive spawning" (D33,
+  revising D24). Neither is built yet.
+
+### Fixed
+- Messages acknowledged to the sender could be lost when the receiving machine's daemon was killed and restarted:
+  its links came up before it had found its own sessions, and it answered "unknown destination" for them, which
+  is final. Until its first scan is done it now answers that the message must wait, and does not announce its
+  incomplete session list to the mesh.
 
 ## [2.6.1] - 2026-12-19
 

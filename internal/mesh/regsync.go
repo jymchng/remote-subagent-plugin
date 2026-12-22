@@ -50,7 +50,11 @@ type regSync struct {
 // entities for.
 func (m *Mesh) digestBody() []byte {
 	d := m.cfg.Registry.Digests()
-	d[m.cfg.Machine] = registry.DigestOf(m.ownEntities())
+	if m.ready() { // else our own set is incomplete: say nothing about it
+		d[m.cfg.Machine] = registry.DigestOf(m.ownEntities())
+	} else {
+		delete(d, m.cfg.Machine)
+	}
 	b, _ := json.Marshal(meshproto.RegDigest{Machine: m.cfg.Machine, Digests: d})
 	return b
 }
@@ -153,7 +157,7 @@ func (m *Mesh) handleRegPull(peer string, c *link.Conn) link.Handler {
 		for _, mach := range p.Machines {
 			switch {
 			case mach == m.cfg.Machine:
-				if m.swim.frozen.Load() {
+				if m.swim.frozen.Load() || !m.ready() {
 					continue
 				}
 				if r := m.ownFrame(); !m.sendPart(c, r, p.Have[mach]) {
