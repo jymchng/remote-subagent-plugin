@@ -14,7 +14,19 @@ All notable changes to RSAP are recorded here. Format:
 - Proposed PRD-35 (`prds/35-ssh-spawn.md`): spawn sessions over SSH on machines with no RSAP set up. Documentation
   only.
 
+- Paced delivery (PRD-23). A session is written to at most once per `delivery.interval` (default 1.2 s); messages that
+  arrive in between are merged into one, in order, each headed by its sender. Claude Code dropped most of a burst
+  before: of 200 messages sent at once, 51 arrived; now all 200 do. `delivery.interval = "0s"` turns it off.
+- `rsap msg <msg_id>` and `rsap msg --from <addr>`: whether a message is accepted, queued, written, seen (in the
+  session's transcript) or dropped, and why. `rsap send` prints the `msg_id` on stderr.
+- When a message is dropped, the session that sent it is told by a message from `@rsap`.
+- Settings `delivery.interval`, `delivery.max_batch_bytes`, `delivery.inbox_max` and `delivery.receipt_ttl`, all
+  reloadable. Metrics `rsap_inbox_depth`, `rsap_inbox_coalesced_total` and `rsap_msg_dropped_total`.
+
 ### Changed
+- With pacing on, every message ends with a comment that holds its `msg_id`, and `rsap send` to a session that was just
+  written to waits for its next slot.
+- Messages from `@rsap` now come from its own address instead of a generated one.
 - Decisions: SSH guests are agreed (D32) and nested spawning within limits replaces "no recursive spawning" (D33,
   revising D24). Neither is built yet.
 

@@ -58,6 +58,7 @@ call, so Claude Code labels it an error. No local subagent runs.
 | `rsap send <address> "<text>"` · `rsap stop\|resume <address>` | message · stop or restart a session |
 | `rsap machines --detail` · `rsap tail [<address>]` | each machine's resources · messages as they happen |
 | `rsap alias set\|rm\|ls` · `rsap resolve` · `rsap spool ls\|purge` | rename · look up an address · queued messages |
+| `rsap msg <msg_id>` · `rsap msg --from <address>` | what became of a message: queued, written, seen, dropped |
 | `rsap config show\|check\|reload` · `rsap completion bash\|zsh\|fish` | settings (`~/.rsap/config.toml`), their source, reload · shell completion |
 | `rsap status` · `rsap doctor` | health · self-checks (`--wire`, `--fix`) |
 | `rsap upgrade` | update to the latest release (checksum and signature checked; the daemon restarts) |
@@ -114,7 +115,8 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
   [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - Machine certificates last 90 days. Version 2.0.0 does not renew them, so a mesh made with it stops linking after 90
   days; later versions renew after 60 while the founder (the machine that made the mesh) is reachable.
-- Claude Code drops cross-session messages sent faster than about one per second, so a sender must pace itself.
+- Claude Code drops cross-session messages sent faster than about one per second, so RSAP writes to a session at most
+  every 1.2 s and merges what arrives in between into one message (`delivery.interval`).
 - No independent security review yet; the threat review in [prds/WAVE4-security.md](prds/WAVE4-security.md) was done
   by the project's own agents.
 
