@@ -41,7 +41,8 @@ choice the user made, and the PRDs follow it.
 ## Enhancement PRDs (proposed 2026-12-19)
 
 Written after a review of the shipped 2.6.1 code, for what the plugin cannot do yet. Each is `proposed` until it
-is scheduled; PRD-29 changes decision D24 and needs the owner's agreement first.
+is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12-22. Building now: 23, then 32
+and 35.
 
 | # | PRD | Subject | Depends on |
 |---|---|---|---|
@@ -51,7 +52,7 @@ is scheduled; PRD-29 changes decision D24 and needs the owner's agreement first.
 | 26 | [Lifecycle policies](26-session-lifecycle-policies.md) | `--timeout`, `--idle-stop`, `--max-turns`, per-machine cap, `rsap gc` | 24 |
 | 27 | [Session inspection](27-session-inspection.md) | `rsap peek`, `rsap log -f`, `rsap attach`, stuck detection | 24 |
 | 28 | [MCP interface](28-mcp-interface.md) | `rsap mcp`: typed tools for listing, results, waiting, inspection; usable by spawned sessions | 23, 24, 27 |
-| 29 | [Nested spawning](29-nested-spawning.md) | Spawned sessions spawn, bounded by depth and tree budgets (revises D24) | 24, 26 |
+| 29 | [Nested spawning](29-nested-spawning.md) | Spawned sessions spawn, bounded by depth and tree budgets (D33) | 24, 26 |
 | 30 | [Fan-out and groups](30-fan-out-and-groups.md) | `--count`, `--each`, `@group:<name>`, group wait and stop | 23, 24 |
 | 31 | [Placement v2](31-placement-v2.md) | GPU inventory, labels, queueing for capacity, affinity, `rsap place --dry-run` | 25 (affinity) |
 | 32 | [Reachability and tunnels](32-reachability-and-tunnels.md) | Outbound-only members, reach probes, SSH carrier for links and joins | |
@@ -61,7 +62,7 @@ is scheduled; PRD-29 changes decision D24 and needs the owner's agreement first.
 
 Suggested order: 23 and 24 first (they fix silent loss and give fan-in, and most others build on them), then 25
 and 26 (the largest gains in what remote sessions can do, and in what they cost), then 30, 27, 28, 31, 32, 34, 33,
-and 29 once D24 is revisited. PRD-35 (proposed 2026-12-20) needs D32 agreed first and reuses PRD-32's SSH carrier.
+and 29. PRD-35 reuses PRD-32's SSH carrier.
 
 Also: [`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in
 `v2.0.0-rc2` and what is still open).

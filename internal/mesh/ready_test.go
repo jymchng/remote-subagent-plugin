@@ -61,6 +61,9 @@ func TestIncompleteSessionListIsNotAnnounced(t *testing.T) {
 	if _, ok := a.reg.ByAlias("s1"); !ok {
 		t.Fatal("alpha forgot a session because beta announced an incomplete list")
 	}
+	if n := a.m.regsync.pulls.Load(); n != 0 {
+		t.Fatalf("beta's digest named its incomplete list: alpha asked for it %d times", n)
+	}
 	to, _ := entity.MakeID("beta", "bbbbbbbb")
 	from, _ := entity.MakeID("alpha", "aaaaaaaa")
 	if res, d := a.m.Send(to, from, line("m-gone", "x"), 0); res != ResultQueued {

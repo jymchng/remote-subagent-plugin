@@ -1,7 +1,7 @@
 # PRD-29: Nested spawning with depth and fan-out limits
 
-Status: proposed (2026-12-19). **Changes decision D24** ("no recursive spawning in v2"), so it needs the owner's
-agreement before it is built; until then D24 stands and this PRD is a design on file.
+Status: agreed (2026-12-22, D33), not built. It revises decision D24 ("no recursive spawning in v2"), whose
+behaviour stands until this is built.
 
 ## Summary
 
@@ -63,4 +63,4 @@ model.
 
 ## Open questions
 
-- Owner decision: adopt this PRD (revising D24) or keep D24. Proposed: adopt, with the defaults above.
+- None. The owner adopted this PRD on 2026-12-22 (D33), with the defaults above.

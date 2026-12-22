@@ -1,8 +1,7 @@
 # PRD-35: SSH spawn: sessions on machines that have no RSAP
 
-Status: proposed (2026-12-20). Builds on PRD-11 (spawner), PRD-13 (RemoteClaudeSession), PRD-22 (security), the
-SSH carrier of PRD-32 (P32-R4) and the relay (`mesh/relay.go`). Adds decision D32 (below), which needs the owner's
-agreement before it is scheduled.
+Status: agreed (2026-12-22, D32), not built. Builds on PRD-11 (spawner), PRD-13 (RemoteClaudeSession), PRD-22 (security), the
+SSH carrier of PRD-32 (P32-R4) and the relay (`mesh/relay.go`). Decision D32 (below) is agreed.
 
 ## Summary
 
@@ -29,7 +28,7 @@ claude ─hook─▶ rsap (sponsor) ══ TLS (pinned) inside ssh ══ rsap g
 - PRD-32 makes SSH a carrier between machines that are already members. It still needs the target installed and
   joined. This PRD removes that precondition.
 
-## Proposed decision
+## Decision
 
 - **D32. SSH guests.** A mesh member may host sessions on a machine reachable by SSH without that machine joining
   the mesh. The guest is not a mesh member: it holds no mesh certificate, talks only to its sponsor, and the
@@ -254,8 +253,6 @@ spawn(machine=gpu1, kind=ssh)
 
 ## Open questions
 
-- Whether a registered host should be usable by the whole mesh (proposed, by D15 and D27) or only by sessions on
-  its sponsor machine (`ssh.hosts.<name>.share = false` would add the first per-host restriction, against D27).
 - Whether a sponsor may install Claude Code on a target that lacks it (proposed: no; the error names the install
   command and the operator runs it).
 - Whether `~/.ssh/config` `Host` entries should be importable in bulk (`rsap ssh import`; proposed: yes, opt-in,

@@ -96,7 +96,7 @@ these. A change here needs the user's say-so.
 
 ## Round 6 (resolves the open questions in the first draft of the PRDs)
 
-- D24. **No recursive spawning in v2.** Only foreground sessions spawn. Spawned
+- D24. **No recursive spawning in v2** (revised by D33). Only foreground sessions spawn. Spawned
   background sessions keep `RSAP_DISABLE=1` for hooks, but can message anyone.
 - D25. **Control and broadcast entities are in v2:** `@rsap` (message it to get the live
   machine table), `@all` (every live session) and `@machine:<name>` (every session on one
@@ -119,3 +119,13 @@ these. A change here needs the user's say-so.
   installer, `rsap install-plugin`, `rsap upgrade|uninstall`. Waves 3 and 4 still follow. See `prds/PARITY.md`.
 - D31. **No v1, no migration** (user, 2026-12-09): nobody runs the Python version, so it, `rsap migrate`, the
   `setup-*.sh` shims and the old prompt syntax were deleted, and migration is no longer a criterion.
+
+## Round 8 (enhancements, after 2.6.1)
+
+- D32. **SSH guests** (user, 2026-12-22): a mesh member may host sessions on a machine reachable by SSH without
+  that machine joining the mesh (PRD-35). The guest holds no mesh certificate, talks only to its sponsor, and the
+  sponsor speaks for it. Trust comes from SSH plus a certificate pinned over that connection. A registered host is
+  usable by the whole mesh, in line with D15 and D27. Touches D8 (the sponsor-guest link is pinned TLS, not mesh
+  mTLS) and D4 (a guest depends on one sponsor).
+- D33. **Nested spawning, within limits** (user, 2026-12-22): revises D24. Spawned sessions may spawn when their own
+  spawn allowed it, up to the depth and tree budgets of PRD-29. Until PRD-29 is built, D24's behaviour stands.
