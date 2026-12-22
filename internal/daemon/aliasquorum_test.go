@@ -82,20 +82,22 @@ func TestAliasQuorumFallsBackWhenMembersAreAway(t *testing.T) {
 // refuse when the claimant and the other member grant.
 func TestAliasQuorumMajority(t *testing.T) {
 	a, b, g := threeDaemons(t)
+	// Only beta may know about "taken" at first. Without this, beta's frame could reach gamma before alpha asks, and gamma
+	// rightly refused too (release v2.8.0, run 51061441921).
+	for _, d := range []*Daemon{a, g} {
+		d.Mesh.DropRegistryFramesForTest(true)
+	}
 	// beta already holds "taken" for a live entity: its refusal is one of two members asked
 	held := entity.Entity{ID: "beta/00000009", Machine: "beta", Alias: "taken", Role: entity.RoleBG, Status: entity.StatusIdle}
 	if err := b.Registry.Put(held); err != nil {
 		t.Fatal(err)
 	}
-	// make alpha and gamma blind to it: only beta's own registry says so
-	for _, d := range []*Daemon{a, g} {
-		if e, ok := d.Registry.ByAlias("taken"); ok {
-			_ = d.Registry.Remove(e.ID)
-		}
-	}
 	// alpha asks: gamma grants, beta refuses -> alpha + gamma = 2 of 3, a majority, so it proceeds
 	if err := a.aliasQuorum(context.Background(), "taken", "alpha/00000002"); err != nil {
 		t.Fatalf("2 of 3 granted, expected success: %v", err)
+	}
+	for _, d := range []*Daemon{a, g} {
+		d.Mesh.DropRegistryFramesForTest(false)
 	}
 	// now gamma also refuses (it holds the alias too): 2 refusals of 2 asked -> alpha alone is not a majority
 	heldG := entity.Entity{ID: "gamma/00000009", Machine: "gamma", Alias: "taken", Role: entity.RoleBG, Status: entity.StatusIdle}
