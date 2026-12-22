@@ -71,6 +71,11 @@ call, so Claude Code labels it an error. No local subagent runs.
 | `rsap upgrade` | update to the latest release (checksum and signature checked; the daemon restarts) |
 | `rsap uninstall` | remove binary, service, plugin (`--purge` also deletes `~/.rsap`, the mesh identity) |
 
+**Sessions that start sessions.** A started session cannot start others unless you allow it: `--allow-spawn 1` makes it a
+coordinator with workers of its own, within limits on depth and number.
+
+**[docs/USAGE.md](docs/USAGE.md)** has the rest: every option of a spawn, nesting and its limits, SSH hosts, all settings.
+
 Plugin only, from a checkout: `claude --plugin-dir /path/to/remote-subagent-plugin` (needs `rsap` installed).
 
 ## Evidence
@@ -115,15 +120,15 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
   are not; Windows is not supported.
 - Every machine links to every other, which suits a handful of machines. Messages, registry updates and spawn/stop
   calls can go through up to two other machines when there is no direct link. Any mesh member is trusted.
-- Performance, measured on a 4-vCPU Codespace: delivery between two machines is one message at a time, so
-  aggregate throughput is about 1,600 msg/s across 5 machines (target 100,000) and p99 latency reaches about
-  0.8 s under load (target 10 ms over RTT); an idle daemon with 5,000 local sessions uses 12% CPU. A 50-machine
-  mesh has not been shown. Spool, link, lookup, spawn and convergence targets are met. Details:
-  [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+- Performance, measured on a 4-vCPU Codespace: about 10,000 msg/s across 5 machines (target 100,000), p99 latency 41 ms at
+  light load (target 10 ms over RTT), and 2.9% CPU for an idle daemon with 10,000 sessions (target 1%). 25 machines have
+  been shown, not 50. Details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - Machine certificates last 90 days. Version 2.0.0 does not renew them, so a mesh made with it stops linking after 90
   days; later versions renew after 60 while the founder (the machine that made the mesh) is reachable.
 - Claude Code drops cross-session messages sent faster than about one per second, so RSAP writes to a session at most
   every 1.2 s and merges what arrives in between into one message (`delivery.interval`).
+- Tested with Claude Code 2.1.332 to 2.1.352; `rsap doctor` warns outside that range. Nested spawning across two machines has
+  been tested only with a stand-in for Claude Code.
 - No independent security review yet; the threat review in [prds/WAVE4-security.md](prds/WAVE4-security.md) was done
   by the project's own agents.
 

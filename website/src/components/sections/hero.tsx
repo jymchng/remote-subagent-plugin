@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { CommandLine } from "@/components/command-line";
 import { MeshDiagram } from "@/components/mesh-diagram";
 import { installOne } from "@/lib/site-data";
+import { SITE } from "@/lib/site";
 
 const stats = [
   { value: "1", label: "static Go binary per machine" },
@@ -38,7 +39,7 @@ export function Hero() {
               variant="outline"
               className="rounded-full border-border bg-secondary/40 px-2.5 py-1 font-mono text-[11px] font-normal text-muted-foreground"
             >
-              v2.0.0
+              v{SITE.version}
             </Badge>
             <Badge
               variant="outline"
