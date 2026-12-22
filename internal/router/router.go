@@ -69,6 +69,7 @@ const (
 	Queued Code = "queued"
 
 	// Extensions to the PRD list.
+	Waiting   Code = "waiting"   // Observe only: in the recipient's inbox (paced delivery, inbox.go)
 	Malformed Code = "malformed" // the line is not a cross-session line with a from
 	Partial   Code = "partial"   // a broadcast where some but not all recipients delivered
 )
@@ -97,6 +98,8 @@ type Envelope struct {
 	// path on the OTHER machine and could collide with a local session's socket. If the ID is not
 	// in the registry the router falls back to the from-path logic.
 	Sender entity.ID
+	// Group, when set, keeps the messages submitted with it in order across a failure (see Group).
+	Group *Group
 }
 
 // MaxHops is the number of router hops after which a message is dropped (P08-R9).
@@ -137,7 +140,12 @@ type Config struct {
 	// sender entity and the hop count, and returns the result to report: normally Queued (the
 	// message is in the durable spool), or UnknownDestination / Busy. nil means such entities are
 	// Unreachable, as in W1.
-	Remote func(to, sender entity.Entity, line []byte, hops int) (Code, string)
+	// msgID is the line's msg_id, or the one the router gave it.
+	Remote func(to, sender entity.Entity, line []byte, hops int, msgID string) (Code, string)
+	// Observe, when set, is told what became of every message a session or the CLI on THIS machine sent
+	// (one from another machine is observed there), once per recipient. Waiting means it is in the
+	// recipient's inbox and another call follows. line is only valid during the call.
+	Observe func(sender entity.Entity, line []byte, res Result)
 	// Control answers a line sent to @rsap (PRD-03 P03-R4a, PRD-14 P14-R10): it returns the live
 	// machine table, which the router sends back to the sender as a cross-session message from
 	// ControlSocket (the path of the @rsap peer socket, so a reply to it lands here again). nil
@@ -180,6 +188,8 @@ type Router struct {
 	wg     sync.WaitGroup
 	shards []*shard
 	st     counters
+	pace   atomic.Pointer[Pacing]
+	inbox  inboxes
 
 	rl rateLimiter
 
@@ -234,6 +244,8 @@ func New(cfg Config) *Router {
 	r := &Router{cfg: cfg, ctx: ctx, cancel: cancel, quit: make(chan struct{}),
 		idx: map[string]entity.ID{}, ext: map[entity.ID]time.Time{}}
 	r.rl.init(cfg.Rate, cfg.Burst, cfg.Now)
+	r.inbox.r = r
+	r.SetPacing(Pacing{})
 	r.shards = make([]*shard, cfg.Shards)
 	for i := range r.shards {
 		s := &shard{r: r, ch: make(chan *job, cfg.QueueDepth), done: make(chan *wakeState), waking: map[entity.ID]*wakeState{}}
@@ -251,6 +263,7 @@ func New(cfg Config) *Router {
 func (r *Router) Close() {
 	r.once.Do(func() {
 		r.closed.Store(true)
+		r.inbox.close()
 		close(r.quit)
 		r.cancel()
 		r.wg.Wait()
@@ -322,6 +335,12 @@ func (r *Router) SubmitEnv(ctx context.Context, dest string, line []byte, env En
 	ch := make(chan []byte, 1)
 	r.submit(ctx, dest, line, env, false, func(res Result) { ch <- r.encode(res) })
 	return ch
+}
+
+// SubmitFunc is Submit with a callback instead of a channel. done is called exactly once, possibly
+// before SubmitFunc returns, and must not block. The line may be reused once SubmitFunc returns.
+func (r *Router) SubmitFunc(ctx context.Context, dest string, line []byte, env Envelope, done func(Result)) {
+	r.submit(ctx, dest, line, env, false, done)
 }
 
 func (r *Router) encode(res Result) []byte {
@@ -453,6 +472,38 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 		return
 	}
 	targets, bcast, code, detail := r.resolve(dest, sender)
+	key := ""
+	var queued func(entity.ID) func()
+	if env.Sender != "" {
+		key = string(sender.ID) + " " + base.MsgID
+	} else if r.cfg.Observe != nil {
+		// line belongs to the caller again once submit returns, but a paced or woken delivery ends
+		// later, so those are reported with a copy.
+		kept := line
+		if r.Paced() || r.cfg.Waker != nil {
+			kept = append([]byte(nil), line...)
+		}
+		queued = func(id entity.ID) func() {
+			return func() {
+				res := withTo(base, id)
+				res.Result = Waiting
+				r.cfg.Observe(sender, kept, res)
+			}
+		}
+		if !bcast {
+			answer, to := done, dest
+			done = func(res Result) {
+				if res.To == "" {
+					res.To = to
+				}
+				r.cfg.Observe(sender, kept, res)
+				answer(res)
+			}
+		}
+	}
+	if queued == nil {
+		queued = func(entity.ID) func() { return nil }
+	}
 	if code != "" {
 		r.reject(done, base, code, detail)
 		return
@@ -464,7 +515,7 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	if !bcast && r.isRemote(targets[0]) && r.cfg.Remote != nil {
 		// Another machine owns the destination: hand the ORIGINAL line to the mesh, which spools
 		// it durably and delivers it in order. That machine's router rewrites `from`.
-		c, d := r.cfg.Remote(targets[0], sender, line, base.Hops)
+		c, d := r.cfg.Remote(targets[0], sender, line, base.Hops, base.MsgID)
 		r.reject(done, withTo(base, targets[0].ID), c, d)
 		return
 	}
@@ -478,22 +529,27 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	out := append(sc.RewriteFrom("uds:"+peer, displayFrom(sender)), '\n')
 
 	if !bcast {
-		r.dispatch(ctx, targets[0], out, base, inline, done)
+		r.dispatch(ctx, targets[0], out, base, inline, key, env.Group, queued(targets[0].ID), done)
 		return
 	}
 	r.st.broadcasts.Add(1)
 	col := &collector{r: r, base: base, left: len(targets), total: len(targets), done: done}
+	child := col.child
+	if env.Sender == "" && r.cfg.Observe != nil {
+		kept := append([]byte(nil), line...)
+		child = func(res Result) { r.cfg.Observe(sender, kept, res); col.child(res) }
+	}
 	for _, e := range targets {
 		if !r.rl.take(sender.ID, 1) { // one token per recipient
-			r.reject(col.child, withTo(base, e.ID), Busy, "sender rate limit")
+			r.reject(child, withTo(base, e.ID), Busy, "sender rate limit")
 			continue
 		}
 		if r.isRemote(e) && r.cfg.Remote != nil {
-			c, d := r.cfg.Remote(e, sender, line, base.Hops)
-			r.reject(col.child, withTo(base, e.ID), c, d)
+			c, d := r.cfg.Remote(e, sender, line, base.Hops, base.MsgID)
+			r.reject(child, withTo(base, e.ID), c, d)
 			continue
 		}
-		r.dispatch(ctx, e, out, base, false, col.child)
+		r.dispatch(ctx, e, out, base, false, key, nil, queued(e.ID), child)
 	}
 }
 
@@ -514,7 +570,7 @@ func (r *Router) replyControl(ctx context.Context, sender entity.Entity, base Re
 		r.cfg.Control(ctx) + "</cross-session-message>")
 	out := []byte(`{"msgV":1,"msg_id":"` + wire.NewMsgID() + `","type":"user","priority":"next","from":"uds:` +
 		r.cfg.ControlSocket + `","message":{"role":"user","content":` + string(bytes.TrimSpace(buf.Bytes())) + "}}\n")
-	r.dispatch(ctx, sender, out, base, false, done)
+	r.dispatch(ctx, sender, out, base, false, "", nil, nil, done)
 }
 
 func (r *Router) isRemote(e entity.Entity) bool { return e.Machine != "" && e.Machine != r.cfg.Machine }
@@ -531,7 +587,17 @@ func displayFrom(e entity.Entity) string {
 	return string(e.ID)
 }
 
-// dispatch hands one rewritten line to the shard that owns the destination.
+// dispatch delivers one rewritten line: through the destination's inbox when delivery is paced
+// (inbox.go), else at once.
+func (r *Router) dispatch(ctx context.Context, e entity.Entity, wire []byte, base Result, inline bool, key string, g *Group, queued func(), done func(Result)) {
+	if !r.isRemote(e) && (r.Paced() || r.inbox.active.Load() > 0) {
+		r.inbox.offer(ctx, e, wire, base, inline, key, g, queued, done)
+		return
+	}
+	r.dispatchNow(ctx, e, wire, base, inline, done)
+}
+
+// dispatchNow hands one rewritten line to the shard that owns the destination.
 //
 // inline (Handle only) lets the caller's goroutine do the delivery itself when the shard has
 // nothing pending: pending counts jobs that were accepted for the shard and have not been
@@ -540,7 +606,7 @@ func displayFrom(e entity.Entity) string {
 // earlier and is still waiting for its answer always sees pending > 0 and goes through the
 // shard, so per-sender order is kept. Anything the inline path cannot finish by itself (a
 // stopped destination, a refused connection: both lead to a wake) is handed to the shard.
-func (r *Router) dispatch(ctx context.Context, e entity.Entity, wire []byte, base Result, inline bool, done func(Result)) {
+func (r *Router) dispatchNow(ctx context.Context, e entity.Entity, wire []byte, base Result, inline bool, done func(Result)) {
 	if e.Machine != "" && e.Machine != r.cfg.Machine {
 		r.reject(done, withTo(base, e.ID), Unreachable, "entity is on machine "+e.Machine+"; inter-machine relay is not in W1")
 		return
