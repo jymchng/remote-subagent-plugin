@@ -15,6 +15,7 @@ import (
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/mesh"
+	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 	"github.com/jymchng/remote-subagent-plugin/internal/pki"
 	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
@@ -134,6 +135,9 @@ func (d *Daemon) buildMesh() error {
 		Trust:     d.trustDir,
 		Tracer:    d.tracer,
 		Admit:     d.admitRemote,
+		Watch: func(id entity.ID, r meshproto.SpawnRequest, replied bool) bool {
+			return d.watchSpawn(id, r.Parent, r.Notify, replied)
+		},
 	})
 	cfg := mesh.Config{
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",

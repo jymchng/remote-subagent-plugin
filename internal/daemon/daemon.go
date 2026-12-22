@@ -154,6 +154,7 @@ type Daemon struct {
 	joins    joinState       // joins taken for, or through, another machine (joinat.go)
 	guests   *guests         // SSH hosts this machine can start guests on (guests.go)
 	receipts *receipts       // what became of the messages sent here (receipts.go)
+	notify   *notifier       // sessions whose parent waits to hear from them (results.go)
 
 	settled chan struct{} // closed after the first reconcile and discovery scan (Start)
 
@@ -205,6 +206,7 @@ func New(cfg Config) (*Daemon, error) {
 		d.applyWeights(cfg.Settings) // only a daemon started from config (rsap serve): weights are process-wide
 	}
 	d.initObs()
+	d.notify = newNotifier(d)
 	d.Registry.OnAliasRenamed = func(e entity.Entity, old string) { d.aliasRenamed(e, old) }
 
 	sc := spawn.Config{
@@ -223,6 +225,7 @@ func New(cfg Config) (*Daemon, error) {
 		}
 	}
 	sc.GrantSettings = d.grantSettings
+	sc.OnStop = d.notify.stopped
 	if cfg.Guest != nil {
 		sc.Transport = "ssh"
 	}
@@ -341,6 +344,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.log.Warn("registry state not restored", "err", err)
 	}
 	phase("registry_load")
+	d.notify.load()
 	d.stopSave = d.Registry.AutoSave(d.cfg.RegistryFile(), 500*time.Millisecond, func(err error) { d.log.Warn("registry save failed", "err", err) })
 	// Reconcile with `claude agents` and the first discovery scan read every session file and
 	// probe every session: at 5,000 sessions that is most of a second, and `claude agents`
@@ -579,7 +583,7 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	res, err := a.d.Spawner.Spawn(ctx, spawn.Request{
 		Label: entity.LabelLocal, Alias: r.Alias, Prompt: r.Task,
 		Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
-		Parent: r.Parent, Wait: r.Wait, Tree: *r.Tree,
+		Parent: r.Parent, Wait: r.Wait, Tree: *r.Tree, Worktree: r.Worktree,
 	})
 	if err != nil {
 		code := string(spawn.CodeOf(err))
@@ -595,6 +599,10 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	out := hook.SpawnResult{
 		Label: res.Label, Machine: a.d.cfg.Machine, Alias: res.Alias, ID: res.ID,
 		Model: res.Model, Agent: res.Agent, FirstReply: res.FirstReply, Status: entity.StatusIdle,
+		WillTell: a.d.watchSpawn(res.ID, r.Parent, r.Notify, res.FirstReply != ""), Branch: res.Branch,
+	}
+	if res.Branch != "" {
+		out.Cwd = res.Cwd
 	}
 	if e, ok := a.d.Registry.Get(res.ID); ok {
 		a.d.Peers.Ensure(*e) // the reply names the socket: it must exist before the model reads it

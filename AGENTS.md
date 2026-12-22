@@ -45,12 +45,12 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `wire` | Claude Code cross-session message lines (parse, rewrite `from`) |
 | `router`, `peers` | sharded delivery behind a paced inbox per session (`inbox.go`); one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
-| `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `@x /kill` |
+| `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `/wait`, `@x /kill`, `@x /result` |
 | `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA, one-time join tokens and the signed revocation list, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery, gossip membership and SWIM (`mesh/gossip.go`, `mesh/swim.go`), relay through other machines (`mesh/relay.go`, `regrelay.go`, `relayrpc.go`), digest anti-entropy (`mesh/regsync.go`), certificate renewal (`pki/renew.go`, `mesh/certrenew.go`), outbound-only machines and reach probes (`mesh/reach.go`) |
 | `sshconn` | a mesh link's bytes through the system's `ssh` (`ssh://` addresses, only ever from local configuration) |
 | `sshhost`, `guest` | sessions on SSH hosts that are not in the mesh (PRD-35): host table, probe script and binary delivery; the far end (`rsap guest serve\|attach`). The mesh side is `mesh/guest.go`, the daemon side `daemon/guests.go` (sponsor) and `daemon/guestmode.go` (guest) |
 | `obs`, `audit` | metrics, trace IDs and span events, the JSON log with rotation and redaction; the append-only audit trail (`~/.rsap/audit.log`) |
-| `daemon` | wires everything; the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
+| `daemon` | wires everything; `results.go` waits for sessions and tells the parent when one is done (PRD-24); the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
 | `config` | `RSAP_HOME/config.toml` (strict TOML subset), defaults, `RSAP_<SECTION>_<KEY>` overrides, what reloads |
 | `lazyre` | package-level regular expressions compiled on first use (start-up time, P16-R11) |
 | `cli` | every `rsap` command, each with `--help` (`help.go`, golden files); `MachineName()` is `machine.name` (`RSAP_MACHINE`), else the mesh identity's name, else the hostname |
@@ -126,6 +126,7 @@ exists only in the owner's main checkout (a new worktree does not have it: read 
 - **All development leads to a release** (owner instruction, 2026-12-22). Work is not finished when it is merged into
   `dev`: once `dev`'s CI is green, the integration owner carries on with the release steps below, without waiting to be
   asked, and reports the work as done only when the release is published and its install check has passed.
+  **Releases never need the owner's approval**: do not ask for it or wait for it. The checks below still apply.
 - For every release (a merge of `dev` into `main`), the integration owner must:
   1. On `dev`, increment `version` in `.claude-plugin/plugin.json` and `website/src/lib/site.ts` (a test compares them) to the
      next appropriate semantic version, move
@@ -192,6 +193,8 @@ warns outside 2.1.332 to 2.1.352):
   `requestedModel` and `agentSetting`. `--bg` refuses `-p`/`--print`.
 - A turn has finished when the transcript (`~/.claude/projects/*/<uuid>.jsonl`) contains one more
   `{"type":"system","subtype":"turn_duration"}` record.
+- A session that stopped in the middle of a turn to ask its user something (a permission) has `"status":"waiting"` and `"waitingFor"` in
+  `~/.claude/sessions/<pid>.json`. One that ended its turn with a question is `"state":"blocked"` in `claude agents`.
 - `claude agents --json` takes seconds on a busy machine: cache it briefly and share one call between threads.
 - `claude stop` returns before the process has exited. `rsap down` likewise tolerates a daemon that is already gone.
 - The gateway environment travels in `--settings ~/.rsap/claude-settings.json`, because the background service may
@@ -210,6 +213,8 @@ warns outside 2.1.332 to 2.1.352):
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
 - `tests/w8_reach_e2e.sh`: outbound-only machines, a join through a member, links over a real `sshd` (needs `sshd`).
 - `tests/nested_e2e.sh`: sessions that start sessions, on two daemons with a fake claude: rights, budgets, `stop --tree`.
+- `tests/results_e2e.sh`: results, waiting, notices to the parent and worktrees, on two daemons with a fake claude;
+  `tests/w9_results_e2e.sh` is the same with real Claude Code.
 - `tests/ssh_e2e.sh`: sessions on SSH hosts without RSAP, from the first copy to purge and promotion (needs `sshd`).
 - `.github/workflows/nightly-sim.yml`: 10,000 simulation seeds and 10 minutes of fuzzing per target, nightly. A
   fuzz failure uploads its input: check it in under the package's `testdata/fuzz/` with the fix.

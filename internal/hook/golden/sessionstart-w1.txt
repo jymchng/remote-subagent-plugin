@@ -12,7 +12,10 @@ Options. Put flag lines FIRST in `prompt`, then the task text; or use the native
   --cwd <dir>      working directory (default: this session's)
   --allow-spawn <n> let the session start sessions itself, n levels deep (default 0: it cannot)
   --wait <secs>    wait for the first reply (default 20, 0 = return at once)
+  --notify <when>  message you when its work is done: auto (default: after the first turn, if the reply here had no answer yet), every (turn), off
+  --worktree <base> give it a Git worktree and branch of its own, made from <base> (HEAD, main), so sessions can edit one repository in parallel
 Example: prompt="--name builder --model claude-sonnet-5-5 --mode auto\nBuild X."; --machine is an error on a Local call.
+Prompts that start nothing: `@<alias> /result` (its last answer), `/wait [any] [secs] <alias>...` (until they are done, with answers), `@<alias> /kill`, `/list`, `/machines`.
 
 Sessions you can message now:
   you: main (box/0a1b2c3d) uds:/home/u/.rsap/peers/box-0a1b2c3d.sock
