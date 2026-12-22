@@ -80,11 +80,12 @@ type Event struct {
 	Mode         string    `json:"mode,omitempty"` // permission mode of a spawn
 	Model        string    `json:"model,omitempty"`
 	Agent        string    `json:"agent,omitempty"`
-	Serials      []string  `json:"serials,omitempty"` // certificate serials (revoke, join, renew)
-	Count        int       `json:"count,omitempty"`   // token uses, list sizes
-	Version      int64     `json:"version,omitempty"` // revocation list version
-	Code         string    `json:"code,omitempty"`    // stable error code of a refusal
-	Detail       string    `json:"detail,omitempty"`  // short reason, never payload
+	Transport    string    `json:"transport,omitempty"` // "ssh": a spawn on an SSH guest
+	Serials      []string  `json:"serials,omitempty"`   // certificate serials (revoke, join, renew)
+	Count        int       `json:"count,omitempty"`     // token uses, list sizes
+	Version      int64     `json:"version,omitempty"`   // revocation list version
+	Code         string    `json:"code,omitempty"`      // stable error code of a refusal
+	Detail       string    `json:"detail,omitempty"`    // short reason, never payload
 }
 
 // Log appends Events to one audit file. Use For to share one Log per directory in a process.

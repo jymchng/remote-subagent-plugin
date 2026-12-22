@@ -199,10 +199,12 @@ func freePort(want int) int {
 	return want
 }
 
+var releaseVersion = versionString // tests set it
+
 // fetchBinary returns this version's release binary for another platform, checked like `rsap upgrade` checks it. It is
 // downloaded once (P35-R7).
 func fetchBinary(ctx context.Context, goos, goarch string) (string, error) {
-	version := strings.TrimPrefix(versionString(), "v")
+	version := strings.TrimPrefix(releaseVersion(), "v")
 	if version == "" || version == "dev" {
 		if os.Getenv("RSAP_RELEASE_BASE") == "" {
 			return "", fmt.Errorf("this rsap is not a release, so there is no %s/%s binary of the same version to send", goos, goarch)

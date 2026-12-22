@@ -11,8 +11,6 @@ All notable changes to RSAP are recorded here. Format:
   policies, session inspection, an MCP interface, nested spawning (revises D24, needs the owner's agreement),
   fan-out and groups, placement v2, outbound-only and SSH reachability, macOS sessions, environment and secrets.
   Documentation only; no code changes.
-- Proposed PRD-35 (`prds/35-ssh-spawn.md`): spawn sessions over SSH on machines with no RSAP set up. Documentation
-  only.
 
 - Paced delivery (PRD-23). A session is written to at most once per `delivery.interval` (default 1.2 s); messages that
   arrive in between are merged into one, in order, each headed by its sender. Claude Code dropped most of a burst
@@ -30,6 +28,13 @@ All notable changes to RSAP are recorded here. Format:
   `rsap mesh peer <machine> ssh://…` run the mesh's mTLS link through the system's `ssh`, with your SSH configuration.
 - `rsap mesh token --join-at <machine>`: a member takes the join for a founder nobody can dial. It passes the
   encrypted bytes on; the founder still checks and burns the token.
+- Sessions on machines that are not in the mesh (PRD-35). `rsap ssh add <name> <[user@]host>` registers a host that has
+  only `sshd`, an account and Claude Code; `--machine <name>` then starts sessions there, from every machine of the
+  mesh. The first one copies `rsap` to `~/.rsap-guest` on the host and starts a guest daemon there, which has no
+  certificate of the mesh and reaches it only through the machine that registered it. `rsap ssh ls`, `test`, `attach`
+  (`--takeover`), `promote` (make it a member; sessions and addresses stay) and `rm` (`--purge` deletes what RSAP wrote).
+- `--machine ssh://[user@]host[:port]` for a host that is not registered: on the command line always, in Agent calls only
+  with `ssh.allow_adhoc = true`. Settings `ssh.binary`, `ssh.connect_timeout` and `ssh.guest_idle_exit`.
 - `rsap mesh ls` shows the path to each machine (`direct`, `ssh`, `relayed via <machine>`) and why a configured
   peer cannot be dialled; `rsap doctor` warns when a mesh hangs on one listening machine.
 
@@ -41,6 +46,7 @@ All notable changes to RSAP are recorded here. Format:
   revising D24). Neither is built yet.
 
 ### Fixed
+- A message for a machine reached through another one waited up to 30 s after that path was back. It now leaves at once.
 - A machine follows another's change of address without a restart: it kept dialling the first one it had heard.
 - Messages acknowledged to the sender could be lost when the receiving machine's daemon was killed and restarted:
   its links came up before it had found its own sessions, and it answered "unknown destination" for them, which

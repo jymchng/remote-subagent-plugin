@@ -1,7 +1,7 @@
 # PRD-35: SSH spawn: sessions on machines that have no RSAP
 
-Status: agreed (2026-12-22, D32), not built. Builds on PRD-11 (spawner), PRD-13 (RemoteClaudeSession), PRD-22 (security), the
-SSH carrier of PRD-32 (P32-R4) and the relay (`mesh/relay.go`). Decision D32 (below) is agreed.
+Status: built (2026-12-22, D32); see "As built". Builds on PRD-11 (spawner), PRD-13 (RemoteClaudeSession), PRD-22 (security), the
+SSH carrier of PRD-32 (P32-R4) and the relay (`mesh/relay.go`). D32 (below) is agreed.
 
 ## Summary
 
@@ -182,6 +182,39 @@ spawn(machine=gpu1, kind=ssh)
   -> sshhost.Ensure(gpu1): ssh up? -> probe -> binary present? (else upload) -> guest serve/attach -> TLS pin
   -> rpc.Spawn over guest link -> guest spawner -> claude --bg -> reply via sponsor
 ```
+
+## As built
+
+Where this differs from the text above and below:
+
+- **Host table (R1).** `~/.rsap/ssh-hosts.json`, written by `rsap ssh add` and `rm`, instead of `[ssh.hosts.*]` in
+  `config.toml`: commands change it while the daemon runs, and `config.toml` is the operator's file. Only the four
+  scalar settings are in `[ssh]`.
+- **`rsap ssh add` connects first** and registers nothing when that fails (`--no-probe` skips it). It asks the way the
+  daemon will, without questions; on a terminal, an unknown host key or a passphrase then gets a second, interactive try.
+- **The agent socket (R13)** is kept in the daemon's memory, never on disk, because a link that breaks needs it again. A
+  daemon that restarts without one tries again with the next spawn, `test` or `attach`.
+- **The guest is the ordinary daemon** in a mode of its own (`daemon.GuestMode`): no hook server, no TCP port, no discovery
+  unless asked, one accepted peer. Its home is `<base>/<first 12 hex digits of the mesh ID>`; its sessions work in
+  `<base>/work-<same>`, which a purge leaves alone.
+- **What a guest may say (R16).** Its host may be hostile. The sponsor accepts from it only frames about itself and its own
+  sessions, signs them, and refuses gossip about members, alias grants and joins. The other members check that such a
+  frame comes from the machine they know as its sponsor.
+- **One name, one host (R15).** Two members may register the same host under the same name; the second gets
+  `guest_busy` or takes over. A host that is another one under a name in use is refused when the guest is to start.
+- **Promotion (R21).** On the founder it needs nothing. Elsewhere it needs `--token`, since only the founder makes tokens.
+  The join request and its answer pass through the SSH channel as two JSON lines without TLS of their own. The new
+  member listens on its loopback address, and the former sponsor keeps an `ssh://` link to it. `~/.rsap` must not exist
+  there before. The guest's directory moves there and a link stays in the old place, so that addresses stay valid.
+- **Ad hoc hosts** get a name made from the address (`ssh-<host>`), are not offered to other members, and are forgotten
+  when their guest has been idle for `ssh.guest_idle_exit`.
+- **A host that joins the mesh** disappears from every member's host table.
+- **Found on the way:** a held message waited for the slow retry (30 s) when its relay had its link back. This also
+  affected PRD-32's outbound-only machines. `mesh/reach.go` now wakes the sender when a path appears.
+
+Tests: `tests/ssh_e2e.sh` (real daemons, real `sshd`), `internal/sshhost` (the script in every `sh` found),
+`internal/guest`, `internal/mesh/guest_test.go`, `internal/daemon/guestmode_test.go`, `internal/cli/guest_test.go` (the
+arm64 asset from a fake release).
 
 ## Interfaces
 

@@ -41,6 +41,10 @@ curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main
 Machines reach each other on TCP ports `7777` (mesh) and, to join, `7778` on machine 1. A machine that accepts no
 connections (a laptop behind NAT, a container) joins with `--no-listen` and dials the others. Where only SSH is open,
 add `--join-via ssh://<user>@<host>`: the link then runs inside your own `ssh`.
+
+**A machine you only reach by SSH** needs no install: `rsap ssh add gpu1 user@gpu1` on one machine of the mesh, and every
+machine can start sessions there (`--machine gpu1`). It needs `sshd` and a logged-in Claude Code.
+
 To pin a release instead of taking the latest, add `--version vX.Y.Z`.
 
 ## Use
@@ -63,6 +67,7 @@ call, so Claude Code labels it an error. No local subagent runs.
 | `rsap msg <msg_id>` · `rsap msg --from <address>` | what became of a message: queued, written, seen, dropped |
 | `rsap config show\|check\|reload` · `rsap completion bash\|zsh\|fish` | settings (`~/.rsap/config.toml`), their source, reload · shell completion |
 | `rsap status` · `rsap doctor` | health · self-checks (`--wire`, `--fix`) |
+| `rsap ssh add\|ls\|test\|attach\|promote\|rm` | hosts without RSAP: register, check, make a member, remove (`--purge`) |
 | `rsap upgrade` | update to the latest release (checksum and signature checked; the daemon restarts) |
 | `rsap uninstall` | remove binary, service, plugin (`--purge` also deletes `~/.rsap`, the mesh identity) |
 
@@ -128,6 +133,7 @@ Membership of the mesh is the only gate. Machines authenticate each other with m
 and a machine joins with a short-lived, single-use token. **Every machine in a mesh can make every other machine run
 `claude` with an arbitrary prompt in auto permission mode**: remote code execution by design. Add only machines you
 trust equally, and keep `~/.rsap` private (it holds the machine's key, and on machine 1 the CA key).
+A host added with `rsap ssh add` gets no certificate, but any machine of the mesh can start sessions on it.
 Every spawn, stop, join, revocation and alias change is recorded in `~/.rsap/audit.log`.
 `rsap uninstall --purge` removes a machine's identity. Design: [prds/04-mesh-pki-and-join.md](prds/04-mesh-pki-and-join.md),
 [prds/22-security-model.md](prds/22-security-model.md).

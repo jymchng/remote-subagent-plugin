@@ -41,8 +41,8 @@ choice the user made, and the PRDs follow it.
 ## Enhancement PRDs (proposed 2026-12-19)
 
 Written after a review of the shipped 2.6.1 code, for what the plugin cannot do yet. Each is `proposed` until it
-is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12-22. 23 and 32 are
-built; 35 is next.
+is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12-22. 23, 32
+and 35 are built.
 
 | # | PRD | Subject | Depends on |
 |---|---|---|---|

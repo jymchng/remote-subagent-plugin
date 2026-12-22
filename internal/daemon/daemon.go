@@ -220,6 +220,9 @@ func New(cfg Config) (*Daemon, error) {
 			d.Mesh.ReleaseAliasGrants(alias, id)
 		}
 	}
+	if cfg.Guest != nil {
+		sc.Transport = "ssh"
+	}
 	if cfg.SpawnerConfig != nil {
 		cfg.SpawnerConfig(&sc)
 	}

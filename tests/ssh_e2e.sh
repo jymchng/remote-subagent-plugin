@@ -120,6 +120,10 @@ G=$(echo "$E"/box1/.rsap-guest/????????????); ID=$(basename "$G")
 [ "$(sum "$E/bin/rsap")" = "$(sum "$E"/box1/.rsap-guest/bin/*/rsap)" ] || fail "the guest runs another binary"
 [ "$(stat -c %a "$G" 2>/dev/null || stat -f %Lp "$G")" = 700 ] || fail "the guest's directory is open to others"
 
+grep -q '"op":"spawn".*"transport":"ssh"' "$G/audit.log" || fail "the spawn is not in the guest's audit trail"
+if grep -q "127.0.0.1" "$E/a/.rsap/audit.log"; then fail "the audit trail names the SSH destination"; fi
+grep -q '"op":"guest_start"' "$E/a/.rsap/audit.log" || fail "the start of the guest is not in the audit trail"
+
 say "second session: over the same connection, nothing sent; b uses box1 as well"
 N=$(calls)
 OUT=$(m a spawn remote --machine box1 --name far2 --wait 15 "hello" 2>&1) || fail "second spawn: $OUT"
