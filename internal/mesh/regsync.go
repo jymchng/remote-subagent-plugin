@@ -190,7 +190,7 @@ func (m *Mesh) haveBuckets(machines []string) map[string][]string {
 	}
 	out := map[string][]string{}
 	for _, mach := range machines {
-		if r, ok := m.heldFrame(mach); ok {
+		if r, ok := m.heldFrame(mach); ok && !m.isGuest(mach) { // a guest sends complete frames: ours is re-signed
 			out[mach] = registry.FrameBuckets(r.Entities)
 		}
 	}
@@ -262,7 +262,7 @@ func (m *Mesh) handleRegistryPart(peer string, c *link.Conn) link.Handler {
 		}
 		base, ok := m.heldFrame(mach)
 		r := completeFrame(base, p)
-		if !ok || m.cfg.VerifyFrame(mach, regPayload(r), r.Sig, r.Cert) != nil {
+		if !ok || m.verifyOrigin(mach, regPayload(r), r.Sig, r.Cert) != nil {
 			m.regsync.full.Add(1)
 			pb, _ := json.Marshal(meshproto.RegPull{Machines: []string{mach}})
 			_ = c.Send(meshproto.ClassReg, meshproto.KindRegPull, pb)

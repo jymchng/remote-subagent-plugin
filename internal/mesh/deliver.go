@@ -497,7 +497,7 @@ func (m *Mesh) handleDeliver(peer string) link.Handler {
 			if m.cfg.VerifyFrame == nil {
 				return nil, coded("forbidden", "relayed deliver refused: no way to verify origin "+origin)
 			}
-			if err := m.cfg.VerifyFrame(origin, d.SignedBytes(), d.Sig, d.Cert); err != nil {
+			if err := m.verifyOrigin(origin, d.SignedBytes(), d.Sig, d.Cert); err != nil {
 				return nil, coded("forbidden", "deliver relayed by "+peer+" is not signed by "+origin+": "+err.Error())
 			}
 		}
@@ -834,6 +834,10 @@ func (m *Mesh) Machines() []MachineInfo {
 				out[i].Health = ""
 			}
 			out[i].OutboundOnly = m.outboundOnly(out[i].Name)
+			out[i].Sponsor = m.sponsorOf(out[i].Name)
+			if out[i].Sponsor == m.cfg.Machine && out[i].Up {
+				out[i].Path = "ssh"
+			}
 			if !out[i].Up && !out[i].Left && out[i].Health == "" {
 				out[i].Path = m.relayPath(out[i].Name)
 			}
@@ -869,4 +873,6 @@ type MachineInfo struct {
 	Path string `json:"path,omitempty"`
 	// OutboundOnly: nobody can dial it.
 	OutboundOnly bool `json:"outbound_only,omitempty"`
+	// Sponsor, for an SSH guest, is the member that started it (PRD-35).
+	Sponsor string `json:"sponsor,omitempty"`
 }
