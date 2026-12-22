@@ -111,7 +111,7 @@ main() {
 	# Leave no trace of a probe that led to nothing.
 	rmdir "${base:?}/bin" 2>/dev/null
 	rmdir "${base:?}" 2>/dev/null
-	return 0
+	say bye ok
 }
 # On one line: the shell has then read all of it before main reads what follows on the same input.
 main; exit

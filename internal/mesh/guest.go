@@ -128,6 +128,15 @@ func (m *Mesh) sponsorOf(name string) string {
 	return ""
 }
 
+// SponsorOf names the member that speaks for name, "" when name is a member itself or not known.
+func (m *Mesh) SponsorOf(name string) string { return m.sponsorOf(name) }
+
+// IsMember reports whether name is a member of the mesh that has not left.
+func (m *Mesh) IsMember(name string) bool { return name == m.cfg.Machine || m.memberName(name) }
+
+// Linked reports whether there is a link to name.
+func (m *Mesh) Linked(name string) bool { return m.connTo(name) != nil }
+
 // memberName reports whether name belongs to a member that has not left.
 func (m *Mesh) memberName(name string) bool {
 	m.kmu.Lock()
@@ -194,6 +203,7 @@ func (m *Mesh) handleGuest(peer string, c *link.Conn) {
 		return m.gossipBody(), nil
 	})
 	c.Handle(meshproto.KindProbe, m.handleProbe(peer))
+	c.Handle(meshproto.KindProbeReq, m.handleProbeReq(peer)) // is a member alive: the guest can ask nobody else
 	registry := m.handleRegistry(peer)
 	c.Handle(meshproto.KindRegistry, func(ctx context.Context, body []byte) ([]byte, error) {
 		var r meshproto.Registry

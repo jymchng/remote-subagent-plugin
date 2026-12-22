@@ -75,6 +75,15 @@ type Config struct {
 	MeshPeers  []mesh.Peer        // machines to dial; also read from Home/mesh.json
 	MeshLink   func(*mesh.Config) // test seam: adjust the mesh config (shorter timeouts)
 
+	// Guest makes this daemon an SSH guest (PRD-35, guestmode.go): no mesh identity of its own, no hook server, no port.
+	Guest *GuestMode
+	// AllowAdhoc lets Agent calls name ssh:// destinations, and GuestIdleExit is how long a guest without sessions and
+	// without its sponsor stays (ssh.* settings). FetchBinary returns the release binary of this version for another
+	// platform.
+	AllowAdhoc    bool
+	GuestIdleExit time.Duration
+	FetchBinary   func(ctx context.Context, goos, goarch string) (path string, err error)
+
 	// Test seams.
 	SpawnerConfig func(*spawn.Config) // may adjust the spawner config (e.g. a fake claude)
 	DiscoverEvery time.Duration       // default 1s
@@ -91,6 +100,7 @@ func (c Config) PIDFile() string      { return filepath.Join(c.Home, "rsapd.pid"
 func (c Config) MeshFile() string     { return filepath.Join(c.Home, "mesh.json") }
 func (c Config) SpoolDir() string     { return filepath.Join(c.Home, "spool") }
 func (c Config) DedupDir() string     { return filepath.Join(c.Home, "dedup") }
+func (c Config) HostsFile() string    { return filepath.Join(c.Home, "ssh-hosts.json") }
 func (c Config) GrantsFile() string   { return filepath.Join(c.Home, "alias-grants.json") }
 func (c Config) RegistryFile() string { return filepath.Join(c.Home, "registry.db") }
 
@@ -140,6 +150,7 @@ type Daemon struct {
 
 	ctx      context.Context // of Start; ends in Close
 	joins    joinState       // joins taken for, or through, another machine (joinat.go)
+	guests   *guests         // SSH hosts this machine can start guests on (guests.go)
 	receipts *receipts       // what became of the messages sent here (receipts.go)
 
 	settled chan struct{} // closed after the first reconcile and discovery scan (Start)
@@ -219,7 +230,7 @@ func New(cfg Config) (*Daemon, error) {
 	d.Spawner = sp
 
 	d.Inventory = inventory.New(inventory.Config{
-		Name: cfg.Machine, WorkDir: cfg.WorkDir, Tags: cfg.Tags,
+		Name: cfg.Machine, WorkDir: cfg.WorkDir, Tags: cfg.Tags, NoAuto: cfg.Guest != nil && cfg.Guest.NoAuto,
 		Sessions: d.sessionCounts,
 		Claude:   claudeVersion(cfg.ClaudeBin),
 	})
@@ -297,21 +308,14 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	var err error
 
-	d.token, err = hook.EnsureToken(d.cfg.TokenFile())
-	if err != nil {
-		return fmt.Errorf("daemon: hook token: %w", err)
-	}
-	d.hookLn, err = hook.ListenLoopback(d.cfg.HookAddr)
-	if err != nil {
-		return fmt.Errorf("daemon: hook listener: %w", err)
-	}
-	if err := os.WriteFile(d.cfg.PortFile(), []byte(fmt.Sprint(d.hookLn.Addr().(*net.TCPAddr).Port)+"\n"), 0o600); err != nil {
-		return err
+	if d.cfg.Guest == nil {
+		if err := d.listenHook(); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(d.cfg.PIDFile(), []byte(fmt.Sprint(os.Getpid())+"\n"), 0o600); err != nil {
 		return err
 	}
-	d.hookSrv = &hook.Server{Handler: d.Hook, Token: d.token, Health: d.healthJSON}
 
 	phases := make([]any, 0, 16)
 	mark := time.Now()
@@ -361,7 +365,12 @@ func (d *Daemon) Start(ctx context.Context) error {
 			return fmt.Errorf("daemon: mesh: %w", err)
 		}
 		d.goRun(func() { d.inventoryLoop(ctx) })
-		d.goRun(func() { d.renewLoop(ctx) })
+		if d.cfg.Guest != nil {
+			d.goRun(func() { d.guestIdle(ctx) })
+		} else {
+			d.goRun(func() { d.renewLoop(ctx) })
+			d.goRun(func() { d.guests.run(ctx) })
+		}
 		jl, jm, err := d.listenJoin()
 		if err != nil {
 			return fmt.Errorf("daemon: %w", err)
@@ -373,7 +382,9 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.goRun(func() { d.Inventory.Run(ctx) })
 	d.goRun(func() { d.sampleLookups(ctx) })
 	d.goRun(func() { d.auditLoop(ctx) })
-	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
+	if d.hookSrv != nil {
+		d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
+	}
 	if err := d.startMetrics(); err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
@@ -397,6 +408,19 @@ func (d *Daemon) Start(ctx context.Context) error {
 	phase("rest")
 	d.log.Info("daemon ready", append([]any{"start_ms", time.Since(d.started).Milliseconds(), "entities", d.Registry.Snapshot().Len()}, phases...)...)
 	return nil
+}
+
+func (d *Daemon) listenHook() (err error) {
+	d.token, err = hook.EnsureToken(d.cfg.TokenFile())
+	if err != nil {
+		return fmt.Errorf("daemon: hook token: %w", err)
+	}
+	d.hookLn, err = hook.ListenLoopback(d.cfg.HookAddr)
+	if err != nil {
+		return fmt.Errorf("daemon: hook listener: %w", err)
+	}
+	d.hookSrv = &hook.Server{Handler: d.Hook, Token: d.token, Health: d.healthJSON}
+	return os.WriteFile(d.cfg.PortFile(), []byte(fmt.Sprint(d.hookLn.Addr().(*net.TCPAddr).Port)+"\n"), 0o600)
 }
 
 // sampleLookups feeds rsap_registry_lookup_seconds from outside the message path.
@@ -425,6 +449,9 @@ func (d *Daemon) goRun(f func()) {
 
 // HookURL is where PreToolUse should be POSTed.
 func (d *Daemon) HookURL() string {
+	if d.hookLn == nil {
+		return "" // a guest has none
+	}
 	return "http://" + d.hookLn.Addr().String() + "/v2/hook/pretooluse"
 }
 

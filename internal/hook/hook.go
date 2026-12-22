@@ -48,6 +48,8 @@ type SpawnRequest struct {
 	CallerSession string // payload session_id
 	CallerCwd     string
 	CallerAddress string // "uds:<path>" of the caller, "" when unknown
+	AgentSock     string // the caller's SSH_AUTH_SOCK, for a spawn over SSH (PRD-35 P35-R13)
+	FromCLI       bool   // typed by a person (`rsap spawn`), not called by a model
 }
 
 // SpawnResult is what the reply shows. Model and Agent are read back from the session's
@@ -86,6 +88,8 @@ type MachineInfo struct {
 	Load                float64
 	Tags                []string
 	RTT                 time.Duration
+	SSH                 string // reached over SSH (PRD-35): "warm", or "cold" when a guest must be started first
+	Via                 string // the machine whose SSH host it is
 }
 
 // Handler holds everything the two hooks need. All fields are optional except Spawner for
@@ -185,7 +189,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		Kind: c.Kind, Machine: c.Machine, Alias: c.Alias, AliasGiven: c.AliasGiven,
 		Model: c.Model, Mode: c.Mode, Agent: c.Agent, Cwd: c.Cwd, Task: c.Task, Title: c.Title,
 		Wait: c.Wait, MinRAM: c.MinRAM, MinDisk: c.MinDisk, Tags: c.Tags, Exclude: c.Exclude,
-		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd,
+		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd, AgentSock: agentSock(ctx),
 	}
 	caller := ""
 	if h.Session != nil && p.SessionID != "" {

@@ -26,6 +26,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/pki"
+	"github.com/jymchng/remote-subagent-plugin/internal/sshconn"
 )
 
 // Exit codes (PRD-16 P16-R5).
@@ -125,6 +126,10 @@ func usage(w io.Writer) {
   mesh init|token|join|ls   create, join and list a mesh of machines
   mesh peer [<machine> <address>]   the address this one dials another on (host:port or ssh://user@host)
   mesh revoke|unrevoke <machine> [--yes]   on the founder: shut a machine out (revoke asks)
+  ssh add <name> <[user@]host>   let sessions run on a machine that has only sshd and Claude Code
+  ssh ls|test|attach|promote|rm [<name>]   list such hosts, check one, connect, make it a
+                   machine of the mesh, forget it (--purge: delete all RSAP wrote there)
+  guest serve|attach|status   the far end of 'ssh'; other machines run it, you need not
   trust DIR...     mark folders trusted for Claude Code
   upgrade          install the newest release (checksum + cosign checked), restart the daemon
   uninstall        stop the daemon, remove service, plugin and binary (--purge: and RSAP_HOME)
@@ -142,6 +147,9 @@ settings: RSAP_HOME (default ~/.rsap) holds config.toml; RSAP_<SECTION>_<KEY> ov
 
 // Run executes one command and returns the process exit code.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if s, err := loadSettings(); err == nil {
+		sshconn.Configure(s.String("ssh.binary"), s.Duration("ssh.connect_timeout"))
+	}
 	if len(args) == 0 {
 		usage(stderr)
 		return ExitUsage
@@ -191,6 +199,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdConfig(rest, stdout, stderr)
 	case "completion":
 		return cmdCompletion(rest, stdout, stderr)
+	case "ssh":
+		return cmdSSH(rest, stdin, stdout, stderr)
+	case "guest":
+		return cmdGuest(rest, stdin, stdout, stderr)
 	case "trust":
 		return cmdTrust(rest, stdout, stderr)
 	case "restart":
@@ -239,6 +251,7 @@ func daemonConfig() daemon.Config {
 		Tags:         s.List("machine.tags"),
 		MaxEntities:  int(s.Int("limits.max_entities")),
 		SpoolMinFree: uint64(s.Int("spool.min_free")), ReachEvery: s.Duration("mesh.reach_every"),
+		AllowAdhoc: s.Bool("ssh.allow_adhoc"), GuestIdleExit: s.Duration("ssh.guest_idle_exit"), FetchBinary: fetchBinary,
 		Settings: s,
 	}
 }
@@ -265,11 +278,15 @@ func cmdServe(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "rsap serve: bad configuration:", err)
 		return ExitUsage
 	}
-	cfg := daemonConfig()
+	return serveDaemon(daemonConfig(), *foreground, stderr, nil)
+}
+
+// serveDaemon runs a daemon in this process until a signal, or until quit is closed.
+func serveDaemon(cfg daemon.Config, foreground bool, stderr io.Writer, quit <-chan struct{}) int {
 	if cfg.Settings.Bool("obs.off") {
 		obs.SetEnabled(false) // no metrics or trace events (P18-R11)
 	}
-	closeLog, err := setupLogging(&cfg, *foreground, stderr)
+	closeLog, err := setupLogging(&cfg, foreground, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "rsap serve:", err)
 		return ExitGeneric
@@ -306,7 +323,7 @@ func cmdServe(args []string, stderr io.Writer) int {
 		}
 		return ExitGeneric
 	}
-	fmt.Fprintf(stderr, "rsapd: machine %s, hook %s, admin %s\n", daemonConfig().Machine, d.HookURL(), daemonConfig().AdminSocket())
+	fmt.Fprintf(stderr, "rsapd: machine %s, hook %s, admin %s\n", cfg.Machine, d.HookURL(), cfg.AdminSocket())
 	// SIGHUP reloads the settings that can change in a running daemon (P16-R4).
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
@@ -317,7 +334,10 @@ func cmdServe(args []string, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "rsapd: SIGHUP:", reloadSummary(r))
 		}
 	}()
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-quit:
+	}
 	// Drain within 10s (P02-R3).
 	done := make(chan struct{})
 	go func() { d.Close(); close(done) }()

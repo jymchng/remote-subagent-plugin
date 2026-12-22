@@ -54,6 +54,7 @@ type Record struct {
 	Arch      string   `json:"arch"`
 	UptimeSec int64    `json:"uptime_sec"`
 	Tags      []string `json:"tags,omitempty"`
+	NoAuto    bool     `json:"no_auto,omitempty"` // `--machine auto` does not choose it (PRD-35 P35-R5)
 
 	RTTUs       int64    `json:"rtt_us,omitempty"` // set by the mesh (SWIM); 0 = unknown
 	Unsupported []string `json:"unsupported,omitempty"`

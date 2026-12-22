@@ -27,6 +27,7 @@ type Config struct {
 	Name    string   // machine name, for Line()
 	WorkDir string   // filesystem measured for disk; default ~/rsap-work (P15-R10)
 	Tags    []string // operator tags
+	NoAuto  bool     // see Record.NoAuto
 
 	// Sessions returns live-session counts by status. nil means zero.
 	Sessions func() SessionCounts
@@ -258,6 +259,7 @@ func (s *Sampler) sample(now time.Time) Record {
 		Arch:        runtime.GOARCH,
 		UptimeSec:   int64(h.uptime),
 		Tags:        append([]string(nil), s.cfg.Tags...),
+		NoAuto:      s.cfg.NoAuto,
 		Unsupported: append([]string(nil), h.unsupported...),
 		WorkDir:     s.cfg.WorkDir,
 	}

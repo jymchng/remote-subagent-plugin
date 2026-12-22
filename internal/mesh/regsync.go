@@ -91,7 +91,7 @@ func (m *Mesh) handleRegDigest(peer string, c *link.Conn) link.Handler {
 			return nil, coded("forbidden", "regdigest for "+d.Machine+" from "+peer)
 		}
 		m.regsync.digests.Add(1)
-		m.reach.links.Store(peer, d.Links)
+		m.noteLinks(peer, d.Links)
 		var want []string
 		for mach, theirs := range d.Digests {
 			if mach == m.cfg.Machine || m.IsRevoked(mach) || !m.knownMachine(mach) {

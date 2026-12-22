@@ -319,11 +319,7 @@ func (m *Mesh) Start(ctx context.Context) error {
 		if m.cfg.ClientTLS == nil {
 			return errors.New("mesh: Peers set without ClientTLS")
 		}
-		m.goRun(func() {
-			link.Maintain(ctx, p.Addr, m.cfg.ClientTLS(p.Machine), m.linkOptions(),
-				func(c *link.Conn) { m.reach.dialErrs.Delete(p.Addr); m.linkUp(ctx, c, false) },
-				func(err error) { m.log.Debug("link dial failed", "peer", p.Machine, "err", err) })
-		})
+		m.dialPeer(ctx, p)
 	}
 	m.goRun(func() { m.senderLoop(ctx) })
 	m.goRun(func() { m.housekeeping(ctx) })
@@ -460,6 +456,10 @@ func (m *Mesh) linkUpAs(ctx context.Context, c *link.Conn, inbound, asGuest bool
 	m.sendRegistry(c)
 	m.sendRelayedCache(c)
 	m.wake()
+	m.pathFound()
+	if asGuest || m.outboundOnly(peer) {
+		m.tellLinks()
+	}
 	m.goRun(func() {
 		select {
 		case <-c.Done():
@@ -468,6 +468,23 @@ func (m *Mesh) linkUpAs(ctx context.Context, c *link.Conn, inbound, asGuest bool
 		}
 		m.linkDown(peer, c)
 	})
+}
+
+func (m *Mesh) dialPeer(ctx context.Context, p Peer) {
+	m.goRun(func() {
+		link.Maintain(ctx, p.Addr, m.cfg.ClientTLS(p.Machine), m.linkOptions(),
+			func(c *link.Conn) { m.reach.dialErrs.Delete(p.Addr); m.linkUp(ctx, c, false) },
+			func(err error) { m.log.Debug("link dial failed", "peer", p.Machine, "err", err) })
+	})
+}
+
+// AddPeer dials p from now on, as if it had been in Config.Peers.
+func (m *Mesh) AddPeer(p Peer) {
+	m.kmu.Lock()
+	ctx := m.ctx
+	m.staticAddr[p.Addr] = true
+	m.kmu.Unlock()
+	m.dialPeer(ctx, p)
 }
 
 // handleMember registers everything a member of the mesh may ask.
@@ -557,6 +574,9 @@ func (m *Mesh) linkDown(peer string, c *link.Conn) {
 		return
 	}
 	m.cfg.Registry.MarkMachine(peer, entity.StatusUnreachable)
+	if m.isGuest(peer) || m.outboundOnly(peer) {
+		m.tellLinks()
+	}
 }
 
 // Peers returns the machines we have a live link to.

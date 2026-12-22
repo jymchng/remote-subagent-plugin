@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -135,6 +136,18 @@ func (d *Daemon) candidates() []rpc.Candidate {
 	return out
 }
 
+// autoCandidates are candidates without, for `--machine auto`, those that asked not to be chosen.
+func (d *Daemon) autoCandidates(prefer string) []rpc.Candidate {
+	all := d.candidates()
+	if prefer != "" {
+		return all
+	}
+	return slices.DeleteFunc(all, func(c rpc.Candidate) bool {
+		e, ok := d.invFor(c.Machine)
+		return ok && e.Rec.NoAuto
+	})
+}
+
 func candidateFrom(name string, r inventory.Record, at time.Time, alive bool) rpc.Candidate {
 	return rpc.Candidate{
 		Machine: name, Alive: alive, HasClaude: r.ClaudeInstalled,
@@ -162,6 +175,27 @@ func (d *Daemon) machineTable() []hook.MachineInfo {
 			}
 		}
 	}
+	if d.guests != nil {
+		cold := map[string]string{}
+		for host, sponsor := range d.Mesh.HostsOf() {
+			cold[host] = sponsor
+		}
+		for _, h := range d.guests.table.All() {
+			cold[h.Name] = ""
+		}
+		for i := range out {
+			if s := d.Mesh.SponsorOf(out[i].Name); s != "" {
+				out[i].SSH = HostWarm
+				if s != d.cfg.Machine {
+					out[i].Via = s
+				}
+			}
+			delete(cold, out[i].Name)
+		}
+		for name, sponsor := range cold {
+			out = append(out, hook.MachineInfo{Name: name, SSH: HostCold, Via: sponsor})
+		}
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
@@ -169,6 +203,14 @@ func (d *Daemon) machineTable() []hook.MachineInfo {
 func (d *Daemon) knownMachine(name string) bool {
 	if name == d.cfg.Machine {
 		return true
+	}
+	if d.guests != nil && d.Mesh.HostSponsor(name) != "" {
+		return true
+	}
+	if d.guests != nil {
+		if _, ok := d.guests.table.Get(name); ok {
+			return true
+		}
 	}
 	for _, c := range d.candidates() {
 		if c.Machine == name {
@@ -182,7 +224,11 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	if d.Mesh == nil {
 		return hook.SpawnResult{}, &codedErr{"not_in_mesh", "this machine is not in a mesh: run `rsap mesh init` or `rsap mesh join` first"}
 	}
-	prefer := r.Machine
+	machine, via, err := d.sshTarget(ctx, r.Machine, r.AgentSock, r.FromCLI)
+	if err != nil {
+		return hook.SpawnResult{}, err
+	}
+	prefer := machine
 	if prefer == "auto" {
 		prefer = ""
 	}
@@ -190,9 +236,24 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	// now. This is what makes a spawn right after a link comes up work.
 	d.ensureInventory(ctx, prefer)
 	req := rpc.PlaceRequest{MinRAM: uint64(r.MinRAM), MinDisk: uint64(r.MinDisk), Tags: r.Tags, Exclude: r.Exclude, Prefer: prefer}
-	chosen, reason, err := rpc.Place(d.candidates(), req)
+	chosen, reason, err := rpc.Place(d.autoCandidates(prefer), req)
+	if err != nil && prefer == "" {
+		if name, how := d.coldAuto(ctx, r.AgentSock, r.Exclude); name != "" {
+			d.ensureInventory(ctx, name)
+			var again error
+			if chosen, reason, again = rpc.Place(d.autoCandidates(prefer), req); again == nil {
+				err, via = nil, how
+			}
+		}
+	}
 	if err != nil {
 		return hook.SpawnResult{}, err
+	}
+	withVia := func(res hook.SpawnResult) hook.SpawnResult {
+		if via != "" {
+			res.Placement = strings.TrimPrefix(res.Placement+"; "+via, "; ")
+		}
+		return res
 	}
 	// P13-R6: placed on the caller's own machine = an ordinary local session
 	if chosen.Machine == d.cfg.Machine {
@@ -240,7 +301,7 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 			// the session may exist: give the registry a moment to catch up before saying so
 			time.Sleep(1500 * time.Millisecond)
 			if e, ok := d.Registry.ByAlias(r.Alias); ok && e.Machine == chosen.Machine {
-				return d.remoteResult(chosen.Machine, reason, meshproto.SpawnResponse{Entity: *e}, "the connection dropped during the call, but the session did start"), nil
+				return withVia(d.remoteResult(chosen.Machine, reason, meshproto.SpawnResponse{Entity: *e}, "the connection dropped during the call, but the session did start")), nil
 			}
 			return hook.SpawnResult{}, &codedErr{"spawn_ambiguous", fmt.Sprintf(
 				"the connection to %s dropped during the call; the session %q may or may not exist. Check `rsap ls` before starting another one", chosen.Machine, r.Alias)}
@@ -251,7 +312,7 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	if err := d.Registry.Put(resp.Entity); err != nil && !errors.Is(err, registry.ErrAliasTaken) {
 		d.log.Warn("registering remote session", "err", err)
 	}
-	return d.remoteResult(chosen.Machine, reason, resp, ""), nil
+	return withVia(d.remoteResult(chosen.Machine, reason, resp, "")), nil
 }
 
 func (d *Daemon) remoteResult(machine string, reason rpc.Reason, resp meshproto.SpawnResponse, note string) hook.SpawnResult {

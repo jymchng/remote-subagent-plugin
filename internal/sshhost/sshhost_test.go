@@ -157,8 +157,6 @@ func TestScriptLeavesOthersAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.c.Write([]byte("bye\n"))
-	s.read(ctx, "never", map[string]string{}) // until the script has ended
 	s.Close()
 	if _, err := os.Stat(filepath.Join(home, ".rsap-guest")); err == nil {
 		t.Error("a probe left a directory")

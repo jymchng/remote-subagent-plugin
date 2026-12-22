@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/sshconn"
@@ -83,12 +84,22 @@ type Session struct {
 	r     *bufio.Reader
 	stop  func() bool
 	host  Host
+	ready bool // the script waits for requests
+	once  sync.Once
 }
 
-// Close ends the script.
+// Close ends the script and waits a moment for it: it removes the directories it made for nothing.
 func (s *Session) Close() {
-	s.stop()
-	s.c.Close()
+	s.once.Do(func() {
+		if s.ready {
+			_ = s.c.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err := io.WriteString(s.c, "bye\n"); err == nil {
+				_ = s.read(context.Background(), "bye", map[string]string{})
+			}
+		}
+		s.stop()
+		s.c.Close()
+	})
 }
 
 // Open runs the probe on the host. sha is the checksum of the binary the host should have; "" asks for none.
@@ -116,6 +127,7 @@ func (c Client) Open(ctx context.Context, sha string) (*Session, error) {
 		s.Close()
 		return nil, err
 	}
+	s.ready = true
 	kib := func(k string) int64 { n, _ := strconv.ParseInt(kv[k], 10, 64); return n << 10 }
 	s.Probe = Probe{OS: strings.ToLower(kv["os"]), Arch: goArch(kv["arch"]), Base: kv["base"], Claude: kv["claude"],
 		ClaudeVersion: kv["version"], Path: kv["path"], Login: kv["login"], DiskFree: kib("disk"), RAMFree: kib("ram"),
@@ -291,16 +303,7 @@ func (c Client) Serve(ctx context.Context, base, sha string, req, rep any) (net.
 		if _, err := conn.Write(append(b, '\n')); err != nil {
 			return err
 		}
-		for range 1000 {
-			line, err := r.ReadSlice('\n')
-			if err != nil {
-				return err
-			}
-			if bytes.HasPrefix(line, []byte("{")) { // a login banner may come first
-				return json.Unmarshal(line, rep)
-			}
-		}
-		return errors.New("no answer among what the login prints")
+		return ReadReply(r, rep)
 	}()
 	if err != nil {
 		conn.Close()
@@ -310,6 +313,20 @@ func (c Client) Serve(ctx context.Context, base, sha string, req, rep any) (net.
 		return nil, nil, Errorf(CodeBootstrap, "the guest on %s did not start: %s", c.Host.Name, strings.TrimPrefix(err.Error(), "ssh: "))
 	}
 	return conn, r, nil
+}
+
+// ReadReply reads the next line that holds a JSON object: a login banner may come first.
+func ReadReply(r *bufio.Reader, into any) error {
+	for range 1000 {
+		line, err := r.ReadSlice('\n')
+		if err != nil {
+			return err
+		}
+		if bytes.HasPrefix(line, []byte("{")) {
+			return json.Unmarshal(line, into)
+		}
+	}
+	return errors.New("no answer among what the login prints")
 }
 
 // Attached starts the line that `rsap guest attach` prints before the link's bytes. What a login shell printed before

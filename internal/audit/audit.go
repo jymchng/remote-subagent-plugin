@@ -37,21 +37,26 @@ const MaxDetail = 200
 
 // Operations. The set is closed so a reader can filter on it.
 const (
-	OpSpawn       = "spawn"        // a session was started (or refused) on this machine
-	OpStop        = "stop"         // a session was stopped on this machine
-	OpMeshInit    = "mesh_init"    // this machine founded a mesh
-	OpToken       = "token"        // the founder minted a join token (never the secret)
-	OpJoin        = "join"         // a machine joined (on the founder: signed; on the joiner: joined)
-	OpRenew       = "renew"        // the founder renewed a machine's certificate
-	OpRevoke      = "revoke"       // a machine was revoked
-	OpUnrevoke    = "unrevoke"     // a machine's name block was lifted
-	OpReplace     = "replace"      // unrevoke for `rsap mesh token --replace`
-	OpRevocations = "revocations"  // a newer signed revocation list was stored on this machine
-	OpAliasGrant  = "alias_grant"  // this machine answered another's alias reservation
-	OpAliasCancel = "alias_cancel" // a reservation this machine granted was cancelled
-	OpAliasRename = "alias_rename" // a session's alias was changed to settle a clash
-	OpAliasSet    = "alias_set"    // an operator set or removed a session's alias (`rsap alias`)
-	OpSpoolPurge  = "spool_purge"  // an operator dropped queued messages (`rsap spool purge`)
+	OpSpawn         = "spawn"          // a session was started (or refused) on this machine
+	OpStop          = "stop"           // a session was stopped on this machine
+	OpMeshInit      = "mesh_init"      // this machine founded a mesh
+	OpToken         = "token"          // the founder minted a join token (never the secret)
+	OpJoin          = "join"           // a machine joined (on the founder: signed; on the joiner: joined)
+	OpRenew         = "renew"          // the founder renewed a machine's certificate
+	OpRevoke        = "revoke"         // a machine was revoked
+	OpUnrevoke      = "unrevoke"       // a machine's name block was lifted
+	OpReplace       = "replace"        // unrevoke for `rsap mesh token --replace`
+	OpRevocations   = "revocations"    // a newer signed revocation list was stored on this machine
+	OpAliasGrant    = "alias_grant"    // this machine answered another's alias reservation
+	OpAliasCancel   = "alias_cancel"   // a reservation this machine granted was cancelled
+	OpAliasRename   = "alias_rename"   // a session's alias was changed to settle a clash
+	OpAliasSet      = "alias_set"      // an operator set or removed a session's alias (`rsap alias`)
+	OpGuestStart    = "guest_start"    // a guest was started (or not) on an SSH host (PRD-35); Target is the host's name
+	OpGuestAttach   = "guest_attach"   // a running guest was attached to
+	OpGuestTakeover = "guest_takeover" // a guest of another member was taken over
+	OpGuestPromote  = "guest_promote"  // a guest became a member
+	OpGuestPurge    = "guest_purge"    // a guest was deleted from its host
+	OpSpoolPurge    = "spool_purge"    // an operator dropped queued messages (`rsap spool purge`)
 )
 
 // Results.
