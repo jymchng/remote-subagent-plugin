@@ -92,7 +92,8 @@ func TestPacedDeliveryAndReceiptsAcrossTheMesh(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr := `{"type":"user","message":{"content":"x <!-- rsap:msg id-000 -->"}}` + "\n" +
-		`{"type":"assistant","message":{"content":"x <!-- rsap:msg id-001 -->"}}` + "\n"
+		`{"type":"assistant","message":{"content":"x <!-- rsap:msg id-001 -->"}}` + "\n" +
+		`{"type":"queue-operation","operation":"enqueue","content":"x <!-- rsap:msg id-002 -->"}` + "\n"
 	if err := os.WriteFile(filepath.Join(dir, dst.SessionID+".jsonl"), []byte(tr), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +102,9 @@ func TestPacedDeliveryAndReceiptsAcrossTheMesh(t *testing.T) {
 	}
 	if s := state("id-001"); s != MsgWritten {
 		t.Errorf("id-001 is %s, want written", s)
+	}
+	if s := state("id-002"); s != MsgWritten {
+		t.Errorf("id-002 is %s, want written: it only waits in Claude Code's queue", s)
 	}
 	l := a.msgOp(context.Background(), "", "src", 5)
 	if len(l.Messages) != 5 || l.Messages[0].MsgID != "id-039" || l.Messages[0].ToAlias != "dst" {
