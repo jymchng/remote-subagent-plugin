@@ -116,7 +116,7 @@ func cmdSSH(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return ExitOK
 		}
 		if p != nil {
-			printProbe(stdout, h.Name, *p)
+			printProbe(stdout, h, *p)
 		}
 		fmt.Fprintf(stdout, "%s is registered: every machine of the mesh can now start sessions there (--machine %s)\n", h.Name, h.Name)
 		return ExitOK
@@ -142,14 +142,14 @@ func cmdSSH(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err != nil {
 			e := daemon.OpError{Code: errCode(err), Error: err.Error()}
 			if p != nil && !*asJSON {
-				printProbe(stdout, pos[0], *p)
+				printProbe(stdout, row.Host, *p)
 			}
 			return opFail("ssh test", *asJSON, stdout, stderr, daemon.SSHReply{OpError: e, Probe: p}, e)
 		}
 		if *asJSON {
 			printJSON(stdout, daemon.SSHReply{Probe: p})
 		} else {
-			printProbe(stdout, pos[0], *p)
+			printProbe(stdout, row.Host, *p)
 		}
 		return ExitOK
 	case "attach":
@@ -241,7 +241,8 @@ func probeHost(h sshhost.Host, meshID string, stdin io.Reader) (*sshhost.Probe, 
 	return p, err
 }
 
-func printProbe(w io.Writer, name string, p sshhost.Probe) {
+func printProbe(w io.Writer, h sshhost.Host, p sshhost.Probe) {
+	name := h.Name
 	claude := "no Claude Code found"
 	if p.Claude != "" {
 		claude = strings.TrimSpace("claude " + p.ClaudeVersion + " at " + p.Claude)
@@ -251,7 +252,7 @@ func printProbe(w io.Writer, name string, p sshhost.Probe) {
 		ram = human(p.RAMFree) + " RAM and "
 	}
 	fmt.Fprintf(w, "%s: %s/%s, %s%s disk free, %s, guest: %s\n", name, p.OS, p.Arch, ram, human(p.DiskFree), claude, p.Guest)
-	if p.Login == "no" {
+	if p.Login == "no" && !h.ForwardSettings {
 		fmt.Fprintf(w, "note: Claude Code seems not to be logged in on %s. Log in there, or register it with --forward-settings.\n", name)
 	}
 }

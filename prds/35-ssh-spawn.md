@@ -214,7 +214,8 @@ Where this differs from the text above and below:
 
 Tests: `tests/ssh_e2e.sh` (real daemons, real `sshd`), `internal/sshhost` (the script in every `sh` found),
 `internal/guest`, `internal/mesh/guest_test.go`, `internal/daemon/guestmode_test.go`, `internal/cli/guest_test.go` (the
-arm64 asset from a fake release).
+arm64 asset from a fake release). Live, 2026-12-22, on a Codespace that had only Claude Code 2.1.355: an Agent call from a
+foreground session, messages, a cut `ssh`, and promotion. The first session was ready 20.6 s after the call.
 
 ## Interfaces
 
