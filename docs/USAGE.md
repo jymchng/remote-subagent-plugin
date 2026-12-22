@@ -29,6 +29,8 @@ The new session does not see your conversation, so put everything it needs into 
 | `--cwd <dir>` | its working directory; it must exist on the machine that runs the session |
 | `--wait <secs>` | how long to wait for the first reply: default 20, 0 returns at once, at most 1,700 |
 | `--allow-spawn <n>` | let the session start sessions itself, `n` levels deep; default 0, it cannot |
+| `--notify <when>` | when the session that started it is told what became of the work: `auto` (default) once the first turn ends, unless the reply already had the answer; `every` after every turn; `off` |
+| `--worktree <base>` | give the session a Git worktree and branch of its own, made from `<base>` (`HEAD`, `main`, a commit) of the repository at `--cwd` |
 
 Only for a remote session:
 

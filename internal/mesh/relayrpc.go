@@ -42,7 +42,7 @@ const maxRPCRelays = 2
 // relayable are the kinds a relay will forward.
 func relayable(kind string) bool {
 	switch kind {
-	case meshproto.KindSpawn, meshproto.KindStop, meshproto.KindInventory,
+	case meshproto.KindSpawn, meshproto.KindStop, meshproto.KindInventory, meshproto.KindResult,
 		meshproto.KindJoinOpen, meshproto.KindJoinUp, meshproto.KindJoinDown:
 		return true
 	}
@@ -165,6 +165,8 @@ func (m *Mesh) serveRPC(ctx context.Context, peer, kind string, body []byte) ([]
 		return srv.HandleSpawn(ctx, body)
 	case meshproto.KindStop:
 		return srv.HandleStop(ctx, body)
+	case meshproto.KindResult:
+		return srv.HandleResult(ctx, body)
 	default:
 		return srv.HandleInventory(ctx, body)
 	}

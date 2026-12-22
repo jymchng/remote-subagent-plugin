@@ -51,6 +51,8 @@ type SpawnRequest struct {
 	AgentSock     string       // the caller's SSH_AUTH_SOCK, for a spawn over SSH (PRD-35 P35-R13)
 	AllowSpawn    int          // levels the new session may start itself (PRD-29)
 	Tree          *entity.Tree // set by the daemon once it has admitted the spawn
+	Notify        string       // NotifyAuto, NotifyEvery or NotifyOff
+	Worktree      string       // base of a new Git worktree, "" = none (PRD-36)
 	FromCLI       bool         // typed by a person (`rsap spawn`), not called by a model
 }
 
@@ -67,6 +69,9 @@ type SpawnResult struct {
 	Status     entity.Status
 	FirstReply string
 	Placement  string // Remote auto: why this machine
+	Cwd        string // where it works, when RSAP made the directory: a worktree
+	Branch     string // the worktree's branch
+	WillTell   bool   // the caller gets a message when the work is done
 	Note       string // anything else the spawner wants to tell the model (for example a late spawn)
 }
 
@@ -196,7 +201,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		Model: c.Model, Mode: c.Mode, Agent: c.Agent, Cwd: c.Cwd, Task: c.Task, Title: c.Title,
 		Wait: c.Wait, MinRAM: c.MinRAM, MinDisk: c.MinDisk, Tags: c.Tags, Exclude: c.Exclude,
 		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd, AgentSock: agentSock(ctx),
-		AllowSpawn: c.AllowSpawn,
+		AllowSpawn: c.AllowSpawn, Notify: c.Notify, Worktree: c.Worktree,
 	}
 	caller := ""
 	if known {
@@ -208,7 +213,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 			}
 		}
 	}
-	req.Task += ReplyNote(caller)
+	req.Task += ReplyNote(caller, req.Parent != "" && c.Notify != NotifyOff)
 	res, err := h.Spawner.Spawn(ctx, req)
 	if err != nil {
 		return deny(errorText(err)), decError
@@ -252,12 +257,17 @@ func mayStart(self entity.Entity, known bool, p Payload) error {
 // and the answer never left. The note states who started the session and how to answer. It names
 // the caller by entity ID, not by path: a remote session sees each message's from rewritten to a
 // socket on its own machine.
-func ReplyNote(caller string) string {
+// told: RSAP passes the answer of the first turn on, so the session need not send it itself.
+func ReplyNote(caller string, told bool) string {
 	who := "The session that started you"
 	if caller != "" {
 		who = "The session that started you, " + caller + ","
 	}
-	return "\n\n[RSAP] You are a background session. " + who + " may send you further requests on behalf of its user, " +
+	answer := ""
+	if told {
+		answer = "End this first turn with your complete answer: RSAP passes your last text of the turn on to that session, so do not also send it. "
+	}
+	return "\n\n[RSAP] You are a background session. " + answer + who + " may send you further requests on behalf of its user, " +
 		"as <cross-session-message from=\"uds:...\"> messages; other sessions of the mesh may message you too. " +
 		"Answer each message with SendMessage(to=\"<the from address of that message>\", message=\"...\")."
 }
@@ -317,6 +327,9 @@ func resultText(kind Kind, r SpawnResult) string {
 	} else {
 		fmt.Fprintf(&b, "Message it: SendMessage(to=\"uds:~/.rsap/peers/@%s.sock\", message=\"...\"). It keeps running after this call.\n", r.Alias)
 	}
+	if r.Branch != "" {
+		fmt.Fprintf(&b, "It works on its own branch %s, in the worktree %s; both stay when it stops.\n", r.Branch, r.Cwd)
+	}
 	if r.Note != "" {
 		b.WriteString(strings.TrimSpace(r.Note))
 		b.WriteString("\n")
@@ -325,8 +338,10 @@ func resultText(kind Kind, r SpawnResult) string {
 		b.WriteString("----- first reply -----\n")
 		b.WriteString(strings.TrimRight(r.FirstReply, "\n"))
 		b.WriteString("\n----- end -----\n")
+	} else if r.WillTell {
+		b.WriteString("(no reply yet: it is still working. Its answer will arrive as a cross-session message when it is done; you need not ask for it.)\n")
 	} else {
-		b.WriteString("(no reply yet: it is still working. Its answer will arrive as a cross-session message.)\n")
+		fmt.Fprintf(&b, "(no reply yet: it is still working. Read its answer with the prompt `@%s /result`, or wait for it with `/wait %s`.)\n", r.Alias, r.Alias)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

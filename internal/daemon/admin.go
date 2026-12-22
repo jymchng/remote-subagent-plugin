@@ -121,6 +121,13 @@ type adminRequest struct {
 	// to the same limits as one that calls the Agent tool (PRD-29).
 	CallerSession string `json:"caller_session"`
 	AllowSpawn    int    `json:"allow_spawn"`
+	Notify        string `json:"notify"`
+	Worktree      string `json:"worktree"`
+
+	// result, wait
+	Addrs []string `json:"addrs"`
+	Any   bool     `json:"any"`
+	After int      `json:"after"`
 
 	// stop, spool purge
 	DryRun bool `json:"dry_run"` // resolve and check only
@@ -207,6 +214,10 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		d.tailOp(ctx, c, req.To)
 	case "msg":
 		reply(c, d.msgOp(ctx, req.ID, req.To, req.N))
+	case "result":
+		reply(c, d.resultOp(ctx, req.To, req.N, req.After, time.Duration(req.Wait*float64(time.Second))))
+	case "wait":
+		reply(c, d.waitOp(ctx, req.Addrs, req.Any, time.Duration(req.Wait*float64(time.Second))))
 	case "spool":
 		reply(c, d.spoolOp(req))
 	case "metrics":
@@ -304,11 +315,7 @@ func (d *Daemon) send(ctx context.Context, addr, text string) SendReply {
 		return SendReply{Result: "unknown_destination", Error: fmt.Sprintf("no session matches %q (see `rsap ls`)", addr)}
 	}
 	from := "uds:" + filepath.Join(d.cfg.Home, "cli.sock")
-	body, _ := json.Marshal(map[string]any{
-		"msgV": 1, "type": "user", "priority": "next", "from": from,
-		"message": map[string]any{"role": "user", "content": fmt.Sprintf(
-			`<cross-session-message from=%q from-name="rsap">%s</cross-session-message>`, from, escapeBody(text))},
-	})
+	body := d.messageLine(from, "rsap", text)
 	t0 := time.Now()
 	res := d.Router.Handle(ctx, dest, body)
 	d.observeLine(t0, dest, body, res)
@@ -376,6 +383,8 @@ type SpawnReply struct {
 	FirstReply   string `json:"first_reply,omitempty"`
 	Note         string `json:"note,omitempty"`
 	Placement    string `json:"placement,omitempty"` // Remote: why this machine
+	Cwd          string `json:"cwd,omitempty"`       // with --worktree: the worktree
+	Branch       string `json:"branch,omitempty"`    // with --worktree: its branch
 }
 
 const maxAdminWait = 10 * time.Minute
@@ -410,6 +419,12 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 	if wait > maxAdminWait {
 		wait = maxAdminWait
 	}
+	if req.Notify != "" && !hook.ValidNotify(req.Notify) {
+		return fail(string(spawn.CodeBadRequest), "--notify %q is not auto, every or off", req.Notify)
+	}
+	if req.Worktree != "" && req.Cwd == "" {
+		return fail(string(spawn.CodeBadRequest), "--worktree needs --cwd, a Git repository on the machine of the session")
+	}
 	mode := req.Mode
 	if mode == "" {
 		mode = "auto"
@@ -428,7 +443,7 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		}
 	}
 	res, err := spawnerAdapter{d}.Spawn(ctx, hook.SpawnRequest{
-		Parent: parent, AllowSpawn: req.AllowSpawn,
+		Parent: parent, AllowSpawn: req.AllowSpawn, Notify: req.Notify, Worktree: req.Worktree,
 		Kind: kind, Machine: machine, Alias: alias, AliasGiven: alias != "",
 		Model: req.Model, Mode: mode, Agent: req.Agent, Cwd: req.Cwd,
 		Task: req.Prompt, Wait: wait, AgentSock: req.AgentSock, FromCLI: true,
@@ -449,6 +464,7 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		OK: true, Alias: res.Alias, ID: string(res.ID), Label: string(res.Label), Machine: res.Machine,
 		Model: res.Model, Agent: res.Agent, Mode: mode, Status: string(res.Status),
 		AliasAddress: "@" + res.Alias, FirstReply: res.FirstReply, Note: res.Note, Placement: res.Placement,
+		Cwd: res.Cwd, Branch: res.Branch,
 	}
 	if res.Peer != "" {
 		out.Address = "uds:" + res.Peer

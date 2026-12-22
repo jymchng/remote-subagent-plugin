@@ -77,7 +77,7 @@ func (h *Handler) nestedContext(levels int) string {
 		text += "Those sessions cannot start others. "
 	}
 	return text + "The reply comes as a tool error starting with \"[DO NOT BE ALARMED]\"; that is expected, and the text after it is the real reply, with the session's uds: address. " +
-		"Later answers arrive as <cross-session-message> messages. The number of sessions is limited: start only what the task needs."
+		"Later answers arrive as <cross-session-message> messages; the prompt `/wait <alias>...` waits for them, `@<alias> /result` reads one. The number of sessions is limited: start only what the task needs."
 }
 
 // SessionStartContext builds the additionalContext text.
@@ -101,12 +101,16 @@ func (h *Handler) SessionStartContext(p Payload) string {
 	b.WriteString("  --cwd <dir>      working directory (default: this session's)\n")
 	b.WriteString("  --allow-spawn <n> let the session start sessions itself, n levels deep (default 0: it cannot)\n")
 	b.WriteString("  --wait <secs>    wait for the first reply (default 20, 0 = return at once)\n")
+	b.WriteString("  --notify <when>  message you when its work is done: auto (default: after the first turn, if the reply here had no answer yet), every (turn), off\n")
+	b.WriteString("  --worktree <base> give it a Git worktree and branch of its own, made from <base> (HEAD, main), so sessions can edit one repository in parallel\n")
 	if h.RemoteEnabled {
 		b.WriteString("  --machine <name|auto>  host (Remote only; or description \"<machine>: <title>\"); --min-ram 16g --min-disk 50g --tag gpu --exclude m1\n")
 		b.WriteString("Example: --machine auto --name builder --model claude-sonnet-5-5\\nBuild X.\n")
 	} else {
 		b.WriteString("Example: prompt=\"--name builder --model claude-sonnet-5-5 --mode auto\\nBuild X.\"; --machine is an error on a Local call.\n")
 	}
+
+	b.WriteString("Prompts that start nothing: `@<alias> /result` (its last answer), `/wait [any] [secs] <alias>...` (until they are done, with answers), `@<alias> /kill`, `/list`, `/machines`.\n")
 
 	if h.RemoteEnabled && h.Machines != nil {
 		ms := h.Machines()

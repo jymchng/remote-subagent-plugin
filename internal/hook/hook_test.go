@@ -114,7 +114,7 @@ func TestPreToolUseGoldenDeny(t *testing.T) {
 	}
 	r := sp.last()
 	if r.Kind != KindLocal || r.Alias != "builder" || r.Model != "claude-sonnet-5-5" || r.Agent != "Explore" || r.Mode != "auto" ||
-		r.Task != "Build X"+ReplyNote("main (box/0a1b2c3d)") || r.Parent != callerID || r.CallerSession != "fg-session" || r.CallerCwd != "/work" ||
+		r.Task != "Build X"+ReplyNote("main (box/0a1b2c3d)", true) || r.Parent != callerID || r.CallerSession != "fg-session" || r.CallerCwd != "/work" ||
 		r.CallerAddress != "uds:/home/u/.rsap/peers/box-0a1b2c3d.sock" || r.Wait != DefaultWait {
 		t.Fatalf("unexpected request: %+v", r)
 	}
@@ -133,7 +133,7 @@ func TestSpawnedTaskCarriesReplyNote(t *testing.T) {
 	}
 	h.Session = nil // the caller is unknown: the note is still there, without a name
 	h.PreToolUse(context.Background(), agentPayload("LocalClaudeSession", "Build Y"))
-	if task = sp.last().Task; task != "Build Y"+ReplyNote("") || !strings.Contains(task, "The session that started you may send") {
+	if task = sp.last().Task; task != "Build Y"+ReplyNote("", false) || !strings.Contains(task, "The session that started you may send") {
 		t.Fatalf("task without caller: %q", task)
 	}
 }

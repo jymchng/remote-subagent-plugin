@@ -9,6 +9,7 @@ import (
 
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 	"github.com/jymchng/remote-subagent-plugin/internal/obs"
+	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 )
 
 // DefaultSpawnTimeout is the spawn timeout the RPC timeout is derived from (P13-R9).
@@ -175,6 +176,21 @@ func (c *Client) Stop(ctx context.Context, machine string, req meshproto.StopReq
 	return err
 }
 
+// Result asks machine for a turn of one of its sessions.
+func (c *Client) Result(ctx context.Context, machine string, req meshproto.ResultRequest) (out spawn.TurnResult, err error) {
+	rb, terr, err := c.do(ctx, machine, meshproto.KindResult, req, time.Duration(req.WaitMS)*time.Millisecond+c.timeout())
+	if terr != nil {
+		return out, terr
+	}
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(rb, &out); err != nil {
+		return out, fmt.Errorf("rpc: decoding result reply: %w", err)
+	}
+	return out, nil
+}
+
 // Inventory fetches machine's inventory.
 func (c *Client) Inventory(ctx context.Context, machine string) (meshproto.InventoryReply, error) {
 	rb, terr, err := c.do(ctx, machine, meshproto.KindInventory, struct{}{}, c.timeout())
@@ -203,6 +219,8 @@ func (s *Server) Dispatch(ctx context.Context, kind string, body []byte) (string
 		h = s.HandleStop
 	case meshproto.KindInventory:
 		h = s.HandleInventory
+	case meshproto.KindResult:
+		h = s.HandleResult
 	default:
 		eb, _ := json.Marshal(meshproto.ErrorBody{Code: "unknown_kind", Message: kind})
 		return meshproto.KindError, eb, nil

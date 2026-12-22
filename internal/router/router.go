@@ -90,6 +90,9 @@ type Result struct {
 // Envelope is router-level metadata that travels beside a line, never inside it. A relay
 // (W2) passes the Hops it received; Handle uses a zero Envelope.
 type Envelope struct {
+	// As sends in the name of a session of this machine, for what RSAP passes on about it. There is no receipt: the
+	// session did not send it, and must not be told when it is dropped.
+	As      entity.ID
 	Hops    int    // router hops already crossed
 	TraceID string // rsap_trace_id; generated when empty
 	// Sender, when set, names the sending entity directly (a line that came from another
@@ -453,6 +456,12 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	var detail string
 	if env.Control {
 		sender = entity.Entity{ID: entity.ID(r.cfg.Machine + "/@rsap"), Machine: r.cfg.Machine, Alias: "rsap", Role: entity.RoleExt, Socket: r.cfg.ControlSocket}
+	} else if env.As != "" {
+		if e, ok := r.cfg.Registry.Get(env.As); ok {
+			sender = *e
+		} else {
+			code, detail = Malformed, "no session "+string(env.As)
+		}
 	} else if env.Sender != "" {
 		if e, ok := r.cfg.Registry.Get(env.Sender); ok {
 			sender = *e
@@ -481,7 +490,7 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	var queued func(entity.ID) func()
 	if env.Sender != "" {
 		key = string(sender.ID) + " " + base.MsgID
-	} else if r.cfg.Observe != nil && !env.Control {
+	} else if r.cfg.Observe != nil && !env.Control && env.As == "" {
 		// line belongs to the caller again once submit returns, but a paced or woken delivery ends
 		// later, so those are reported with a copy.
 		kept := line
@@ -540,7 +549,7 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	r.st.broadcasts.Add(1)
 	col := &collector{r: r, base: base, left: len(targets), total: len(targets), done: done}
 	child := col.child
-	if env.Sender == "" && !env.Control && r.cfg.Observe != nil {
+	if env.Sender == "" && !env.Control && env.As == "" && r.cfg.Observe != nil {
 		kept := append([]byte(nil), line...)
 		child = func(res Result) { r.cfg.Observe(sender, kept, res); col.child(res) }
 	}

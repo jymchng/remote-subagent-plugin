@@ -103,10 +103,14 @@ func usage(w io.Writer) {
                    (--detail: CPUs, CPU%, OS, Claude version, round-trip time)
   resolve <addr> [--json]        what an address (ID, alias, @alias, uds: path) leads to
   alias ls | set <addr> <alias> | rm <addr>   list, change or remove session aliases
-  send <addr> <text>   send a message to a session
+  send [--wait SECONDS] <addr> <text|->   send a message to a session (-: from standard input);
+                   --wait prints its answer
+  result <addr> [--turn N] [--json]       what a session answered last
+  wait <addr>... [--any] [--timeout D] [--json]   wait until sessions are done, print their answers
   tail [<addr>] [-n N] [--json]  watch messages and spawns as they happen
   spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR]
-              [--wait SECONDS] [--allow-spawn N] [--json] "<prompt>"
+              [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off]
+              [--worktree BASE] [--json] "<prompt>"|-
                    start a [LOCAL] background session on this machine
   stop [--tree] <addr> [--yes] [--json]   stop a background session (asks on a terminal;
                    --tree: and every session below it)
@@ -168,9 +172,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "ls":
 		return cmdLs(rest, stdout, stderr)
 	case "send":
-		return cmdSend(rest, stdout, stderr)
+		return cmdSend(rest, stdin, stdout, stderr)
 	case "spawn":
-		return cmdSpawn(rest, stdout, stderr)
+		return cmdSpawn(rest, stdin, stdout, stderr)
 	case "stop":
 		return cmdStop(rest, stdin, stdout, stderr)
 	case "doctor":
@@ -190,6 +194,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdAlias(rest, stdout, stderr)
 	case "resolve":
 		return cmdResolve(rest, stdout, stderr)
+	case "result":
+		return cmdResult(rest, stdout, stderr)
+	case "wait":
+		return cmdWait(rest, stdout, stderr)
 	case "msg":
 		return cmdMsg(rest, stdout, stderr)
 	case "spool":
@@ -575,32 +583,6 @@ func treeOrder(all []daemon.Listed) ([]daemon.Listed, map[string]int) {
 	}
 	walk("", 0)
 	return out, depth
-}
-
-func cmdSend(args []string, stdout, stderr io.Writer) int {
-	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: rsap send <addr> <text>")
-		return ExitUsage
-	}
-	var r daemon.SendReply
-	if err := adminRPC(map[string]any{"op": "send", "to": args[0], "text": strings.Join(args[1:], " ")}, &r); err != nil {
-		fmt.Fprintln(stderr, "rsap send: daemon not running (start it with `rsap up`)")
-		return ExitNotRunning
-	}
-	fmt.Fprintln(stdout, r.Result)
-	if r.Error != "" {
-		fmt.Fprintln(stderr, "rsap send:", r.Error)
-	}
-	if r.MsgID != "" {
-		fmt.Fprintln(stderr, "msg_id", r.MsgID)
-	}
-	switch r.Result {
-	case "delivered", "queued":
-		return ExitOK
-	case "unknown_destination":
-		return ExitNotFound
-	}
-	return ExitGeneric
 }
 
 // cmdHook is `rsap hook <event>`, a Claude Code command hook (stdin payload, stdout answer).

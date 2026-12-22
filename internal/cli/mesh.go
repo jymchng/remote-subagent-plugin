@@ -307,7 +307,7 @@ func meshLs(args []string, stdout, stderr io.Writer) int {
 }
 
 // cmdSpawnRemote is `rsap spawn remote [--machine NAME|auto] ...` (PRD-13).
-func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
+func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("spawn remote", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	machine := fs.String("machine", "auto", "machine name, auto to let the daemon choose, or ssh://[user@]host[:port]")
@@ -318,6 +318,8 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 	cwd := fs.String("cwd", "", "absolute working directory that already exists on the remote machine")
 	wait := fs.Float64("wait", 20, "seconds to wait for the first reply; 0 returns at once")
 	allow := fs.Int("allow-spawn", 0, "let the session start sessions itself, this many levels deep")
+	notify := fs.String("notify", "", "when a session runs this command: message it at the end of the first turn (auto), of every turn, or off")
+	worktree := fs.String("worktree", "", "make a Git worktree and branch for the session from this branch or commit")
 	minRAM := fs.String("min-ram", "", "auto placement: at least this much free RAM, e.g. 16g")
 	minDisk := fs.String("min-disk", "", "auto placement: at least this much free disk")
 	tag := fs.String("tag", "", "auto placement: only machines with this tag")
@@ -327,15 +329,15 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return ExitUsage
 	}
-	prompt := strings.TrimSpace(strings.Join(pos, " "))
-	if prompt == "" {
+	prompt, err := promptText(pos, stdin)
+	if prompt = strings.TrimSpace(prompt); err != nil || prompt == "" {
 		fmt.Fprintln(stderr, `usage: rsap spawn remote [--machine NAME|auto] [flags] "<prompt>"`)
 		return ExitUsage
 	}
 	req := map[string]any{
 		"op": "spawn", "remote": true, "machine": *machine, "agent_sock": os.Getenv("SSH_AUTH_SOCK"), "prompt": prompt, "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait, "min_ram": *minRAM, "min_disk": *minDisk,
-		"allow_spawn": *allow, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
 	}
 	if *tag != "" {
 		req["tags"] = []string{*tag}
@@ -363,6 +365,9 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 		}
 		if r.Model != "" {
 			fmt.Fprintf(stdout, "  model:   %s\n", r.Model)
+		}
+		if r.Branch != "" {
+			fmt.Fprintf(stdout, "  branch:  %s\n  cwd:     %s\n", r.Branch, r.Cwd)
 		}
 		if r.FirstReply != "" {
 			fmt.Fprintf(stdout, "first reply:\n%s\n", r.FirstReply)

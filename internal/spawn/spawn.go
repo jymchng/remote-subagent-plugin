@@ -37,6 +37,8 @@ type Request struct {
 	Parent entity.ID     // spawning entity, may be empty
 	Tree   entity.Tree   // checked by the daemon (PRD-29)
 	Wait   time.Duration // how long to wait for the first reply; 0 = return at once
+	// Worktree, a branch or commit, gives the session its own Git worktree and branch of Cwd's repository (PRD-36).
+	Worktree string
 }
 
 // Result describes the session that now exists.
@@ -57,6 +59,7 @@ type Result struct {
 	// ReplyError is true when the first turn ended with an API error instead of an answer.
 	ReplyError bool
 	Label      entity.Label
+	Branch     string // of the worktree Cwd is in; "" without Request.Worktree
 }
 
 // SetMaxEntities changes the registry limit at runtime (`rsap config reload`); n <= 0 means
@@ -112,6 +115,9 @@ type Config struct {
 	// GrantSettings returns the --settings file for a session that may start `grant` further levels (PRD-29). nil, or
 	// an answer of "": SettingsFile.
 	GrantSettings func(grant int) string
+
+	// OnStop runs when a session has been stopped on request, not for the stop that is part of waking one.
+	OnStop func(id entity.ID)
 
 	Audit     *audit.Log
 	Transport string // goes into those records
@@ -426,6 +432,20 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 		return res, err
 	}
 
+	branch := ""
+	if req.Worktree != "" {
+		dir, br, undo, werr := addWorktree(ctx, req.Cwd, req.Worktree, req.Alias)
+		if werr != nil {
+			return res, werr
+		}
+		defer func() {
+			if err != nil {
+				undo()
+			}
+		}()
+		req.Cwd, branch = dir, br
+	}
+
 	spawnCtx, cancelSpawn := context.WithTimeout(ctx, s.cfg.SpawnTimeout)
 	defer cancelSpawn()
 	timedOut := func() bool { return ctx.Err() == nil && spawnCtx.Err() == context.DeadlineExceeded }
@@ -498,7 +518,7 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 
 	res = Result{
 		ID: id, Alias: req.Alias, Name: e.Name, Model: req.Model, Agent: req.Agent, Mode: req.Mode,
-		SessionID: ref.SessionID, PID: ref.PID, Socket: ref.Socket, Cwd: req.Cwd, Label: req.Label,
+		SessionID: ref.SessionID, PID: ref.PID, Socket: ref.Socket, Cwd: req.Cwd, Label: req.Label, Branch: branch,
 	}
 	res.applyReadBack(snap)
 

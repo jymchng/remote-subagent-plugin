@@ -275,6 +275,12 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	// other member, this one included, before it execs claude), so a refusal comes back here as an
 	// alias_taken reply. Running a second round from this side would make this machine refuse the
 	// owner's own claim.
+	if r.Worktree != "" { // an older rsap would ignore it and work in the repository itself
+		_, err := d.RPCClient.Result(ctx, chosen.Machine, meshproto.ResultRequest{})
+		if tooOld(err) {
+			return hook.SpawnResult{}, &codedErr{"unsupported", "rsap on " + chosen.Machine + " is too old for --worktree: upgrade it to 2.9.0 or later"}
+		}
+	}
 	cwd := r.Cwd // only an absolute path that exists ON THE REMOTE is accepted there; a local-only cwd is dropped
 	if cwd != "" && !strings.HasPrefix(cwd, "/") {
 		cwd = ""
@@ -286,6 +292,7 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 		Alias: r.Alias, Prompt: r.Task, Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
 		WaitMS: r.Wait.Milliseconds(), Parent: r.Parent, Caller: d.cfg.Machine,
 		AllowSpawn: r.AllowSpawn, Nested: r.Tree != nil && r.Tree.Depth > 1,
+		Notify: r.Notify, Worktree: r.Worktree,
 	})
 	done := obs.Event{Name: obs.SpanSpawnDone, TraceID: trace, Peer: chosen.Machine, Result: "ok", Entity: string(resp.Entity.ID)}
 	if r.Tree != nil {
@@ -327,7 +334,10 @@ func (d *Daemon) remoteResult(machine string, reason rpc.Reason, resp meshproto.
 	out := hook.SpawnResult{
 		Label: entity.LabelRemote, Machine: machine, Alias: resp.Entity.Alias, ID: resp.Entity.ID,
 		Model: resp.Model, Agent: resp.Agent, FirstReply: resp.FirstReply, Status: resp.Entity.Status,
-		Placement: string(reason), Note: note,
+		Placement: string(reason), Note: note, WillTell: resp.WillTell, Branch: resp.Branch,
+	}
+	if resp.Branch != "" {
+		out.Cwd = resp.Entity.Cwd
 	}
 	if e, ok := d.Registry.Get(resp.Entity.ID); ok {
 		out.Peer = d.Peers.SocketFor(*e)
@@ -402,14 +412,19 @@ func (d *Daemon) aliasRenamed(e entity.Entity, old string) {
 // controlSocket is the peer socket of @rsap.
 func (d *Daemon) controlSocket() string { return filepath.Join(d.cfg.PeersDir(), "@rsap.sock") }
 
-// tellSession sends a session a message from @rsap, in the background. done (may be nil) gets the router's answer.
-func (d *Daemon) tellSession(id entity.ID, text string, done func(res string)) {
-	from := "uds:" + d.controlSocket()
-	body, _ := json.Marshal(map[string]any{
+// messageLine is a cross-session message as Claude Code writes it.
+func (d *Daemon) messageLine(from, name, text string) []byte {
+	b, _ := json.Marshal(map[string]any{
 		"msgV": 1, "type": "user", "priority": "next", "from": from,
 		"message": map[string]any{"role": "user", "content": fmt.Sprintf(
-			`<cross-session-message from=%q from-name="rsap">%s</cross-session-message>`, from, escapeBody(text))},
+			`<cross-session-message from=%q from-name=%q>%s</cross-session-message>`, from, name, escapeBody(text))},
 	})
+	return b
+}
+
+// tellSession sends a session a message from @rsap, in the background. done (may be nil) gets the router's answer.
+func (d *Daemon) tellSession(id entity.ID, text string, done func(res string)) {
+	body := d.messageLine("uds:"+d.controlSocket(), "rsap", text)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
