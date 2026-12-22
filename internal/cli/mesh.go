@@ -29,7 +29,7 @@ var meshStdin io.Reader = os.Stdin
 
 func cmdMesh(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: rsap mesh init|token|join|ls|revoke|unrevoke")
+		fmt.Fprintln(stderr, "usage: rsap mesh init|token|join|ls|peer|revoke|unrevoke")
 		return ExitUsage
 	}
 	switch args[0] {
@@ -41,10 +41,12 @@ func cmdMesh(args []string, stdout, stderr io.Writer) int {
 		return meshJoin(args[1:], stdout, stderr)
 	case "ls":
 		return meshLs(args[1:], stdout, stderr)
+	case "peer":
+		return meshPeer(args[1:], stdout, stderr)
 	case "revoke", "unrevoke":
 		return meshRevoke(args[0], args[1:], meshStdin, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "rsap mesh: unknown subcommand %q (want init, token, join, ls, revoke or unrevoke)\n", args[0])
+	fmt.Fprintf(stderr, "rsap mesh: unknown subcommand %q (want init, token, join, ls, peer, revoke or unrevoke)\n", args[0])
 	return ExitUsage
 }
 
@@ -53,9 +55,13 @@ func meshInit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mesh init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "this machine's name (default: the hostname)")
-	listen := fs.String("listen", "0.0.0.0:7777", "host:port this machine accepts mesh links on (join uses port+1)")
+	listen := fs.String("listen", "0.0.0.0:7777", "host:port this machine accepts mesh links on (join uses port+1); none: outbound-only")
+	noListen := fs.Bool("no-listen", false, "same as --listen none")
 	if _, err := parseInterspersed(fs, args); err != nil {
 		return ExitUsage
+	}
+	if *noListen {
+		*listen = daemon.ListenNone
 	}
 	machine := *name
 	if machine == "" {
@@ -70,6 +76,11 @@ func meshInit(args []string, stdout, stderr io.Writer) int {
 		return ExitGeneric
 	}
 	fmt.Fprintf(stdout, "mesh created: this machine is %q and holds the CA key (%s/pki/ca.key).\n", machine, Home())
+	if *listen == daemon.ListenNone {
+		fmt.Fprintln(stdout, "It accepts no connections. Another machine must join it first, which needs one it can be reached on:")
+		fmt.Fprintln(stdout, "use `--listen 127.0.0.1:7777` and `rsap mesh token --join-via ssh://user@host` if others can ssh to this machine.")
+		return ExitOK
+	}
 	fmt.Fprintf(stdout, "It will accept mesh links on %s and joins on port %s.\n", *listen, nextPort(*listen))
 	fmt.Fprintln(stdout, "Next: `rsap up`, then `rsap mesh token --host <this machine's address>` and run the printed `rsap mesh join` on another machine.")
 	return ExitOK
@@ -92,6 +103,8 @@ func meshToken(args []string, stdout, stderr io.Writer) int {
 	ttl := fs.Duration("ttl", 15*time.Minute, "how long the token is valid")
 	uses := fs.Int("uses", 1, "how many machines may join with it")
 	host := fs.String("host", "", "address other machines use to reach this one (host or host:port); required")
+	joinAt := fs.String("join-at", "", "MACHINE accepts the join on this machine's behalf, for when nobody can dial this one (needs the daemon)")
+	joinVia := fs.String("join-via", "", "ssh://[user@]host[:port][/mesh-port]: the other machine reaches this one with ssh")
 	replace := fs.String("replace", "", "lift the revocation of MACHINE so it can join again with a new certificate (its old one stays rejected)")
 	if _, err := parseInterspersed(fs, args); err != nil {
 		return ExitUsage
@@ -106,14 +119,9 @@ func meshToken(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "rsap mesh token:", err)
 		return ExitGeneric
 	}
-	if *host == "" {
-		fmt.Fprintln(stderr, "rsap mesh token: --host is required (the address other machines can reach this one on)")
-		return ExitUsage
-	}
-	_, port, _ := net.SplitHostPort(mc.Listen)
-	h := *host
-	if _, _, err := net.SplitHostPort(h); err != nil {
-		h = net.JoinHostPort(strings.Trim(h, "[]"), port)
+	h, code := tokenSeed(mc.Listen, *host, *joinAt, *joinVia, *ttl, stderr)
+	if code != ExitOK {
+		return code
 	}
 	if *replace != "" { // P04-R8: the revoked machine may come back, with a new certificate
 		if _, err := m.Replace(*replace); err != nil {
@@ -140,13 +148,15 @@ func meshJoin(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "this machine's name (default: the hostname)")
 	listen := fs.String("listen", "0.0.0.0:7777", "host:port this machine accepts mesh links on")
+	noListen := fs.Bool("no-listen", false, "nobody can dial this machine: it dials the others (same as --listen none)")
+	joinVia := fs.String("join-via", "", "reach the founder with ssh: ssh://[user@]host[:port][/mesh-port]")
 	replace := fs.Bool("replace", false, "take a new identity although this machine holds one (after the founder ran `rsap mesh token --replace`); the old one is kept aside")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return ExitUsage
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(stderr, "usage: rsap mesh join <token> [--name MACHINE] [--listen HOST:PORT] [--replace]")
+		fmt.Fprintln(stderr, "usage: rsap mesh join <token> [--name MACHINE] [--listen HOST:PORT | --no-listen] [--join-via ssh://USER@HOST] [--replace]")
 		return ExitUsage
 	}
 	tok, err := pki.ParseToken(pos[0])
@@ -157,6 +167,17 @@ func meshJoin(args []string, stdout, stderr io.Writer) int {
 	machine := *name
 	if machine == "" {
 		machine = MachineName()
+	}
+	if *noListen {
+		*listen = daemon.ListenNone
+	}
+	if *joinVia != "" {
+		via, err := viaSSH(*joinVia, tok.Seeds)
+		if err != nil {
+			fmt.Fprintln(stderr, "rsap mesh join:", err)
+			return ExitUsage
+		}
+		tok.Seeds = []string{via}
 	}
 	if len(tok.Seeds) == 0 {
 		fmt.Fprintln(stderr, "rsap mesh join: the token names no seed machine")
@@ -186,7 +207,7 @@ func meshJoin(args []string, stdout, stderr io.Writer) int {
 			last = err
 			continue
 		}
-		raw, err := net.DialTimeout("tcp", joinAddr, 10*time.Second)
+		raw, err := dialJoin(joinAddr)
 		if err != nil {
 			last = err
 			continue
@@ -216,6 +237,9 @@ func meshJoin(args []string, stdout, stderr io.Writer) int {
 		return ExitGeneric
 	}
 	fmt.Fprintf(stdout, "joined mesh %s as %q. Run `rsap up`.\n", id.MeshID, machine)
+	if *listen == daemon.ListenNone {
+		fmt.Fprintln(stdout, "This machine is outbound-only: it dials the others, and those that listen nowhere either reach it through them.")
+	}
 	return ExitOK
 }
 
@@ -239,11 +263,17 @@ func meshLs(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "this machine is not in a mesh (see `rsap mesh init` and `rsap mesh join`)")
 		return ExitOK
 	}
-	fmt.Fprintf(stdout, "mesh %s, this machine %s, listening on %s, certificate expires %s\n", r.MeshID, r.Machine, r.Listen, r.CertEnds)
+	fmt.Fprintf(stdout, "mesh %s, this machine %s, listening on %s, certificate expires %s\n", r.MeshID, r.Machine, orNone(r.Listen), r.CertEnds)
+	if r.Reachable != "" {
+		fmt.Fprintf(stdout, "reachable: %s\n", reachableText(r.Reachable))
+	}
 	if r.CertErr != "" {
 		fmt.Fprintf(stdout, "WARNING: the certificate was not renewed: %s\n", r.CertErr)
 	}
-	fmt.Fprintf(stdout, "%-20s %-6s %-9s %s\n", "MACHINE", "LINK", "QUEUED", "SINCE")
+	for a, why := range r.DialErrors {
+		fmt.Fprintf(stdout, "cannot dial %s: %s\n", a, why)
+	}
+	fmt.Fprintf(stdout, "%-20s %-7s %-9s %-20s %s\n", "MACHINE", "LINK", "QUEUED", "SINCE", "PATH")
 	for _, m := range r.Machines {
 		state := "down"
 		if m.Up {
@@ -258,11 +288,20 @@ func meshLs(args []string, stdout, stderr io.Writer) int {
 		if m.Self {
 			state = "self"
 		}
-		since := ""
+		since := "-"
 		if !m.Since.IsZero() {
 			since = m.Since.Format(time.RFC3339)
 		}
-		fmt.Fprintf(stdout, "%-20s %-6s %-9d %s\n", m.Name, state, m.Queued, since)
+		path := m.Path
+		if path == "" {
+			path = "-"
+		}
+		if m.Sponsor != "" {
+			path += " (SSH guest of " + m.Sponsor + ")"
+		} else if m.OutboundOnly {
+			path += " (outbound-only)"
+		}
+		fmt.Fprintf(stdout, "%-20s %-7s %-9d %-20s %s\n", m.Name, state, m.Queued, since, path)
 	}
 	return ExitOK
 }
@@ -271,7 +310,7 @@ func meshLs(args []string, stdout, stderr io.Writer) int {
 func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("spawn remote", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	machine := fs.String("machine", "auto", "machine name, or auto to let the daemon choose")
+	machine := fs.String("machine", "auto", "machine name, auto to let the daemon choose, or ssh://[user@]host[:port]")
 	name := fs.String("name", "", "alias for the session")
 	model := fs.String("model", "", "model, saved with the session")
 	mode := fs.String("mode", "", "permission mode (default auto)")
@@ -293,7 +332,7 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 	req := map[string]any{
-		"op": "spawn", "remote": true, "machine": *machine, "prompt": prompt, "alias": *name, "model": *model,
+		"op": "spawn", "remote": true, "machine": *machine, "agent_sock": os.Getenv("SSH_AUTH_SOCK"), "prompt": prompt, "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait, "min_ram": *minRAM, "min_disk": *minDisk,
 	}
 	if *tag != "" {

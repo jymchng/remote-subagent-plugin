@@ -108,7 +108,8 @@ type Config struct {
 	// Audit receives one record per spawn (started or refused) and per stop (PRD-22 P22-R3). nil
 	// records nothing. The actor is audit.ActorFrom(ctx) when the caller set it (the mesh RPC sets
 	// the machine the request came from), otherwise this machine and Request.Parent.
-	Audit *audit.Log
+	Audit     *audit.Log
+	Transport string // goes into those records
 
 	// AliasQuorum, when set, runs after the alias is reserved locally and before claude is started:
 	// it asks the other members to hold the alias too (PRD-07 P07-R4, D18). A non-nil error refuses
@@ -558,6 +559,7 @@ func (s *Spawner) auditSpawn(ctx context.Context, req Request, res Result, err e
 		Op: audit.OpSpawn, Machine: s.cfg.Machine, ActorMachine: a.Machine, ActorEntity: a.Entity,
 		Target: string(res.ID), Alias: entity.StripLabel(req.Alias), Mode: req.Mode, Model: req.Model, Agent: req.Agent,
 	}
+	ev.Transport = s.cfg.Transport
 	if ev.Alias == "" {
 		ev.Alias = res.Alias
 	}

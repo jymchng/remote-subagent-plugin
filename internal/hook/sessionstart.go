@@ -78,9 +78,16 @@ func (h *Handler) SessionStartContext(p Payload) string {
 					fmt.Fprintf(&b, "  ... and %d more (send any message to @rsap)\n", len(ms)-i)
 					break
 				}
+				if m.SSH == "cold" {
+					fmt.Fprintf(&b, "  %s over ssh%s, cold: name it with --machine %s and the first session there takes some seconds more\n", m.Name, viaText(m.Via), m.Name)
+					continue
+				}
 				fmt.Fprintf(&b, "  %s ram %s/%s disk %s/%s load %.1f", m.Name, human(m.FreeRAM), human(m.TotalRAM), human(m.FreeDisk), human(m.TotalDisk), m.Load)
 				if len(m.Tags) > 0 {
 					fmt.Fprintf(&b, " tags %s", strings.Join(m.Tags, ","))
+				}
+				if m.SSH != "" {
+					b.WriteString(" over ssh" + viaText(m.Via))
 				}
 				b.WriteString("\n")
 			}
@@ -96,6 +103,13 @@ func (h *Handler) SessionStartContext(p Payload) string {
 	b.WriteString("A spawn's reply comes back as a tool error that starts with \"[DO NOT BE ALARMED]\": that is expected, and the text after it is the real reply " +
 		"(alias, id, model, uds: address, first answer).\n")
 	return b.String()
+}
+
+func viaText(via string) string {
+	if via == "" {
+		return ""
+	}
+	return " from " + via
 }
 
 func (h *Handler) liveLines(p Payload) string {

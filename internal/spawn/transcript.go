@@ -1,6 +1,7 @@
 package spawn
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -168,6 +169,43 @@ func assistantText(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// InTranscript reports whether text shows in a session's transcript as something the session was given: not in the
+// model's own output, and not only in a queue-operation record, which Claude Code writes when a message arrives
+// while a turn is running, before the session gets it.
+func (s *Spawner) InTranscript(sessionID, text string) bool {
+	if sessionID == "" {
+		return false
+	}
+	paths, _ := filepath.Glob(filepath.Join(s.cfg.ClaudeHome, "projects", "*", sessionID+".jsonl"))
+	for _, p := range paths {
+		if fileHasLine(p, []byte(text)) {
+			return true
+		}
+	}
+	return false
+}
+
+func fileHasLine(path string, text []byte) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 64<<10)
+	for {
+		line, err := r.ReadBytes('\n')
+		if bytes.Contains(line, text) {
+			var rec transcriptRecord
+			if json.Unmarshal(line, &rec) == nil && rec.Type != "assistant" && rec.Type != "queue-operation" {
+				return true
+			}
+		}
+		if err != nil {
+			return false
+		}
+	}
 }
 
 // snapshotTranscript reads a session's transcript once.

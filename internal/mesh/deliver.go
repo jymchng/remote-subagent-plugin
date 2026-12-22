@@ -25,6 +25,7 @@ const (
 	ResultUnknownDestination = "unknown_destination"
 	ResultQueueFull          = "queue_full"
 	ResultUnreachable        = "unreachable"
+	ResultExpired            = "expired" // OnOutcome only: it waited in the spool longer than its TTL
 )
 
 // Send accepts one cross-session line for an entity owned by ANOTHER machine. The line is
@@ -35,6 +36,11 @@ const (
 // from is the sending entity as THIS machine knows it. line is the original line from the
 // sender's SendMessage, unmodified: the owning machine rewrites `from` for itself (PRD-08 P08-R4).
 func (m *Mesh) Send(to, from entity.ID, line []byte, hops int) (result, detail string) {
+	return m.SendID(to, from, line, hops, "")
+}
+
+// SendID is Send for a line whose message id the caller already knows ("": the line's own, or a new one).
+func (m *Mesh) SendID(to, from entity.ID, line []byte, hops int, msgID string) (result, detail string) {
 	if m.closed.Load() {
 		return ResultUnreachable, "mesh closed"
 	}
@@ -50,9 +56,10 @@ func (m *Mesh) Send(to, from entity.ID, line []byte, hops int) (result, detail s
 		// than acknowledge a message that would wait in the spool until it expires.
 		return ResultUnreachable, "machine " + owner + " is revoked"
 	}
-	msgID := ""
-	if sc, err := wire.Scan(line); err == nil {
-		msgID = sc.MsgID()
+	if msgID == "" {
+		if sc, err := wire.Scan(line); err == nil {
+			msgID = sc.MsgID()
+		}
 	}
 	if msgID == "" {
 		msgID = wire.NewMsgID() // the line is not edited to carry it (P08-R12); the spool and dedup use it
@@ -182,6 +189,7 @@ func (m *Mesh) machineWorker(ctx context.Context, machine string, lane int) {
 		if len(msgs) == 0 {
 			return
 		}
+		path := m.pathChange() // before looking, so that a path found meanwhile is not missed
 		c := m.connTo(machine)
 		if c == nil {
 			progressed := m.relayPending(ctx, machine, msgs)
@@ -191,11 +199,17 @@ func (m *Mesh) machineWorker(ctx context.Context, machine string, lane int) {
 			}
 		}
 		if c == nil { // D14: the machine is away; hold, no retry traffic, resume on link up
+			wait := m.cfg.RetryMax
+			if m.relayPath(machine) != "" { // a peer has a link to it, or had one a moment ago: it may be back already
+				wait = backoff
+				backoff = min(2*backoff, m.cfg.RetryMax)
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-m.notify:
-			case <-time.After(m.cfg.RetryMax):
+			case <-path:
+				backoff = m.cfg.RetryMin
+			case <-time.After(wait):
 			}
 			continue
 		}
@@ -429,32 +443,25 @@ func (m *Mesh) account(msg spool.Message, ev obs.Event, dr meshproto.DeliverRepl
 		ev.Result = ResultUnknownDestination
 	}
 	m.traceAcked(ev)
+	m.outcome(msg, dr.Result)
+}
+
+func (m *Mesh) outcome(msg spool.Message, result string) {
+	if m.cfg.OnOutcome != nil {
+		m.cfg.OnOutcome(msg, result)
+	}
 }
 
 // finish applies the owner's answer for msg: true when it has left the spool for good.
 func (m *Mesh) finish(msg spool.Message, ev obs.Event, dr meshproto.DeliverReply) bool {
-	switch dr.Result {
-	case ResultDelivered:
-		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
-		m.stats.Delivered.Add(1)
-		ev.Result = ResultDelivered
-		if dr.Dup {
-			m.stats.Duplicates.Add(1)
-			ev.Result = "duplicate"
-		}
-		m.traceAcked(ev)
-		return true
-	case ResultUnknownDestination:
-		// the entity is gone for good on the owner: drop, do not retry forever
-		_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
-		m.log.Warn("message dropped: unknown destination", "to", msg.Dest, "msg_id", msg.MsgID)
-		ev.Result = ResultUnknownDestination
-		m.traceAcked(ev)
-		return true
-	default: // unreachable, busy, ...: transient, retry later
+	if !m.finished(msg, dr) { // unreachable, busy, ...: transient, retry later
 		m.traceRetry(ev, dr.Result)
 		return false
 	}
+	// delivered, or gone for good on the owner: drop it, do not retry forever
+	_ = m.cfg.Spool.Ack(msg.Dest, msg.MsgID)
+	m.account(msg, ev, dr)
+	return true
 }
 
 func (m *Mesh) traceAcked(ev obs.Event) {
@@ -497,7 +504,7 @@ func (m *Mesh) handleDeliver(peer string) link.Handler {
 			if m.cfg.VerifyFrame == nil {
 				return nil, coded("forbidden", "relayed deliver refused: no way to verify origin "+origin)
 			}
-			if err := m.cfg.VerifyFrame(origin, d.SignedBytes(), d.Sig, d.Cert); err != nil {
+			if err := m.verifyOrigin(origin, d.SignedBytes(), d.Sig, d.Cert); err != nil {
 				return nil, coded("forbidden", "deliver relayed by "+peer+" is not signed by "+origin+": "+err.Error())
 			}
 		}
@@ -512,6 +519,9 @@ func (m *Mesh) handleDeliver(peer string) link.Handler {
 	}
 }
 
+// notReadyDetail explains the transient answer given before Config.Ready.
+const notReadyDetail = "still finding this machine's sessions"
+
 // deliverHere delivers d to its entity on this machine. With delivered nil it records the
 // delivery in the dedup table at once (synced); otherwise it appends the id for the caller's
 // group commit, which must happen before the caller answers.
@@ -522,9 +532,12 @@ func (m *Mesh) deliverHere(ctx context.Context, origin string, d deliverFrame, d
 		m.emit(ev)
 		ev.Bytes = 0
 	}
+	// Read before the lookup: a session found between the two must not be answered as gone.
+	ready := m.ready()
 	if _, ok := m.cfg.Registry.Get(d.To); !ok {
-		m.traceDelivered(ev, ResultUnknownDestination)
-		return meshproto.DeliverReply{Result: ResultUnknownDestination}, nil
+		dr := m.unknownHere(ready)
+		m.traceDelivered(ev, dr.Result)
+		return dr, nil
 	}
 	// Duplicate filter (PRD-09 P09-R4), keyed by the origin so a path change does not
 	// defeat it: record before delivering, confirm after.
@@ -537,6 +550,9 @@ func (m *Mesh) deliverHere(ctx context.Context, origin string, d deliverFrame, d
 		return meshproto.DeliverReply{Result: ResultDelivered, Dup: true}, nil
 	}
 	res, detail := m.cfg.Local.Deliver(ctx, d.To, d.Line, DeliverEnv{Hops: d.Hops, From: d.From, Origin: origin, Trace: d.Trace, MsgID: d.MsgID})
+	if res == ResultUnknownDestination && !ready {
+		res, detail = ResultUnreachable, notReadyDetail
+	}
 	m.traceDelivered(ev, res)
 	if res == ResultDelivered {
 		if delivered != nil {
@@ -607,6 +623,16 @@ func (m *Mesh) applyBatch(ctx context.Context, peer string, items []deliverFrame
 	var delivered []string
 	run := func(idx []int) {
 		var mine []string
+		if len(idx) > 1 && m.cfg.Local.DeliverMany != nil && m.cfg.Local.Paced() {
+			for _, i := range idx {
+				tried[i] = true
+			}
+			mine = m.deliverMany(ctx, peer, items, idx, res, errs)
+			mu.Lock()
+			delivered = append(delivered, mine...)
+			mu.Unlock()
+			return
+		}
 		for _, i := range idx {
 			if i > 0 && time.Since(start) > batchBudget {
 				break // the owner starts no new message after the budget
@@ -649,6 +675,68 @@ func (m *Mesh) applyBatch(ctx context.Context, peer string, items []deliverFrame
 		}
 	}
 	return out, delivered, nil
+}
+
+// deliverMany is deliverHere for several messages of a batch, items[i] for i in idx, that are for one entity:
+// they are handed over together, so that those which wait for the session's next slot are merged. It fills res
+// and errs and returns the ids delivered.
+func (m *Mesh) deliverMany(ctx context.Context, origin string, items []deliverFrame, idx []int, res []meshproto.DeliverReply, errs []error) (delivered []string) {
+	ready := m.ready() // before the lookup, as in deliverHere
+	to := items[idx[0]].To
+	_, known := m.cfg.Registry.Get(to)
+	ev := func(i int) obs.Event {
+		return obs.Event{TraceID: items[i].Trace, MsgID: items[i].MsgID, Entity: string(to), Peer: origin}
+	}
+	var lines []DeliverLine
+	var at []int
+	for _, i := range idx {
+		d := items[i]
+		if m.cfg.Tracer != nil {
+			e := ev(i)
+			e.Name, e.Bytes = obs.SpanOwnerRecv, len(d.Line)
+			m.emit(e)
+		}
+		if !known {
+			res[i] = m.unknownHere(ready)
+			m.traceDelivered(ev(i), res[i].Result)
+			continue
+		}
+		st, err := m.cfg.Dedup.Begin(origin, d.MsgID)
+		if err != nil { // nothing after it may be delivered
+			errs[i] = coded("internal", "dedup: "+err.Error())
+			break
+		}
+		if st == spool.DedupDelivered {
+			m.traceDelivered(ev(i), "duplicate")
+			res[i] = meshproto.DeliverReply{Result: ResultDelivered, Dup: true}
+			continue
+		}
+		lines = append(lines, DeliverLine{Line: d.Line, Env: DeliverEnv{Hops: d.Hops, From: d.From, Origin: origin, Trace: d.Trace, MsgID: d.MsgID}})
+		at = append(at, i)
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	for k, r := range m.cfg.Local.DeliverMany(ctx, to, lines) {
+		i := at[k]
+		res[i] = meshproto.DeliverReply{Result: r.Result, Detail: r.Detail}
+		if r.Result == ResultUnknownDestination {
+			res[i] = m.unknownHere(ready)
+		}
+		m.traceDelivered(ev(i), res[i].Result)
+		if r.Result == ResultDelivered {
+			delivered = append(delivered, items[i].MsgID)
+		}
+	}
+	return delivered
+}
+
+// unknownHere is the answer for a destination this machine does not have: final once it knows its sessions.
+func (m *Mesh) unknownHere(ready bool) meshproto.DeliverReply {
+	if !ready {
+		return meshproto.DeliverReply{Result: ResultUnreachable, Detail: notReadyDetail}
+	}
+	return meshproto.DeliverReply{Result: ResultUnknownDestination}
 }
 
 func finishedResult(r string) bool { return r == ResultDelivered || r == ResultUnknownDestination }
@@ -702,7 +790,7 @@ func (m *Mesh) Call(ctx context.Context, machine, kind string, body []byte) (str
 // Machines lists every machine we know of, with the link state, for `rsap mesh ls`.
 func (m *Mesh) Machines() []MachineInfo {
 	seen := map[string]bool{m.cfg.Machine: true}
-	out := []MachineInfo{{Name: m.cfg.Machine, Self: true, Up: true}}
+	out := []MachineInfo{{Name: m.cfg.Machine, Self: true, Up: true, OutboundOnly: m.OutboundOnly()}}
 	add := func(name string) {
 		if seen[name] {
 			return
@@ -714,7 +802,7 @@ func (m *Mesh) Machines() []MachineInfo {
 			select {
 			case <-p.conn.Done():
 			default:
-				mi.Up, mi.Since, mi.Inbound = true, p.since, p.inbound
+				mi.Up, mi.Since, mi.Inbound, mi.Path = true, p.since, p.inbound, pathOf(p.conn)
 			}
 		}
 		m.mu.RUnlock()
@@ -752,6 +840,14 @@ func (m *Mesh) Machines() []MachineInfo {
 			if out[i].Health == meshproto.MemberLeft {
 				out[i].Health = ""
 			}
+			out[i].OutboundOnly = m.outboundOnly(out[i].Name)
+			out[i].Sponsor = m.sponsorOf(out[i].Name)
+			if out[i].Sponsor == m.cfg.Machine && out[i].Up {
+				out[i].Path = "ssh"
+			}
+			if !out[i].Up && !out[i].Left && out[i].Health == "" {
+				out[i].Path = m.relayPath(out[i].Name)
+			}
 		}
 	}
 	return out
@@ -780,4 +876,10 @@ type MachineInfo struct {
 	Queued  int       `json:"queued"` // messages waiting in the spool for this machine
 	// RTTMicros is the last direct SWIM probe round trip in microseconds (0: not measured yet).
 	RTTMicros int64 `json:"rtt_us,omitempty"`
+	// Path is how we reach it: "direct", "ssh", "relayed via <machine>" or "" (PRD-32 P32-R5).
+	Path string `json:"path,omitempty"`
+	// OutboundOnly: nobody can dial it.
+	OutboundOnly bool `json:"outbound_only,omitempty"`
+	// Sponsor, for an SSH guest, is the member that started it (PRD-35).
+	Sponsor string `json:"sponsor,omitempty"`
 }

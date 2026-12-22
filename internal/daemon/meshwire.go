@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
@@ -18,12 +19,28 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
+	"github.com/jymchng/remote-subagent-plugin/internal/sshconn"
 )
 
 // MeshConfig is Home/mesh.json: written by `rsap mesh init|join`, read by the daemon.
 type MeshConfig struct {
-	Listen string      `json:"listen,omitempty"` // "host:port" this machine accepts links on
-	Peers  []mesh.Peer `json:"peers,omitempty"`  // machines to dial
+	Listen string      `json:"listen,omitempty"` // "host:port" this machine accepts links on, or ListenNone
+	Peers  []mesh.Peer `json:"peers,omitempty"`  // machines to dial: "host:port" or "ssh://[user@]host[:port][/mesh-port]"
+}
+
+// ListenNone in MeshConfig.Listen makes a machine outbound-only (PRD-32 P32-R1).
+const ListenNone = "none"
+
+// meshListen is where this machine accepts links, and whether it accepts none on purpose.
+func (d *Daemon) meshListen(mc MeshConfig) (addr string, none bool) {
+	addr = d.cfg.MeshListen
+	if addr == "" {
+		addr = mc.Listen
+	}
+	if addr == ListenNone {
+		return "", true
+	}
+	return addr, false
 }
 
 // LoadMeshConfig reads Home/mesh.json; a missing file is an empty config.
@@ -59,7 +76,11 @@ func SaveMeshConfig(path string, c MeshConfig) error {
 // the router at the mesh for entities other machines own. A machine without an identity is a
 // one-machine daemon and rc is left alone.
 func (d *Daemon) openMesh(rc *router.Config) error {
-	id, err := pki.Load(d.cfg.Home)
+	load := func() (*pki.Identity, error) { return pki.Load(d.cfg.Home) }
+	if g := d.cfg.Guest; g != nil {
+		load = func() (*pki.Identity, error) { return pki.LoadGuest(d.cfg.Home, g.MeshID, d.cfg.Machine) }
+	}
+	id, err := load()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil // not in a mesh
@@ -72,7 +93,7 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 	d.Identity = id
 	// The founder holds the CA key. Its signer shares d.Identity, so a renewed certificate is used by
 	// the join listener too.
-	if sm, err := pki.LoadMesh(d.cfg.Home); err == nil {
+	if sm, err := pki.LoadMesh(d.cfg.Home); err == nil && d.cfg.Guest == nil {
 		sm.Self = id
 		d.signer = sm
 	}
@@ -84,12 +105,12 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 	if err != nil {
 		return fmt.Errorf("daemon: dedup: %w", err)
 	}
-	rc.Remote = func(to, sender entity.Entity, line []byte, hops int) (router.Code, string) {
+	rc.Remote = func(to, sender entity.Entity, line []byte, hops int, msgID string) (router.Code, string) {
 		if d.Mesh == nil {
 			return router.Unreachable, "mesh not started"
 		}
 		d.talkers.add(string(sender.ID))
-		res, detail := d.Mesh.Send(to.ID, sender.ID, line, hops)
+		res, detail := d.Mesh.SendID(to.ID, sender.ID, line, hops, msgID)
 		return router.Code(res), detail
 	}
 	return nil
@@ -106,10 +127,7 @@ func (d *Daemon) buildMesh() error {
 	}
 	peers := append([]mesh.Peer(nil), d.cfg.MeshPeers...)
 	peers = append(peers, mc.Peers...)
-	listen := d.cfg.MeshListen
-	if listen == "" {
-		listen = mc.Listen
-	}
+	listen, noListen := d.meshListen(mc)
 	d.RPC = rpc.NewServer(rpc.ServerConfig{
 		Machine: d.cfg.Machine, Spawner: d.Spawner, Registry: d.Registry, WorkRoot: d.cfg.WorkDir,
 		Inventory: d.inventoryLine,
@@ -119,7 +137,9 @@ func (d *Daemon) buildMesh() error {
 	cfg := mesh.Config{
 		Machine: d.cfg.Machine, MeshID: d.Identity.MeshID, Build: "rsap",
 		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log, Tracer: d.tracer,
-		Peers: peers, ListenAddr: listen, GrantsFile: d.cfg.GrantsFile(),
+		Peers: peers, ListenAddr: listen, GrantsFile: d.cfg.GrantsFile(), Ready: d.settled,
+		NoListen: noListen, ReachEvery: d.cfg.ReachEvery, JoinRPC: d.joinRPC,
+		OnOutcome: d.meshOutcome, Seen: d.seenHere,
 		Revocations: func() []byte {
 			l := d.Identity.LoadRevocations()
 			if l.Version == 0 {
@@ -139,10 +159,20 @@ func (d *Daemon) buildMesh() error {
 		SignFrame:   d.Identity.SignFrame, VerifyFrame: d.Identity.VerifyFrame,
 		ClientTLS: d.Identity.ClientTLS, ServerTLS: d.Identity.ServerTLS(), PeerName: pki.PeerName,
 		Local: mesh.Local{
-			Deliver:   d.deliverLocal,
-			Inventory: d.inventoryLine,
-			Server:    d.RPC,
+			Deliver:     d.deliverLocal,
+			DeliverMany: d.deliverLocalMany,
+			Paced:       func() bool { return d.Router.Paced() },
+			Inventory:   d.inventoryLine,
+			Server:      d.RPC,
 		},
+	}
+	if d.cfg.Guest != nil {
+		if err := d.guestMesh(&cfg); err != nil {
+			return err
+		}
+	} else {
+		d.guests = newGuests(d)
+		cfg.Hosts, cfg.EnsureGuest = d.guests.names, d.guests.ensureFor
 	}
 	if d.cfg.MeshLink != nil {
 		d.cfg.MeshLink(&cfg)
@@ -159,7 +189,8 @@ func (d *Daemon) buildMesh() error {
 // the remote sender by entity ID, and reports the router's result code.
 func (d *Daemon) deliverLocal(ctx context.Context, to entity.ID, line []byte, env mesh.DeliverEnv) (string, string) {
 	t0 := time.Now()
-	out := d.Router.HandleEnv(ctx, string(to), line, router.Envelope{Hops: env.Hops, Sender: env.From})
+	// Not cancelled when the link drops: the origin sends the line again, and that joins this one.
+	out := d.Router.HandleEnv(context.WithoutCancel(ctx), string(to), line, router.Envelope{Hops: env.Hops, Sender: env.From})
 	d.routerLatency.Since(t0)
 	d.talkers.add(string(env.From))
 	d.talkers.add(string(to))
@@ -171,6 +202,28 @@ func (d *Daemon) deliverLocal(ctx context.Context, to entity.ID, line []byte, en
 		return "unreachable", "bad router result"
 	}
 	return r.Result, r.Detail
+}
+
+// deliverLocalMany is deliverLocal for several lines to one session, submitted together so that those which wait
+// for its next delivery slot are merged (PRD-23).
+func (d *Daemon) deliverLocalMany(ctx context.Context, to entity.ID, lines []mesh.DeliverLine) []mesh.DeliverResult {
+	ctx = context.WithoutCancel(ctx) // as in deliverLocal
+	t0 := time.Now()
+	out := make([]mesh.DeliverResult, len(lines))
+	group := &router.Group{}
+	var wg sync.WaitGroup
+	wg.Add(len(lines))
+	for i, l := range lines {
+		d.Router.SubmitFunc(ctx, string(to), l.Line, router.Envelope{Hops: l.Env.Hops, Sender: l.Env.From, Group: group}, func(r router.Result) {
+			out[i] = mesh.DeliverResult{Result: string(r.Result), Detail: r.Detail}
+			d.routerLatency.Since(t0)
+			d.talkers.add(string(l.Env.From))
+			d.talkers.add(string(to))
+			wg.Done()
+		})
+	}
+	wg.Wait()
+	return out
 }
 
 func (d *Daemon) inventoryLine() (string, []byte) {
@@ -215,6 +268,9 @@ type MeshReply struct {
 	Queued   int                `json:"queued"`
 	CertEnds string             `json:"cert_expires,omitempty"`
 	CertErr  string             `json:"cert_renew_error,omitempty"` // why the last renewal attempt failed
+	// Reachable: can other machines dial this one? "yes", "no" (outbound-only) or "unknown" (PRD-32).
+	Reachable  string            `json:"reachable,omitempty"`
+	DialErrors map[string]string `json:"dial_errors,omitempty"` // configured peers that cannot be dialled, and why
 }
 
 func (d *Daemon) meshStatus() MeshReply {
@@ -226,12 +282,23 @@ func (d *Daemon) meshStatus() MeshReply {
 	r.Machines = d.Mesh.Machines()
 	r.Queued = d.Spool.Stats().TotalDepth
 	r.CertEnds, r.CertErr = d.certStatus()
+	r.Reachable, r.DialErrors = d.Mesh.Reachable(), d.Mesh.DialErrors()
 	return r
 }
 
 // JoinAddr is where a founder accepts `rsap mesh join`: the mesh listen address with the port
 // plus one. The token's seed carries the mesh address; the joiner derives this from it.
 func JoinAddr(meshAddr string) (string, error) {
+	if sshconn.Is(meshAddr) {
+		t, err := sshconn.Parse(meshAddr)
+		if err != nil {
+			return "", err
+		}
+		if t.MeshPort++; t.MeshPort > 65535 {
+			return "", fmt.Errorf("bad port in %q", meshAddr)
+		}
+		return t.String(), nil
+	}
 	host, port, err := net.SplitHostPort(meshAddr)
 	if err != nil {
 		return "", err
@@ -252,12 +319,8 @@ func (d *Daemon) listenJoin() (net.Listener, *pki.Mesh, error) {
 	if m == nil {
 		return nil, nil, nil // not the founder
 	}
-	listen := d.cfg.MeshListen
-	if listen == "" {
-		if mc, err := LoadMeshConfig(d.cfg.MeshFile()); err == nil {
-			listen = mc.Listen
-		}
-	}
+	mc, _ := LoadMeshConfig(d.cfg.MeshFile()) // buildMesh has reported a bad file
+	listen, _ := d.meshListen(mc)
 	if listen == "" {
 		return nil, nil, nil
 	}

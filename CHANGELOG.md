@@ -5,6 +5,55 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-22
+
+### Added
+- Twelve proposed PRDs for new functionality (`prds/23-*.md` to `prds/34-*.md`, indexed in `prds/README.md`):
+  paced delivery and receipts, turn results and waiting, repository hand-off and file transfer, lifecycle
+  policies, session inspection, an MCP interface, nested spawning (revises D24),
+  fan-out and groups, placement v2, outbound-only and SSH reachability, macOS sessions, environment and secrets.
+  Of these, PRD-23 and PRD-32 are built in this release.
+- Paced delivery (PRD-23). A session is written to at most once per `delivery.interval` (default 1.2 s); messages that
+  arrive in between are merged into one, in order, each headed by its sender. Claude Code dropped most of a burst
+  before: of 200 messages sent at once, 51 arrived; now all 200 do. `delivery.interval = "0s"` turns it off.
+- `rsap msg <msg_id>` and `rsap msg --from <addr>`: whether a message is accepted, queued, written, seen (in the
+  session's transcript) or dropped, and why. `rsap send` prints the `msg_id` on stderr.
+- When a message is dropped, the session that sent it is told by a message from `@rsap`.
+- Settings `delivery.interval`, `delivery.max_batch_bytes`, `delivery.inbox_max` and `delivery.receipt_ttl`, all
+  reloadable. Metrics `rsap_inbox_depth`, `rsap_inbox_coalesced_total` and `rsap_msg_dropped_total`.
+- Outbound-only machines (PRD-32). `rsap mesh join --no-listen` (installer: `--no-listen`) joins a machine that nobody
+  can dial: it links to every member that listens and reaches the others through them. A machine asks two peers to
+  dial it back, after its first link and every `mesh.reach_every` (default 10 min), and becomes outbound-only by itself when they
+  cannot; `rsap status` and `rsap mesh ls` say so.
+- Links inside SSH: `rsap mesh join --join-via ssh://user@host[:port][/mesh-port]`, `rsap mesh token --join-via …` and
+  `rsap mesh peer <machine> ssh://…` run the mesh's mTLS link through the system's `ssh`, with your SSH configuration.
+- `rsap mesh token --join-at <machine>`: a member takes the join for a founder nobody can dial. It passes the
+  encrypted bytes on; the founder still checks and burns the token.
+- Sessions on machines that are not in the mesh (PRD-35). `rsap ssh add <name> <[user@]host>` registers a host that has
+  only `sshd`, an account and Claude Code; `--machine <name>` then starts sessions there, from every machine of the
+  mesh. The first one copies `rsap` to `~/.rsap-guest` on the host and starts a guest daemon there, which has no
+  certificate of the mesh and reaches it only through the machine that registered it. `rsap ssh ls`, `test`, `attach`
+  (`--takeover`), `promote` (make it a member; sessions and addresses stay) and `rm` (`--purge` deletes what RSAP wrote).
+- `--machine ssh://[user@]host[:port]` for a host that is not registered: on the command line always, in Agent calls only
+  with `ssh.allow_adhoc = true`. Settings `ssh.binary`, `ssh.connect_timeout` and `ssh.guest_idle_exit`.
+- `rsap mesh ls` shows the path to each machine (`direct`, `ssh`, `relayed via <machine>`) and why a configured
+  peer cannot be dialled; `rsap doctor` warns when a mesh hangs on one listening machine.
+
+### Changed
+- With pacing on, every message ends with a comment that holds its `msg_id`, and `rsap send` to a session that was just
+  written to waits for its next slot.
+- Messages from `@rsap` now come from its own address instead of a generated one.
+- Decisions: SSH guests are agreed (D32) and nested spawning within limits replaces "no recursive spawning" (D33,
+  revising D24). Nested spawning is not built yet.
+
+### Fixed
+- A message for a machine reached through another one waited up to 30 s after that path was back. It now leaves at once.
+- A machine follows another's change of address without a restart: it kept dialling the first one it had heard.
+- Messages acknowledged to the sender could be lost when the receiving machine's daemon was killed and restarted:
+  its links came up before it had found its own sessions, and it answered "unknown destination" for them, which
+  is final. Until its first scan is done it now answers that the message must wait, and does not announce its
+  incomplete session list to the mesh.
+
 ## [2.6.1] - 2026-12-19
 
 Documentation only; no code, command or configuration changes.

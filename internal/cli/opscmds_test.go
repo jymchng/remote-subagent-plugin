@@ -16,7 +16,7 @@ import (
 func TestNewCommandsDaemonDownAndUsage(t *testing.T) {
 	e := newEnv(t)
 	for _, args := range [][]string{
-		{"machines"}, {"resolve", "x"}, {"alias", "ls"}, {"resume", "x"}, {"tail", "-n", "1"}, {"spool", "ls"},
+		{"machines"}, {"resolve", "x"}, {"alias", "ls"}, {"resume", "x"}, {"tail", "-n", "1"}, {"spool", "ls"}, {"msg", "x"},
 	} {
 		if _, se, code := e.run(nil, args...); code != ExitNotRunning || !strings.Contains(se, "not running") {
 			t.Errorf("%v with no daemon: %d %q", args, code, se)
@@ -26,6 +26,7 @@ func TestNewCommandsDaemonDownAndUsage(t *testing.T) {
 		{"machines", "extra"}, {"resolve"}, {"alias"}, {"alias", "set", "x"}, {"alias", "frob"}, {"resume"},
 		{"tail", "a", "b"}, {"spool"}, {"spool", "purge"}, {"spool", "purge", "x", "--all"}, {"spool", "ls", "x"},
 		{"config"}, {"config", "edit"}, {"completion"}, {"completion", "tcsh"}, {"mesh", "revoke"},
+		{"msg"}, {"msg", "x", "--from", "y"}, {"msg", "--from", "y", "-n", "0"},
 	} {
 		if _, _, code := e.run(nil, args...); code != ExitUsage {
 			t.Errorf("%v: want usage exit %d, got %d", args, ExitUsage, code)
@@ -271,5 +272,36 @@ func TestCompletionBash(t *testing.T) {
 	}
 	if !strings.HasPrefix(zshCompletion(), "#compdef rsap") || !strings.Contains(fishCompletion(), "complete -c rsap") {
 		t.Error("zsh or fish script lacks its header")
+	}
+}
+
+// `rsap send` names the message on stderr, its stdout stays the result alone, and `rsap msg` finds the message.
+func TestMsgCommand(t *testing.T) {
+	e := newEnv(t)
+	e.up()
+	if so, se, code := e.run(nil, "spawn", "local", "--name", "w1", "--wait", "10", "hello"); code != 0 {
+		t.Fatalf("spawn: %d %q %q", code, so, se)
+	}
+	so, se, _ := e.run(nil, "send", "@w1", "hi")
+	i := strings.Index(se, "msg_id ")
+	if i < 0 || strings.Contains(so, "msg_id") {
+		t.Fatalf("send: stdout %q, stderr %q", so, se)
+	}
+	id := strings.Fields(se[i:])[1]
+	var r struct {
+		Messages []struct {
+			MsgID string `json:"msg_id"`
+			State string `json:"state"`
+		} `json:"messages"`
+	}
+	so, se, code := e.run(nil, "msg", id, "--json")
+	if code != 0 || json.Unmarshal([]byte(so), &r) != nil || len(r.Messages) != 1 || r.Messages[0].MsgID != id || r.Messages[0].State == "" {
+		t.Fatalf("msg --json: %d %q %q", code, so, se)
+	}
+	if so, _, code = e.run(nil, "msg", id); code != 0 || !strings.Contains(so, id) || !strings.Contains(so, r.Messages[0].State) {
+		t.Errorf("msg: %d %q", code, so)
+	}
+	if _, _, code = e.run(nil, "msg", "no-such-id"); code != ExitNotFound {
+		t.Errorf("unknown id: exit %d", code)
 	}
 }

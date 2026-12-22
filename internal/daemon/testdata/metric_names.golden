@@ -4,6 +4,8 @@ rsap_go_goroutines
 rsap_go_heap_bytes
 rsap_hook_requests_total
 rsap_hook_seconds
+rsap_inbox_coalesced_total
+rsap_inbox_depth
 rsap_link_bytes_total
 rsap_link_frames_total
 rsap_link_queue_depth
@@ -13,6 +15,7 @@ rsap_mesh_deliveries_total
 rsap_mesh_members
 rsap_mesh_retries_total
 rsap_mesh_suspicions_total
+rsap_msg_dropped_total
 rsap_otel_spans_total
 rsap_process_open_fds
 rsap_registry_entities

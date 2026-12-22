@@ -38,7 +38,13 @@ curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main
   | bash -s -- --yes --name box2 --token <TOKEN>
 ```
 
-Machines must reach each other on TCP ports `7777` (mesh) and, to join, `7778` on machine 1.
+Machines reach each other on TCP ports `7777` (mesh) and, to join, `7778` on machine 1. A machine that accepts no
+connections (a laptop behind NAT, a container) joins with `--no-listen` and dials the others. Where only SSH is open,
+add `--join-via ssh://<user>@<host>`: the link then runs inside your own `ssh`.
+
+**A machine you only reach by SSH** needs no install: `rsap ssh add gpu1 user@gpu1` on one machine of the mesh, and every
+machine can start sessions there (`--machine gpu1`). It needs `sshd` and a logged-in Claude Code.
+
 To pin a release instead of taking the latest, add `--version vX.Y.Z`.
 
 ## Use
@@ -58,8 +64,10 @@ call, so Claude Code labels it an error. No local subagent runs.
 | `rsap send <address> "<text>"` · `rsap stop\|resume <address>` | message · stop or restart a session |
 | `rsap machines --detail` · `rsap tail [<address>]` | each machine's resources · messages as they happen |
 | `rsap alias set\|rm\|ls` · `rsap resolve` · `rsap spool ls\|purge` | rename · look up an address · queued messages |
+| `rsap msg <msg_id>` · `rsap msg --from <address>` | what became of a message: queued, written, seen, dropped |
 | `rsap config show\|check\|reload` · `rsap completion bash\|zsh\|fish` | settings (`~/.rsap/config.toml`), their source, reload · shell completion |
 | `rsap status` · `rsap doctor` | health · self-checks (`--wire`, `--fix`) |
+| `rsap ssh add\|ls\|test\|attach\|promote\|rm` | hosts without RSAP: register, check, make a member, remove (`--purge`) |
 | `rsap upgrade` | update to the latest release (checksum and signature checked; the daemon restarts) |
 | `rsap uninstall` | remove binary, service, plugin (`--purge` also deletes `~/.rsap`, the mesh identity) |
 
@@ -114,7 +122,8 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
   [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - Machine certificates last 90 days. Version 2.0.0 does not renew them, so a mesh made with it stops linking after 90
   days; later versions renew after 60 while the founder (the machine that made the mesh) is reachable.
-- Claude Code drops cross-session messages sent faster than about one per second, so a sender must pace itself.
+- Claude Code drops cross-session messages sent faster than about one per second, so RSAP writes to a session at most
+  every 1.2 s and merges what arrives in between into one message (`delivery.interval`).
 - No independent security review yet; the threat review in [prds/WAVE4-security.md](prds/WAVE4-security.md) was done
   by the project's own agents.
 
@@ -124,6 +133,7 @@ Membership of the mesh is the only gate. Machines authenticate each other with m
 and a machine joins with a short-lived, single-use token. **Every machine in a mesh can make every other machine run
 `claude` with an arbitrary prompt in auto permission mode**: remote code execution by design. Add only machines you
 trust equally, and keep `~/.rsap` private (it holds the machine's key, and on machine 1 the CA key).
+A host added with `rsap ssh add` gets no certificate, but any machine of the mesh can start sessions on it.
 Every spawn, stop, join, revocation and alias change is recorded in `~/.rsap/audit.log`.
 `rsap uninstall --purge` removes a machine's identity. Design: [prds/04-mesh-pki-and-join.md](prds/04-mesh-pki-and-join.md),
 [prds/22-security-model.md](prds/22-security-model.md).

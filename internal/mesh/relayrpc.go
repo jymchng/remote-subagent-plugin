@@ -41,7 +41,12 @@ const maxRPCRelays = 2
 
 // relayable are the kinds a relay will forward.
 func relayable(kind string) bool {
-	return kind == meshproto.KindSpawn || kind == meshproto.KindStop || kind == meshproto.KindInventory
+	switch kind {
+	case meshproto.KindSpawn, meshproto.KindStop, meshproto.KindInventory,
+		meshproto.KindJoinOpen, meshproto.KindJoinUp, meshproto.KindJoinDown:
+		return true
+	}
+	return false
 }
 
 // handleRelayRPC runs on the relay P: it forwards one request to its direct peer.
@@ -80,6 +85,18 @@ func (m *Mesh) handleRelayRPC(peer string) link.Handler {
 		}
 		if c := m.connTo(r.Target); c != nil {
 			return m.forwardRPC(ctx, c, r.Target, r.Kind, r.Body)
+		}
+		if m.ownHost(r.Target) { // P35-R2: any member may use a host registered here; its guest starts on demand
+			if err := m.cfg.EnsureGuest(ctx, r.Target); err != nil {
+				var ce interface{ ErrorCode() string }
+				if errors.As(err, &ce) {
+					return nil, coded(ce.ErrorCode(), err.Error())
+				}
+				return nil, coded("guest_bootstrap_failed", err.Error())
+			}
+			if c := m.connTo(r.Target); c != nil {
+				return m.forwardRPC(ctx, c, r.Target, r.Kind, r.Body)
+			}
 		}
 		// no direct link to the target: one more relay, if the budget allows
 		if r.Hops+1 >= maxRPCRelays {
@@ -132,6 +149,13 @@ func (m *Mesh) forwardRPC(ctx context.Context, c *link.Conn, target, kind string
 // serveRPC runs a request from peer on this machine's RPC server.
 func (m *Mesh) serveRPC(ctx context.Context, peer, kind string, body []byte) ([]byte, error) {
 	ctx = audit.WithActor(ctx, audit.Actor{Machine: peer})
+	switch kind {
+	case meshproto.KindJoinOpen, meshproto.KindJoinUp, meshproto.KindJoinDown:
+		if m.cfg.JoinRPC == nil {
+			return nil, coded("unsupported", "this machine does not serve "+kind)
+		}
+		return m.cfg.JoinRPC(ctx, kind, body)
+	}
 	srv := m.cfg.Local.Server
 	if srv == nil {
 		return nil, coded("unsupported", "this machine does not serve "+kind)

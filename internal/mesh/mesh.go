@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -43,11 +44,25 @@ type Local struct {
 	// router, which rewrites `from` for this machine and writes into the session (PRD-08).
 	// It returns the router result code.
 	Deliver func(ctx context.Context, to entity.ID, line []byte, env DeliverEnv) (result, detail string)
+	// DeliverMany hands over several lines for one entity at once and returns their results in order. After a
+	// result that is not final (delivered or unknown destination) it must not deliver a later line. It lets
+	// the daemon merge what waits for the session's next slot (PRD-23). Used while Paced reports true.
+	DeliverMany func(ctx context.Context, to entity.ID, lines []DeliverLine) []DeliverResult
+	Paced       func() bool
 	// Inventory returns this machine's compact line and JSON record.
 	Inventory func() (line string, json []byte)
 	// Server answers the spawn/stop/inventory RPCs for sessions on this machine.
 	Server *rpc.Server
 }
+
+// DeliverLine is one line of DeliverMany.
+type DeliverLine struct {
+	Line []byte
+	Env  DeliverEnv
+}
+
+// DeliverResult is the router result code of one line.
+type DeliverResult struct{ Result, Detail string }
 
 // DeliverEnv is the router metadata that travels with a delivery.
 type DeliverEnv struct {
@@ -68,6 +83,20 @@ type Config struct {
 	Dedup    *spool.Dedup // inbound duplicate filter; required
 	Local    Local
 	Logger   *slog.Logger
+
+	// Ready is closed once this machine knows its own sessions (the first reconcile and discovery
+	// scan are done). Links come up before that, so until then "unknown destination" is answered as
+	// transient, because the origin drops a message on a final answer, and the incomplete entity
+	// set is not announced, because peers would forget the sessions missing from it. nil: ready.
+	Ready <-chan struct{}
+
+	// OnOutcome, when set, is told how a message this machine spooled ended: ResultDelivered,
+	// ResultUnknownDestination (dropped) or ResultExpired (dropped). It must not block.
+	OnOutcome func(msg spool.Message, result string)
+
+	// Seen answers another machine's question whether a message shows in the transcript of a session here
+	// (seen.go). nil: not known.
+	Seen func(to entity.ID, msgID string) bool
 
 	// Peers are dialled and kept up (Maintain). Peers that dial US need no entry here.
 	Peers []Peer
@@ -111,6 +140,19 @@ type Config struct {
 
 	// ListenAddr, when set, accepts links from other machines ("host:port", ":0" picks a port).
 	ListenAddr string
+	// Listener, set instead of ListenAddr, supplies the inbound connections (an SSH guest's socket, PRD-35).
+	Listener net.Listener
+	// Hosts lists the SSH hosts this machine can start guests on, and EnsureGuest makes sure one's guest is linked
+	// (guest.go). Both nil: none.
+	Hosts       func() []string
+	EnsureGuest func(ctx context.Context, host string) error
+	// NoListen: nobody can dial this machine. It says so in its gossip and dials every member that listens.
+	NoListen bool
+	// ReachEvery is how often peers are asked to dial us back; two failures in a row make this machine
+	// outbound-only until a probe succeeds (P32-R2). 0: never.
+	ReachEvery time.Duration
+	// JoinRPC serves the join_* kinds, for a signer that joiners cannot dial (P32-R6).
+	JoinRPC func(ctx context.Context, kind string, body []byte) ([]byte, error)
 
 	// ClientTLS(peerName) and ServerTLS come from pki.Identity; PeerName extracts the verified
 	// machine name from a connection state.
@@ -174,6 +216,8 @@ type Mesh struct {
 
 	rtt     sync.Map    // peer -> time.Duration of the last direct probe (obs.go)
 	traffic linkTraffic // frame and byte totals over every link, closed ones included (obs.go)
+	guests  guestState  // SSH guests this machine sponsors, and the hosts others can start one on (guest.go)
+	reach   reachState  // whether others can dial us (reach.go)
 	lnDown  atomic.Bool // the listener was closed or stopped accepting
 	traces  msgTraces   // msg_id -> trace ID of queued messages (obs.go)
 }
@@ -234,6 +278,8 @@ func (discard) Write(p []byte) (int, error) { return len(p), nil }
 func (m *Mesh) linkOptions() link.Options {
 	o := m.cfg.LinkOptions
 	o.Machine, o.MeshID, o.Build, o.PeerName = m.cfg.Machine, m.cfg.MeshID, m.cfg.Build, m.cfg.PeerName
+	o.Dialer = dialer(o.Dialer)
+	o.OnDialError = m.dialFailed
 	return o
 }
 
@@ -257,6 +303,14 @@ func (m *Mesh) Start(ctx context.Context) error {
 		m.ln = ln
 		m.goRun(func() { m.acceptLoop(ctx) })
 	}
+	if m.cfg.Listener != nil {
+		ln, err := link.ListenOn(m.cfg.Listener, m.cfg.ServerTLS, m.linkOptions())
+		if err != nil {
+			return fmt.Errorf("mesh: listen: %w", err)
+		}
+		m.ln = ln
+		m.goRun(func() { m.acceptLoop(ctx) })
+	}
 	for _, p := range m.cfg.Peers {
 		p := p
 		if p.Machine == m.cfg.Machine || p.Addr == "" {
@@ -265,16 +319,13 @@ func (m *Mesh) Start(ctx context.Context) error {
 		if m.cfg.ClientTLS == nil {
 			return errors.New("mesh: Peers set without ClientTLS")
 		}
-		m.goRun(func() {
-			link.Maintain(ctx, p.Addr, m.cfg.ClientTLS(p.Machine), m.linkOptions(),
-				func(c *link.Conn) { m.linkUp(ctx, c, false) },
-				func(err error) { m.log.Debug("link dial failed", "peer", p.Machine, "err", err) })
-		})
+		m.dialPeer(ctx, p)
 	}
 	m.goRun(func() { m.senderLoop(ctx) })
 	m.goRun(func() { m.housekeeping(ctx) })
 	m.goRun(func() { m.watchRegistry(ctx) })
 	m.goRun(func() { m.swimLoop(ctx) })
+	m.goRun(func() { m.reachLoop(ctx) })
 	m.goRun(func() { m.watchRelayedRegistries(ctx) })
 	if m.cfg.Revocations != nil {
 		if m.cfg.RevokePoll <= 0 {
@@ -346,6 +397,11 @@ func (m *Mesh) acceptLoop(ctx context.Context) {
 // sender. P06-R1: if both machines dialled each other, the link initiated by the
 // lexicographically smaller name is kept.
 func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
+	m.linkUpAs(ctx, c, inbound, false)
+}
+
+// linkUpAs is linkUp; asGuest says that the link was made with a guest's pinned certificate, not with a member's.
+func (m *Mesh) linkUpAs(ctx context.Context, c *link.Conn, inbound, asGuest bool) {
 	peer := c.Peer().Machine
 	if peer == "" || peer == m.cfg.Machine {
 		c.Close()
@@ -356,26 +412,16 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 		c.Close()
 		return
 	}
-	c.Handle(meshproto.KindGossip, m.handleGossip(peer, c))
-	c.Handle(meshproto.KindProbe, m.handleProbe(peer))
-	c.Handle(meshproto.KindProbeReq, m.handleProbeReq(peer))
-	c.Handle(meshproto.KindSync, m.handleSync(peer, c))
-	c.Handle(meshproto.KindRegistry, m.handleRegistry(peer))
-	c.Handle(meshproto.KindRegDigest, m.handleRegDigest(peer, c))
-	c.Handle(meshproto.KindRegPull, m.handleRegPull(peer, c))
-	c.Handle(meshproto.KindRegistryPart, m.handleRegistryPart(peer, c))
-	c.Handle(meshproto.KindRegistryRelay, m.handleRelayedRegistry(peer))
-	c.Handle(meshproto.KindDeliver, m.handleDeliver(peer))
-	if offerBatch {
-		c.Handle(meshproto.KindDeliverBatch, m.handleDeliverBatch(peer))
+	if m.isGuest(peer) != asGuest {
+		m.log.Warn("refusing link: the name belongs to an SSH guest", "peer", peer)
+		c.Close()
+		return
 	}
-	c.Handle(meshproto.KindInventory, m.handleRPC(peer, meshproto.KindInventory))
-	c.Handle(meshproto.KindSpawn, m.handleRPC(peer, meshproto.KindSpawn))
-	c.Handle(meshproto.KindStop, m.handleRPC(peer, meshproto.KindStop))
-	c.Handle(meshproto.KindRelayRPC, m.handleRelayRPC(peer))
-	c.Handle(meshproto.KindCertRenew, m.handleCertRenew(peer))
-	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))
-	c.Handle(KindTrace, m.handleTrace())
+	if asGuest {
+		m.handleGuest(peer, c)
+	} else {
+		m.handleMember(peer, c)
+	}
 
 	m.mu.Lock()
 	ps := m.peers[peer]
@@ -410,6 +456,10 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 	m.sendRegistry(c)
 	m.sendRelayedCache(c)
 	m.wake()
+	m.pathFound()
+	if asGuest || m.outboundOnly(peer) {
+		m.tellLinks()
+	}
 	m.goRun(func() {
 		select {
 		case <-c.Done():
@@ -418,6 +468,52 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 		}
 		m.linkDown(peer, c)
 	})
+}
+
+func (m *Mesh) dialPeer(ctx context.Context, p Peer) {
+	m.goRun(func() {
+		link.Maintain(ctx, p.Addr, m.cfg.ClientTLS(p.Machine), m.linkOptions(),
+			func(c *link.Conn) { m.reach.dialErrs.Delete(p.Addr); m.linkUp(ctx, c, false) },
+			func(err error) { m.log.Debug("link dial failed", "peer", p.Machine, "err", err) })
+	})
+}
+
+// AddPeer dials p from now on, as if it had been in Config.Peers.
+func (m *Mesh) AddPeer(p Peer) {
+	m.kmu.Lock()
+	ctx := m.ctx
+	m.staticAddr[p.Addr] = true
+	m.kmu.Unlock()
+	m.dialPeer(ctx, p)
+}
+
+// handleMember registers everything a member of the mesh may ask.
+func (m *Mesh) handleMember(peer string, c *link.Conn) {
+	c.Handle(meshproto.KindGossip, m.handleGossip(peer, c))
+	c.Handle(meshproto.KindProbe, m.handleProbe(peer))
+	c.Handle(meshproto.KindProbeReq, m.handleProbeReq(peer))
+	c.Handle(meshproto.KindSync, m.handleSync(peer, c))
+	c.Handle(meshproto.KindRegistry, m.handleRegistry(peer))
+	c.Handle(meshproto.KindRegDigest, m.handleRegDigest(peer, c))
+	c.Handle(meshproto.KindRegPull, m.handleRegPull(peer, c))
+	c.Handle(meshproto.KindRegistryPart, m.handleRegistryPart(peer, c))
+	c.Handle(meshproto.KindRegistryRelay, m.handleRelayedRegistry(peer))
+	c.Handle(meshproto.KindDeliver, m.handleDeliver(peer))
+	if offerBatch {
+		c.Handle(meshproto.KindDeliverBatch, m.handleDeliverBatch(peer))
+	}
+	c.Handle(meshproto.KindInventory, m.handleRPC(peer, meshproto.KindInventory))
+	c.Handle(meshproto.KindSpawn, m.handleRPC(peer, meshproto.KindSpawn))
+	c.Handle(meshproto.KindStop, m.handleRPC(peer, meshproto.KindStop))
+	c.Handle(meshproto.KindRelayRPC, m.handleRelayRPC(peer))
+	c.Handle(meshproto.KindCertRenew, m.handleCertRenew(peer))
+	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))
+	c.Handle(meshproto.KindReachProbe, m.handleReachProbe(peer, c))
+	for _, k := range []string{meshproto.KindJoinOpen, meshproto.KindJoinUp, meshproto.KindJoinDown} {
+		c.Handle(k, m.handleRPC(peer, k))
+	}
+	c.Handle(KindTrace, m.handleTrace())
+	c.Handle(KindSeen, m.handleSeen())
 }
 
 // Retiring a duplicate link: it stays open, with its handlers, until it carries no work, so that a
@@ -478,6 +574,9 @@ func (m *Mesh) linkDown(peer string, c *link.Conn) {
 		return
 	}
 	m.cfg.Registry.MarkMachine(peer, entity.StatusUnreachable)
+	if m.isGuest(peer) || m.outboundOnly(peer) {
+		m.tellLinks()
+	}
 }
 
 // Peers returns the machines we have a live link to.
@@ -542,9 +641,22 @@ func (m *Mesh) ownFrame() meshproto.Registry {
 	return reg
 }
 
+// ready reports whether this machine knows its own sessions (Config.Ready).
+func (m *Mesh) ready() bool {
+	if m.cfg.Ready == nil {
+		return true
+	}
+	select {
+	case <-m.cfg.Ready:
+		return true
+	default:
+		return false
+	}
+}
+
 func (m *Mesh) sendRegistry(c *link.Conn) {
-	if m.swim.frozen.Load() {
-		return // tests: a hung daemon announces nothing
+	if m.swim.frozen.Load() || !m.ready() {
+		return // not ready: watchRegistry announces as soon as we are. frozen: tests, a hung daemon
 	}
 	m.sendFrame(c, m.ownFrame())
 }
@@ -616,10 +728,14 @@ func (m *Mesh) watchRegistry(ctx context.Context) {
 	dirty := false
 	flush := time.NewTimer(time.Hour)
 	flush.Stop()
+	ready := m.cfg.Ready // nil blocks for ever: a mesh without Ready announced at link up
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-ready:
+			ready = nil
+			m.broadcastRegistry()
 		case e, ok := <-ev:
 			if !ok {
 				return
@@ -653,6 +769,7 @@ func (m *Mesh) housekeeping(ctx context.Context) {
 			for _, dead := range m.cfg.Spool.Expire(m.cfg.Now()) {
 				m.log.Warn("message expired in spool", "msg_id", dead.MsgID, "to", dead.Dest)
 				m.traces.done(dead.MsgID)
+				m.outcome(dead, ResultExpired)
 			}
 			m.cfg.Dedup.Prune(m.cfg.Now())
 		}

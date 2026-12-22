@@ -117,10 +117,23 @@ func listen(addr string, cfg *tls.Config, opts Options, hook func(*meshproto.Hel
 	if err != nil {
 		return nil, err
 	}
+	return serve(ln, cfg, o, hook), nil
+}
+
+// ListenOn accepts links on the connections of ln, which need not be TCP.
+func ListenOn(ln net.Listener, cfg *tls.Config, opts Options) (*Listener, error) {
+	o, err := opts.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	return serve(ln, cfg, o, nil), nil
+}
+
+func serve(ln net.Listener, cfg *tls.Config, o Options, hook func(*meshproto.Hello)) *Listener {
 	l := &Listener{ln: ln, cfg: withALPN(cfg), opts: o, conns: make(chan *Conn, 16), quit: make(chan struct{}), hook: hook}
 	l.wg.Add(1)
 	go l.acceptLoop()
-	return l, nil
+	return l
 }
 
 // Addr is the bound address.
@@ -225,8 +238,25 @@ func Maintain(ctx context.Context, addr string, cfg *tls.Config, opts Options, o
 	}
 	delay := o.BackoffMin
 	for ctx.Err() == nil {
+		if o.Resolve != nil {
+			a, ok := o.Resolve()
+			if !ok {
+				return
+			}
+			if a == "" {
+				if !sleepCtx(ctx, jitter(min(o.BackoffMax, time.Second))) {
+					return
+				}
+				delay = o.BackoffMin
+				continue
+			}
+			addr = a
+		}
 		c, err := Dial(ctx, addr, cfg, opts)
 		if err != nil {
+			if o.OnDialError != nil && ctx.Err() == nil {
+				o.OnDialError(addr, err)
+			}
 			if !sleepCtx(ctx, jitter(delay)) {
 				return
 			}

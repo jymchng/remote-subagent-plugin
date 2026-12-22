@@ -176,7 +176,7 @@ func ParseCall(kind Kind, in ToolInput, o ParseOptions) (Call, error) {
 		if kind == KindLocal {
 			return Call{}, errf(CodeMachineOnLoc, "a LocalClaudeSession always runs on the caller's machine and takes no machine (got machine %q); use RemoteClaudeSession to choose a machine", m)
 		}
-		if m != "auto" && !entity.ValidMachine(m) {
+		if m != "auto" && !strings.HasPrefix(m, "ssh://") && !entity.ValidMachine(strings.TrimPrefix(m, "ssh:")) {
 			return Call{}, errf(CodeBadValue, "--machine %q is not a machine name or auto", m)
 		}
 		c.Machine = m

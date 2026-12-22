@@ -116,6 +116,9 @@ func runChecks(cfg daemon.Config, hookFiles []string, wireToo bool) []doctorChec
 		add(doctorCheck{Name: "daemon", Level: levelFail, Detail: "not reachable on " + cfg.AdminSocket(),
 			Fix: "start it with `rsap up`. Until then LocalClaudeSession calls fail with \"Agent type not found\" (PRD-14 P14-R5)"})
 	}
+	if up {
+		add(checkMesh()...)
+	}
 	add(checkClaude())
 	add(checkPermissions(cfg, up)...)
 	add(checkHookURL(cfg, up))
@@ -158,6 +161,68 @@ func countLevels(checks []doctorCheck) (nf, nw int) {
 		}
 	}
 	return
+}
+
+// checkMesh reports peers that cannot be dialled and a mesh that hangs on one listening machine (PRD-32).
+func checkMesh() []doctorCheck {
+	var r daemon.MeshReply
+	if adminRPC(map[string]any{"op": "mesh"}, &r) != nil || !r.InMesh {
+		return nil
+	}
+	var out []doctorCheck
+	for a, why := range r.DialErrors {
+		out = append(out, doctorCheck{Name: "mesh peer", Level: levelWarn, Detail: "cannot dial " + a + ": " + why})
+	}
+	listening, members := 0, 0
+	for _, m := range r.Machines {
+		if m.Left || m.Health != "" {
+			continue
+		}
+		if m.Sponsor != "" {
+			continue // an SSH guest
+		}
+		if members++; !m.OutboundOnly {
+			listening++
+		}
+	}
+	c := doctorCheck{Name: "mesh", Level: levelOK, Detail: fmt.Sprintf("%d machines, %d accept connections", members, listening)}
+	if members > 2 && listening < 2 {
+		c.Level = levelWarn
+		c.Fix = "every path between the others runs through one machine: let a second one accept connections"
+	}
+	return append(append(out, c), checkSSH()...)
+}
+
+// checkSSH looks at the SSH hosts registered here, as the daemon reaches them.
+func checkSSH() []doctorCheck {
+	var ls daemon.SSHReply
+	if adminRPC(map[string]any{"op": "ssh", "sub": "ls"}, &ls) != nil || ls.Code != "" {
+		return nil
+	}
+	var out []doctorCheck
+	for _, h := range ls.Hosts {
+		if h.Dest == "" {
+			continue
+		}
+		if len(out) == 0 {
+			if _, err := exec.LookPath(setting("ssh.binary")); err != nil {
+				return []doctorCheck{{Name: "ssh", Level: levelFail, Detail: err.Error(), Fix: "install an ssh client, or set ssh.binary"}}
+			}
+		}
+		c := doctorCheck{Name: "ssh host", Level: levelOK, Detail: h.Name + ": " + h.State}
+		var r daemon.SSHReply
+		if h.State != daemon.HostWarm {
+			req := map[string]any{"op": "ssh", "sub": "test", "machine": h.Name, "agent_sock": os.Getenv("SSH_AUTH_SOCK")}
+			if err := adminRPCTimeout(req, &r, 40*time.Second); err != nil {
+				r.Error = err.Error()
+			}
+		}
+		if r.Error != "" {
+			c.Level, c.Detail, c.Fix = levelWarn, h.Name+": "+r.Error, "`rsap ssh test "+h.Name+"` in a terminal tries again"
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 func checkClaude() doctorCheck {

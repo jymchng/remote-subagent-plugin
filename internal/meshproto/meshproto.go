@@ -64,6 +64,10 @@ const (
 	KindAliasReserve  = "alias_reserve"  // ClassReg,  request/reply: ask a member to hold an alias for an entity (PRD-07 P07-R4, D18)
 	KindRelayRPC      = "relay_rpc"      // ClassRPC,  request/reply: a spawn, stop or inventory request for a machine the sender has no link to
 	KindCertRenew     = "cert_renew"     // ClassRPC,  request/reply: a certificate renewal for the signer (PRD-04 P04-R5)
+	KindReachProbe    = "reach_probe"    // ClassRPC,  request/reply: can you dial me? (PRD-32 P32-R2)
+	KindJoinOpen      = "join_open"      // ClassRPC,  request/reply: accept joins on my behalf (P32-R6)
+	KindJoinUp        = "join_up"        // ClassRPC,  request/reply: bytes from a joiner for the signer
+	KindJoinDown      = "join_down"      // ClassRPC,  request/reply: bytes from the signer for the joiner (long poll)
 	KindReply         = "reply"
 	KindError         = "error"
 )
@@ -217,6 +221,39 @@ type Member struct {
 	Addr  string `json:"addr,omitempty"`
 	State string `json:"state,omitempty"` // "" means alive
 	Inc   uint64 `json:"inc,omitempty"`   // incarnation (P05-R4): the higher wins; a machine raises its own to refute
+	// NoListen: nobody can dial it (PRD-32 P32-R1); it dials everyone it can. Addr is then "", which builds that do
+	// not know the field ignore.
+	NoListen bool `json:"no_listen,omitempty"`
+	// ReachInc is the machine's incarnation when it stated Addr and NoListen: the newer statement wins. Inc cannot say
+	// that, because it also rises for whoever has only seen a probe answered.
+	ReachInc uint64 `json:"reach_inc,omitempty"`
+	// Sponsor, for an SSH guest, is the member that speaks and signs for it (PRD-35); "" for a member.
+	Sponsor string `json:"sponsor,omitempty"`
+}
+
+// ReachProbe asks a peer to dial the sender's own advertised address (P32-R2). The answer says only whether the
+// sender itself was found there.
+type ReachProbe struct {
+	Addr string `json:"addr"`
+}
+
+// ReachReply answers ReachProbe.
+type ReachReply struct {
+	OK bool `json:"ok"`
+}
+
+// JoinOpen asks a member to accept joins for Signer, which nobody can dial, for TTL seconds (P32-R6).
+type JoinOpen struct {
+	Signer string `json:"signer"`
+	TTL    int    `json:"ttl"`
+}
+
+// JoinData is a piece of one forwarded join connection, in either direction. The bytes are the joiner's TLS
+// connection with the signer, which the member in between cannot read.
+type JoinData struct {
+	ID   string `json:"id"`
+	Data []byte `json:"data,omitempty"`
+	EOF  bool   `json:"eof,omitempty"`
 }
 
 // Probe is the body of `probe` and `probe_req`. For `probe_req` Target is the machine to probe.
@@ -245,6 +282,8 @@ type Gossip struct {
 	Inv json.RawMessage `json:"inv,omitempty"`
 	// Revoked is the sender's CA-signed revocation list (pki.RevocationList as JSON), PRD-04 P04-R7.
 	Revoked json.RawMessage `json:"revoked,omitempty"`
+	// Hosts are the SSH hosts the sender can start a guest on, running or not (PRD-35 P35-R2).
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // RelayRPC asks the receiver to forward one RPC request to Target over ITS direct link and return
@@ -285,6 +324,8 @@ type RelayedRegistry struct {
 type RegDigest struct {
 	Machine string            `json:"machine"`
 	Digests map[string]string `json:"digests"`
+	// Links are the machines the sender has a live link to: those it can relay to in one step (PRD-32 P32-R5).
+	Links []string `json:"links,omitempty"`
 }
 
 // RegPull asks the receiver for its current registry frames for the named machines.

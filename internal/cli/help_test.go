@@ -148,3 +148,14 @@ func TestEveryLazyPatternCompiles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// `rsap help` lists every command, so a new one cannot be left out of it.
+func TestUsageListsEveryCommand(t *testing.T) {
+	var out, errOut strings.Builder
+	Run([]string{"help"}, strings.NewReader(""), &out, &errOut)
+	for _, c := range commandNames() {
+		if c != "help" && !strings.Contains(out.String(), "\n  "+c+" ") && !strings.Contains(out.String(), "\n  "+c+"\n") {
+			t.Errorf("rsap help does not list %s", c)
+		}
+	}
+}

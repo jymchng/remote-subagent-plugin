@@ -52,6 +52,8 @@ type Config struct {
 	// the spool's default, 512 MiB. RSAP_SPOOL_MIN_FREE sets it (fault injection: a value above
 	// the free space makes the disk count as full).
 	SpoolMinFree uint64
+	// ReachEvery is how often peers are asked to dial this machine back (PRD-32 P32-R2); 0: never.
+	ReachEvery time.Duration
 
 	HookAddr string // loopback address for the PreToolUse hook, default 127.0.0.1:47318; "127.0.0.1:0" picks a port
 
@@ -73,6 +75,15 @@ type Config struct {
 	MeshPeers  []mesh.Peer        // machines to dial; also read from Home/mesh.json
 	MeshLink   func(*mesh.Config) // test seam: adjust the mesh config (shorter timeouts)
 
+	// Guest makes this daemon an SSH guest (PRD-35, guestmode.go): no mesh identity of its own, no hook server, no port.
+	Guest *GuestMode
+	// AllowAdhoc lets Agent calls name ssh:// destinations, and GuestIdleExit is how long a guest without sessions and
+	// without its sponsor stays (ssh.* settings). FetchBinary returns the release binary of this version for another
+	// platform.
+	AllowAdhoc    bool
+	GuestIdleExit time.Duration
+	FetchBinary   func(ctx context.Context, goos, goarch string) (path string, err error)
+
 	// Test seams.
 	SpawnerConfig func(*spawn.Config) // may adjust the spawner config (e.g. a fake claude)
 	DiscoverEvery time.Duration       // default 1s
@@ -89,6 +100,7 @@ func (c Config) PIDFile() string      { return filepath.Join(c.Home, "rsapd.pid"
 func (c Config) MeshFile() string     { return filepath.Join(c.Home, "mesh.json") }
 func (c Config) SpoolDir() string     { return filepath.Join(c.Home, "spool") }
 func (c Config) DedupDir() string     { return filepath.Join(c.Home, "dedup") }
+func (c Config) HostsFile() string    { return filepath.Join(c.Home, "ssh-hosts.json") }
 func (c Config) GrantsFile() string   { return filepath.Join(c.Home, "alias-grants.json") }
 func (c Config) RegistryFile() string { return filepath.Join(c.Home, "registry.db") }
 
@@ -136,6 +148,13 @@ type Daemon struct {
 	clock         func() time.Time // tests: the time health and alerts see
 	spoolProbe    string           // tests: the directory the spool health check writes in
 
+	ctx      context.Context // of Start; ends in Close
+	joins    joinState       // joins taken for, or through, another machine (joinat.go)
+	guests   *guests         // SSH hosts this machine can start guests on (guests.go)
+	receipts *receipts       // what became of the messages sent here (receipts.go)
+
+	settled chan struct{} // closed after the first reconcile and discovery scan (Start)
+
 	// config reload (reload.go)
 	reloadMu sync.Mutex
 	settings *config.Settings
@@ -176,7 +195,7 @@ func New(cfg Config) (*Daemon, error) {
 		}
 		cfg.Obs = &oc
 	}
-	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine), settings: cfg.Settings}
+	d := &Daemon{cfg: cfg, log: cfg.Logger, Registry: registry.New(cfg.Machine), settings: cfg.Settings, settled: make(chan struct{}), receipts: newReceipts()}
 	if d.settings == nil {
 		d.settings, _ = config.Load(cfg.Home) // best effort: a bad file was reported by `rsap serve`
 	}
@@ -201,6 +220,9 @@ func New(cfg Config) (*Daemon, error) {
 			d.Mesh.ReleaseAliasGrants(alias, id)
 		}
 	}
+	if cfg.Guest != nil {
+		sc.Transport = "ssh"
+	}
 	if cfg.SpawnerConfig != nil {
 		cfg.SpawnerConfig(&sc)
 	}
@@ -211,7 +233,7 @@ func New(cfg Config) (*Daemon, error) {
 	d.Spawner = sp
 
 	d.Inventory = inventory.New(inventory.Config{
-		Name: cfg.Machine, WorkDir: cfg.WorkDir, Tags: cfg.Tags,
+		Name: cfg.Machine, WorkDir: cfg.WorkDir, Tags: cfg.Tags, NoAuto: cfg.Guest != nil && cfg.Guest.NoAuto,
 		Sessions: d.sessionCounts,
 		Claude:   claudeVersion(cfg.ClaudeBin),
 	})
@@ -230,12 +252,17 @@ func New(cfg Config) (*Daemon, error) {
 		Waker:         d.Spawner,
 		// @rsap: a session that sends to it gets the live machine table back (PRD-14 P14-R10)
 		Control:       func(ctx context.Context) string { return controlAdapter{d}.Machines(ctx) },
-		ControlSocket: filepath.Join(cfg.PeersDir(), "@rsap.sock"),
+		ControlSocket: d.controlSocket(),
+		Observe:       d.observeOutcome,
 	}
 	if err := d.openMesh(&rc); err != nil {
 		return nil, err
 	}
 	d.Router = router.New(rc)
+	if cfg.Settings != nil { // as with the weights: only a daemon started from config paces
+		d.applyPacing(cfg.Settings)
+		d.receipts.setTTL(cfg.Settings.Duration("delivery.receipt_ttl"))
+	}
 	fwd.set(d.Router)
 	if err := d.buildMesh(); err != nil {
 		return nil, err
@@ -271,6 +298,7 @@ func New(cfg Config) (*Daemon, error) {
 // Start brings everything up. It returns once the admin socket and hook port are listening.
 func (d *Daemon) Start(ctx context.Context) error {
 	ctx, d.cancel = context.WithCancel(ctx)
+	d.ctx = ctx
 	d.started = time.Now()
 
 	// A second daemon must fail fast (P02-R1): probe the admin socket now, but only LISTEN on it
@@ -283,21 +311,14 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	var err error
 
-	d.token, err = hook.EnsureToken(d.cfg.TokenFile())
-	if err != nil {
-		return fmt.Errorf("daemon: hook token: %w", err)
-	}
-	d.hookLn, err = hook.ListenLoopback(d.cfg.HookAddr)
-	if err != nil {
-		return fmt.Errorf("daemon: hook listener: %w", err)
-	}
-	if err := os.WriteFile(d.cfg.PortFile(), []byte(fmt.Sprint(d.hookLn.Addr().(*net.TCPAddr).Port)+"\n"), 0o600); err != nil {
-		return err
+	if d.cfg.Guest == nil {
+		if err := d.listenHook(); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(d.cfg.PIDFile(), []byte(fmt.Sprint(os.Getpid())+"\n"), 0o600); err != nil {
 		return err
 	}
-	d.hookSrv = &hook.Server{Handler: d.Hook, Token: d.token, Health: d.healthJSON}
 
 	phases := make([]any, 0, 16)
 	mark := time.Now()
@@ -323,7 +344,6 @@ func (d *Daemon) Start(ctx context.Context) error {
 	// alone takes seconds on a busy machine. The restored registry already names every session,
 	// so they run beside the rest of the start, and ready waits for them at most
 	// initialSettle (S11: ready in under a second).
-	settled := make(chan struct{})
 	d.goRun(func() {
 		t0 := time.Now()
 		if _, err := d.Spawner.Reconcile(ctx); err != nil {
@@ -337,7 +357,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		}
 		d.log.Info("discovery settled", "reconcile_ms", t1.Sub(t0).Milliseconds(), "first_scan_ms", time.Since(t1).Milliseconds(),
 			"entities", d.Registry.Snapshot().Len())
-		close(settled)
+		close(d.settled) // the mesh now announces our sessions and may call a destination unknown
 		if d.Scanner != nil {
 			d.Scanner.Run(ctx)
 		}
@@ -348,7 +368,12 @@ func (d *Daemon) Start(ctx context.Context) error {
 			return fmt.Errorf("daemon: mesh: %w", err)
 		}
 		d.goRun(func() { d.inventoryLoop(ctx) })
-		d.goRun(func() { d.renewLoop(ctx) })
+		if d.cfg.Guest != nil {
+			d.goRun(func() { d.guestIdle(ctx) })
+		} else {
+			d.goRun(func() { d.renewLoop(ctx) })
+			d.goRun(func() { d.guests.run(ctx) })
+		}
 		jl, jm, err := d.listenJoin()
 		if err != nil {
 			return fmt.Errorf("daemon: %w", err)
@@ -360,7 +385,9 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.goRun(func() { d.Inventory.Run(ctx) })
 	d.goRun(func() { d.sampleLookups(ctx) })
 	d.goRun(func() { d.auditLoop(ctx) })
-	d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
+	if d.hookSrv != nil {
+		d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
+	}
 	if err := d.startMetrics(); err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
@@ -369,7 +396,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	phase("mesh")
 	select { // a small machine is fully discovered when it reports ready
-	case <-settled:
+	case <-d.settled:
 	case <-time.After(initialSettle):
 	case <-ctx.Done():
 	}
@@ -384,6 +411,19 @@ func (d *Daemon) Start(ctx context.Context) error {
 	phase("rest")
 	d.log.Info("daemon ready", append([]any{"start_ms", time.Since(d.started).Milliseconds(), "entities", d.Registry.Snapshot().Len()}, phases...)...)
 	return nil
+}
+
+func (d *Daemon) listenHook() (err error) {
+	d.token, err = hook.EnsureToken(d.cfg.TokenFile())
+	if err != nil {
+		return fmt.Errorf("daemon: hook token: %w", err)
+	}
+	d.hookLn, err = hook.ListenLoopback(d.cfg.HookAddr)
+	if err != nil {
+		return fmt.Errorf("daemon: hook listener: %w", err)
+	}
+	d.hookSrv = &hook.Server{Handler: d.Hook, Token: d.token, Health: d.healthJSON}
+	return os.WriteFile(d.cfg.PortFile(), []byte(fmt.Sprint(d.hookLn.Addr().(*net.TCPAddr).Port)+"\n"), 0o600)
 }
 
 // sampleLookups feeds rsap_registry_lookup_seconds from outside the message path.
@@ -412,6 +452,9 @@ func (d *Daemon) goRun(f func()) {
 
 // HookURL is where PreToolUse should be POSTed.
 func (d *Daemon) HookURL() string {
+	if d.hookLn == nil {
+		return "" // a guest has none
+	}
 	return "http://" + d.hookLn.Addr().String() + "/v2/hook/pretooluse"
 }
 
@@ -600,6 +643,16 @@ func (f *forwardHandler) Handle(ctx context.Context, dest string, line []byte) [
 		return nil
 	}
 	t0 := time.Now()
+	if f.d != nil && f.d.Router.Paced() {
+		// The message may wait for its slot. The sender's connection is not kept open for that: it is
+		// told what became of the message by a receipt, or a notice when it was dropped.
+		n := len(line)
+		f.d.Router.SubmitFunc(ctx, dest, line, router.Envelope{}, func(r router.Result) {
+			f.d.observeResult(t0, dest, n, r.MsgID, string(r.Result))
+			f.log.Debug("peer line routed", "dest", dest, "result", r.Result, "msg_id", r.MsgID, "detail", r.Detail)
+		})
+		return nil
+	}
 	res := h.Handle(ctx, dest, line)
 	if f.d != nil {
 		f.d.observeLine(t0, dest, line, res)

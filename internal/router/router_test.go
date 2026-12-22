@@ -977,7 +977,7 @@ func TestRemoteDestinationGoesToMeshUnchanged(t *testing.T) {
 	var gotTo, gotSender entity.ID
 	var gotHops int
 	e := newEnv(t, func(c *Config) {
-		c.Remote = func(to, sender entity.Entity, line []byte, hops int) (Code, string) {
+		c.Remote = func(to, sender entity.Entity, line []byte, hops int, _ string) (Code, string) {
 			gotLine, gotTo, gotSender, gotHops = append([]byte(nil), line...), to.ID, sender.ID, hops
 			return Queued, ""
 		}
@@ -1041,7 +1041,7 @@ func TestBroadcastFansOutToOtherMachines(t *testing.T) {
 	var mu sync.Mutex
 	got := map[entity.ID]string{}
 	e := newEnv(t, func(c *Config) {
-		c.Remote = func(to, sender entity.Entity, line []byte, hops int) (Code, string) {
+		c.Remote = func(to, sender entity.Entity, line []byte, hops int, _ string) (Code, string) {
 			mu.Lock()
 			got[to.ID] = string(line)
 			mu.Unlock()

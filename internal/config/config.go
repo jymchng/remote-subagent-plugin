@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Kind is the type of a setting's value.
@@ -69,6 +70,15 @@ var Defs = []Def{
 	{Section: "hook", Key: "addr", Default: "127.0.0.1:47318", Meaning: "loopback address of the PreToolUse http hook"},
 	{Section: "limits", Key: "max_entities", Kind: Int, Default: "20000", Legacy: []string{"RSAP_MAX_ENTITIES"}, Hot: true, Meaning: "spawns are refused once the mesh holds this many sessions", check: positive},
 	{Section: "spool", Key: "min_free", Kind: Int, Default: "536870912", Hot: true, Meaning: "bytes of free disk below which the spool refuses messages", check: positive},
+	{Section: "delivery", Key: "interval", Default: "1.2s", Hot: true, Meaning: "least time between two messages written to one session; what waits is merged into one (0s: write at once, never merge)", check: duration(0)},
+	{Section: "delivery", Key: "max_batch_bytes", Kind: Int, Default: "65536", Hot: true, Meaning: "largest merged message", check: positive},
+	{Section: "delivery", Key: "inbox_max", Kind: Int, Default: "1000", Hot: true, Meaning: "messages that may wait for one session before more are refused", check: positive},
+	{Section: "delivery", Key: "receipt_ttl", Default: "24h", Hot: true, Meaning: "how long `rsap msg` remembers what became of a message", check: duration(time.Second)},
+	{Section: "mesh", Key: "reach_every", Default: "10m", Meaning: "how often two machines are asked to dial this one back; when they cannot, it becomes outbound-only (0s: never)", check: duration(0)},
+	{Section: "ssh", Key: "binary", Default: "ssh", Meaning: "the ssh client"},
+	{Section: "ssh", Key: "allow_adhoc", Kind: Bool, Default: "false", Meaning: "Agent calls may name any ssh://[user@]host, not only registered hosts: a model can then reach every machine your keys open"},
+	{Section: "ssh", Key: "connect_timeout", Default: "10s", Meaning: "how long ssh may take to connect", check: duration(time.Second)},
+	{Section: "ssh", Key: "guest_idle_exit", Default: "30m", Meaning: "a guest on an SSH host ends after this long without sessions and without its sponsor (0s: never)", check: duration(0)},
 	{Section: "link", Key: "weight_reg", Kind: Int, Default: "1", Hot: true, Meaning: "frames of registry updates per round when every class has frames queued (1 to 16)", check: weight},
 	{Section: "link", Key: "weight_msg", Kind: Int, Default: "4", Hot: true, Meaning: "frames of messages per round (1 to 16)", check: weight},
 	{Section: "link", Key: "weight_rpc", Kind: Int, Default: "2", Hot: true, Meaning: "frames of spawn/stop calls per round (1 to 16)", check: weight},
@@ -87,6 +97,19 @@ func positive(s string) error {
 		return errors.New("must be greater than 0")
 	}
 	return nil
+}
+
+func duration(least time.Duration) func(string) error {
+	return func(s string) error {
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			return fmt.Errorf("%q is not a duration such as 1.2s or 24h", s)
+		}
+		if d < least {
+			return fmt.Errorf("must be at least %v", least)
+		}
+		return nil
+	}
 }
 
 func weight(s string) error {
@@ -392,6 +415,12 @@ func (s *Settings) String(name string) string { return s.Get(name).Text }
 func (s *Settings) Int(name string) int64 {
 	n, _ := strconv.ParseInt(s.Get(name).Text, 10, 64)
 	return n
+}
+
+// Duration is the value of a setting checked to be a duration.
+func (s *Settings) Duration(name string) time.Duration {
+	d, _ := time.ParseDuration(s.Get(name).Text)
+	return d
 }
 
 // Bool is the value of a boolean setting.

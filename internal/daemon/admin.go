@@ -17,6 +17,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
+	"github.com/jymchng/remote-subagent-plugin/internal/sshhost"
 )
 
 // listenAdmin binds the admin UDS (0600). A live socket means another daemon is running
@@ -64,6 +65,7 @@ type Status struct {
 	Spawned       int     `json:"spawned"`
 	Claude        string  `json:"claude,omitempty"` // "" when `claude` was not found
 	Inventory     string  `json:"inventory,omitempty"`
+	Reachable     string  `json:"reachable,omitempty"`        // can other machines dial this one: yes, no or unknown; only in a mesh
 	CertExpires   string  `json:"cert_expires,omitempty"`     // only in a mesh
 	CertError     string  `json:"cert_renew_error,omitempty"` // why the last renewal attempt failed
 	Alerts        []Alert `json:"alerts,omitempty"`           // PRD-18 P18-R9
@@ -87,6 +89,7 @@ type ListReply struct {
 
 type SendReply struct {
 	Result string `json:"result"`
+	MsgID  string `json:"msg_id,omitempty"` // for `rsap msg`
 	Error  string `json:"error,omitempty"`
 	Detail string `json:"detail,omitempty"`
 }
@@ -122,8 +125,14 @@ type adminRequest struct {
 	// observability: log-level, trace, pprof
 	Level   string  `json:"level"`
 	ID      string  `json:"id"`
+	N       int     `json:"n"`   // msg: at most this many
+	TTL     int     `json:"ttl"` // join_at: seconds
 	Profile string  `json:"profile"`
 	Seconds float64 `json:"seconds"`
+
+	// ssh, spawn (PRD-35)
+	Host      *sshhost.Host `json:"host"`       // ssh add
+	AgentSock string        `json:"agent_sock"` // the caller's SSH_AUTH_SOCK
 }
 
 // serveAdmin accepts requests from the `rsap` CLI and from `rsap hook <event>` (PRD-14
@@ -166,6 +175,10 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.send(ctx, req.To, req.Text))
 	case "spawn":
 		reply(c, d.spawnLocal(ctx, req))
+	case "ssh":
+		reply(c, d.sshOp(ctx, req))
+	case "join_at":
+		reply(c, d.joinAt(ctx, req.Machine, time.Duration(req.TTL)*time.Second))
 	case "mesh":
 		reply(c, d.meshStatus())
 	case "stop":
@@ -180,6 +193,8 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.resumeOp(ctx, req.To, req.Text))
 	case "tail":
 		d.tailOp(ctx, c, req.To)
+	case "msg":
+		reply(c, d.msgOp(ctx, req.ID, req.To, req.N))
 	case "spool":
 		reply(c, d.spoolOp(req))
 	case "metrics":
@@ -238,7 +253,12 @@ func (d *Daemon) status() Status {
 	certEnds, certErr := d.certStatus()
 	h := d.Health()
 	lvl, _ := d.SetLogLevel("")
+	reachable := ""
+	if d.Mesh != nil {
+		reachable = d.Mesh.Reachable()
+	}
 	return Status{
+		Reachable:     reachable,
 		SchemaVersion: StatusSchemaVersion,
 		Alerts:        d.Alerts(v), Health: &h, LogLevel: lvl, MetricsAddr: d.MetricsAddr(),
 		CertExpires: certEnds, CertError: certErr,
@@ -281,10 +301,11 @@ func (d *Daemon) send(ctx context.Context, addr, text string) SendReply {
 	d.observeLine(t0, dest, body, res)
 	var r struct {
 		Result string `json:"result"`
+		MsgID  string `json:"msg_id"`
 		Detail string `json:"detail"`
 	}
 	_ = json.Unmarshal(res, &r)
-	return SendReply{Result: r.Result, Detail: r.Detail}
+	return SendReply{Result: r.Result, MsgID: r.MsgID, Detail: r.Detail}
 }
 
 func escapeBody(s string) string {
@@ -390,7 +411,7 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 	res, err := spawnerAdapter{d}.Spawn(ctx, hook.SpawnRequest{
 		Kind: kind, Machine: machine, Alias: alias, AliasGiven: alias != "",
 		Model: req.Model, Mode: mode, Agent: req.Agent, Cwd: req.Cwd,
-		Task: req.Prompt, Wait: wait,
+		Task: req.Prompt, Wait: wait, AgentSock: req.AgentSock, FromCLI: true,
 		MinRAM: parseSize(req.MinRAM), MinDisk: parseSize(req.MinDisk), Tags: req.Tags, Exclude: req.Exclude,
 	})
 	if err != nil {
