@@ -60,10 +60,11 @@ func (m *Mesh) selfMember(state string) meshproto.Member {
 }
 
 // usableAddr is the address to dial for what a machine advertises, seen over a link from remote; "" if there is none:
-// no host:port, no host at all, or this machine's own listener (what "this host" or a loopback address becomes when
-// the link came through an SSH forward).
+// no host:port, no host at all, the loopback address of another host, or this machine's own listener (what "this
+// host" becomes when the link came through an SSH forward). remote is "" for hearsay.
 func (m *Mesh) usableAddr(addr, remote string) string {
-	if sshconn.Is(remote) {
+	overSSH := sshconn.Is(remote)
+	if overSSH {
 		remote = ""
 	}
 	a := completeAddr(addr, remote)
@@ -74,12 +75,20 @@ func (m *Mesh) usableAddr(addr, remote string) string {
 	if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 { // SplitHostPort takes "ssh://user@host" for one
 		return ""
 	}
-	if ip := net.ParseIP(h); h == "localhost" || (ip != nil && ip.IsLoopback()) {
+	if isLoopback(h) {
+		if rh, _, err := net.SplitHostPort(remote); overSSH || (err == nil && !isLoopback(rh)) {
+			return ""
+		}
 		if _, own, err := net.SplitHostPort(m.ListenAddr()); err == nil && own == p {
 			return ""
 		}
 	}
 	return a
+}
+
+func isLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 // dialer opens ssh:// addresses with ssh and all others with next (nil: TCP).
