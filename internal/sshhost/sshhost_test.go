@@ -305,8 +305,8 @@ func TestHosts(t *testing.T) {
 		t.Errorf("%+v", h)
 	}
 	for addr, want := range map[string]Host{
-		"ssh://user@Box.example:2222": {Name: "ssh-box-example", Dest: "user@Box.example", Port: 2222, AdHoc: true},
-		"ssh://10.0.0.5":              {Name: "ssh-10-0-0-5", Dest: "10.0.0.5", AdHoc: true},
+		"ssh://user@Box_1:2222": {Name: "ssh-box-1", Dest: "user@Box_1", Port: 2222, AdHoc: true},
+		"ssh://10.0.0.5":        {Name: "ssh-10-0-0-5", Dest: "10.0.0.5", AdHoc: true},
 	} {
 		if h, err := AdHoc(addr); err != nil || h != want {
 			t.Errorf("%s: %+v %v", addr, h, err)
