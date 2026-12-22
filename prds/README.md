@@ -41,8 +41,8 @@ choice the user made, and the PRDs follow it.
 ## Enhancement PRDs (proposed 2026-12-19)
 
 Written after a review of the shipped 2.6.1 code, for what the plugin cannot do yet. Each is `proposed` until it
-is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12-22. 23, 29,
-32 and 35 are built.
+is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12-22. 23, 24
+(most of it), 29, 32, 35 and 36 are built.
 
 | # | PRD | Subject | Depends on |
 |---|---|---|---|
@@ -59,8 +59,9 @@ is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12
 | 33 | [macOS sessions](33-macos-sessions.md) | Darwin process identity, kqueue, inventory, cross-OS end-to-end in CI | 32 (CI mesh) |
 | 34 | [Environment and secrets](34-session-environment-and-secrets.md) | `--env` forwarding by name, secret files, machine profiles | |
 | 35 | [SSH spawn](35-ssh-spawn.md) | Spawn on any machine reachable by `ssh` with no install or join: a guest daemon started over SSH, sponsored by the caller's daemon; `rsap ssh add|test|promote|rm` (adds D32) | 32 (SSH carrier) |
+| 36 | [What to take from T3 Code](36-what-to-take-from-t3-code.md) | Comparison with T3 Code; `rsap send --wait`, needs-input state, `--worktree` | 24 |
 
-Suggested order of what is left: 24 first (fan-in; most others build on it, and so does PRD-29's R7), then 25 and 26 (the
+Suggested order of what is left: 25 and 26 (the
 largest gains in what remote sessions can do, and in what they cost), then 30, 27, 28, 31, 34 and 33.
 
 Also: [`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in

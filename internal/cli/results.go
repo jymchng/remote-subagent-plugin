@@ -39,6 +39,13 @@ func stateExit(r daemon.ResultReply) int {
 	return ExitGeneric
 }
 
+func stateText(r daemon.ResultReply) string {
+	if r.Dialog == "" {
+		return r.State
+	}
+	return r.State + " (" + r.Dialog + "; answer it with `claude attach` on its machine)"
+}
+
 func resultName(r daemon.ResultReply) string {
 	if r.Alias != "" {
 		return r.Alias
@@ -73,7 +80,7 @@ func cmdResult(args []string, stdout, stderr io.Writer) int {
 		printJSON(stdout, r)
 		return exit
 	}
-	fmt.Fprintf(stderr, "%s: %s, turn %d of %d\n", resultName(r), r.State, r.Turn, r.Turns)
+	fmt.Fprintf(stderr, "%s: %s, turn %d of %d\n", resultName(r), stateText(r), r.Turn, r.Turns)
 	if r.Text != "" {
 		fmt.Fprintln(stdout, r.Text)
 	}
@@ -110,9 +117,9 @@ func cmdWait(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		if len(pos) > 1 {
-			fmt.Fprintf(stdout, "== %s: %s\n", resultName(x), x.State)
+			fmt.Fprintf(stdout, "== %s: %s\n", resultName(x), stateText(x))
 		} else {
-			fmt.Fprintf(stderr, "%s: %s\n", resultName(x), x.State)
+			fmt.Fprintf(stderr, "%s: %s\n", resultName(x), stateText(x))
 		}
 		if x.Text != "" && x.State != spawn.TurnWorking {
 			fmt.Fprintln(stdout, x.Text)
@@ -248,7 +255,7 @@ func awaitAnswer(addr, msgID string, before int, deadline time.Time, stdout, std
 	case r.State == spawn.TurnWorking:
 		return fail(ExitTimeout, "no answer yet; it keeps working. Read it later with: rsap result %s", addr)
 	case r.State != spawn.TurnDone:
-		fmt.Fprintf(stderr, "%s: %s\n", resultName(r), r.State)
+		fmt.Fprintf(stderr, "%s: %s\n", resultName(r), stateText(r))
 	}
 	fmt.Fprintln(stdout, r.Text)
 	return stateExit(r)

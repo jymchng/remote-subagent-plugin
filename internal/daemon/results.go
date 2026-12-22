@@ -18,6 +18,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
+	"github.com/jymchng/remote-subagent-plugin/internal/wire"
 )
 
 // Results of sessions (PRD-24): read a session's answer, wait for it, and tell the session that asked for the work.
@@ -140,6 +141,9 @@ func resultLine(r ResultReply) string {
 		return fmt.Sprintf("%s: [%s] %s", name, r.Code, r.Error)
 	}
 	head := fmt.Sprintf("%s (%s): %s", name, r.ID, stateText(r.State))
+	if r.Dialog != "" {
+		head += "; it is at a " + r.Dialog + ", which only a person can answer, with `claude attach` on its machine"
+	}
 	if r.Text == "" {
 		return head
 	}
@@ -156,7 +160,7 @@ func stateText(s string) string {
 	case spawn.TurnDone:
 		return "finished"
 	case spawn.TurnNeedsInput:
-		return "finished its turn and waits for an answer"
+		return "waits for an answer"
 	case spawn.TurnFailed:
 		return "its last turn failed with an API error"
 	case spawn.TurnEnded:
@@ -280,6 +284,7 @@ func (n *notifier) run(ctx context.Context, id entity.ID, w watch) {
 	case <-ctx.Done():
 		return
 	}
+	asked := false
 	for ctx.Err() == nil {
 		r, err := n.d.Spawner.Result(ctx, id, 0, w.After, time.Minute)
 		if ctx.Err() != nil {
@@ -292,8 +297,18 @@ func (n *notifier) run(ctx context.Context, id entity.ID, w watch) {
 			return
 		}
 		if r.State == spawn.TurnWorking {
+			asked = false
 			continue
 		}
+		if r.Dialog != "" { // told once; the turn goes on when somebody has answered it
+			if !asked && !n.tell(ctx, id, w.Parent, r) {
+				return
+			}
+			asked = true
+			_ = sleep(ctx, dialogPoll)
+			continue
+		}
+		asked = false
 		if !n.tell(ctx, id, w.Parent, r) {
 			return
 		}
@@ -311,7 +326,12 @@ func (n *notifier) run(ctx context.Context, id entity.ID, w watch) {
 	}
 }
 
+// noticePrefix marks what RSAP says in the name of a session: the session gets no receipt and no word of a drop.
+const noticePrefix = "rsap-notice-"
+
 const maxNoticeText = 4 << 10
+
+var dialogPoll = 3 * time.Second // tests shorten it
 
 // tell sends the notice and tries again while the parent cannot be reached. false: the daemon is stopping.
 func (n *notifier) tell(ctx context.Context, id, parent entity.ID, r spawn.TurnResult) bool {
@@ -321,7 +341,10 @@ func (n *notifier) tell(ctx context.Context, id, parent entity.ID, r spawn.TurnR
 	}
 	name, from := firstNonEmpty(e.Alias, string(id)), "uds:"+n.d.Peers.SocketFor(*e)
 	text := fmt.Sprintf("[RSAP] %s (%s), a session you started, %s.", name, id, noticeState(r.State))
-	if r.State == spawn.TurnNeedsInput {
+	if r.Dialog != "" {
+		_, short, _ := id.Split()
+		text += fmt.Sprintf(" It has stopped at a %s, which a message cannot answer: tell your user to run `claude attach %s` on %s. You will still get its answer.", r.Dialog, short, e.Machine)
+	} else if r.State == spawn.TurnNeedsInput {
 		text += " Answer it with SendMessage to the from address of this message."
 	}
 	if r.Text != "" {
@@ -331,7 +354,7 @@ func (n *notifier) tell(ctx context.Context, id, parent entity.ID, r spawn.TurnR
 		}
 		text += " It said:\n" + body
 	}
-	line := n.d.messageLine(from, name, text)
+	line := messageLine(noticePrefix+wire.NewMsgID(), from, name, text)
 	for pause := time.Second; ; pause = min(2*pause, time.Minute) {
 		// It comes from the session itself, so the parent can answer it, and machines with an older rsap accept it.
 		sctx, cancel := context.WithTimeout(ctx, 2*time.Minute)

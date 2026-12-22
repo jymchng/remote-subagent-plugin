@@ -412,19 +412,23 @@ func (d *Daemon) aliasRenamed(e entity.Entity, old string) {
 // controlSocket is the peer socket of @rsap.
 func (d *Daemon) controlSocket() string { return filepath.Join(d.cfg.PeersDir(), "@rsap.sock") }
 
-// messageLine is a cross-session message as Claude Code writes it.
-func (d *Daemon) messageLine(from, name, text string) []byte {
-	b, _ := json.Marshal(map[string]any{
+// messageLine is a cross-session message as Claude Code writes it. msgID may be "".
+func messageLine(msgID, from, name, text string) []byte {
+	m := map[string]any{
 		"msgV": 1, "type": "user", "priority": "next", "from": from,
 		"message": map[string]any{"role": "user", "content": fmt.Sprintf(
 			`<cross-session-message from=%q from-name=%q>%s</cross-session-message>`, from, name, escapeBody(text))},
-	})
+	}
+	if msgID != "" {
+		m["msg_id"] = msgID
+	}
+	b, _ := json.Marshal(m)
 	return b
 }
 
 // tellSession sends a session a message from @rsap, in the background. done (may be nil) gets the router's answer.
 func (d *Daemon) tellSession(id entity.ID, text string, done func(res string)) {
-	body := d.messageLine("uds:"+d.controlSocket(), "rsap", text)
+	body := messageLine("", "uds:"+d.controlSocket(), "rsap", text)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()

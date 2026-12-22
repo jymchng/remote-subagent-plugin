@@ -21,9 +21,12 @@ const (
 // TurnResult is what a session's transcript says about its work.
 type TurnResult struct {
 	State string `json:"state"`
-	Turn  int    `json:"turn"`           // the turn Text belongs to, from 1; 0: none has finished
-	Turns int    `json:"turns"`          // finished turns
-	Text  string `json:"text,omitempty"` // the last thing the session said in that turn
+	Turn  int    `json:"turn"`  // the turn Text belongs to, from 1; 0: none has finished
+	Turns int    `json:"turns"` // finished turns
+	// Dialog, with needs_input, is what Claude Code has stopped for in the middle of a turn, such as "permission prompt".
+	// Only a person at the session can answer that. "" with needs_input: it asked in words, and a message answers.
+	Dialog string `json:"dialog,omitempty"`
+	Text   string `json:"text,omitempty"` // the last thing the session said in that turn
 }
 
 // maxResultText keeps a reply inside one link frame.
@@ -77,9 +80,11 @@ func (s *Spawner) Result(ctx context.Context, id entity.ID, turn, after int, wai
 			}
 			return r, nil
 		}
-		if tl.open && !noProc && s.hasDialog(e.SessionID) {
-			r.State = TurnNeedsInput
-			return r, nil
+		if tl.open && !noProc {
+			if r.Dialog = s.dialog(e.SessionID); r.Dialog != "" {
+				r.State = TurnNeedsInput
+				return r, nil
+			}
 		}
 		if noProc {
 			if gone.IsZero() {
@@ -106,10 +111,16 @@ func (s *Spawner) Result(ctx context.Context, id entity.ID, turn, after int, wai
 	}
 }
 
-// hasDialog: Claude Code has stopped in the middle of a turn to ask its user something, such as a permission.
-func (s *Spawner) hasDialog(sessionID string) bool {
+// dialog is what Claude Code has stopped for in the middle of a turn, "" when it has not.
+func (s *Spawner) dialog(sessionID string) string {
 	sf, ok := s.findBySession(sessionID)
-	return ok && sf.Status == "waiting"
+	if !ok || sf.Status != "waiting" {
+		return ""
+	}
+	if sf.Waiting == "" {
+		return "a dialog"
+	}
+	return sf.Waiting
 }
 
 // waitsForUser asks Claude Code itself: it calls a session that ended its turn with a question "blocked". fresh: the

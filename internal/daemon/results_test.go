@@ -57,6 +57,7 @@ func silent(t *testing.T, s *session, d time.Duration) {
 // The parent hears of the first turn once; with "every", of each.
 func TestParentIsTold(t *testing.T) {
 	r := newRig(t, nil)
+	<-r.d.settled // the first reconcile marks sessions the fake claude does not list as gone
 	parent, ps := liveBG(t, r.d, "aaaaaaaa", "boss")
 	child, _ := liveBG(t, r.d, "bbbbbbbb", "worker")
 	if r.d.watchSpawn(child.ID, "", "", false) || r.d.watchSpawn(child.ID, parent.ID, hook.NotifyOff, false) || r.d.watchSpawn(child.ID, parent.ID, hook.NotifyAuto, true) {
@@ -83,9 +84,39 @@ func TestParentIsTold(t *testing.T) {
 	}
 }
 
+// A permission prompt is told once, with what to do, and the answer still follows.
+func TestParentIsToldOfADialog(t *testing.T) {
+	old := dialogPoll
+	dialogPoll = 20 * time.Millisecond
+	t.Cleanup(func() { dialogPoll = old })
+	r := newRig(t, nil)
+	<-r.d.settled // the first reconcile marks sessions the fake claude does not list as gone
+	parent, ps := liveBG(t, r.d, "aaaaaaaa", "boss")
+	child, _ := liveBG(t, r.d, "bbbbbbbb", "worker")
+	lines := turn("allowed")
+	transcript(t, r.cfg.ClaudeHome, child, lines[0])
+	file := filepath.Join(r.cfg.ClaudeHome, "sessions", "1.json")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(`{"pid":1,"kind":"bg","status":"waiting","waitingFor":"permission prompt","sessionId":"`+child.SessionID+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.d.watchSpawn(child.ID, parent.ID, "", false)
+	if got := bodyOf(t, ps.next(t)); !strings.Contains(got, "permission prompt") || !strings.Contains(got, "claude attach bbbbbbbb") {
+		t.Fatalf("told: %s", got)
+	}
+	silent(t, ps, 300*time.Millisecond)
+	transcript(t, r.cfg.ClaudeHome, child, lines[1:]...)
+	if got := bodyOf(t, ps.next(t)); !strings.Contains(got, "allowed") {
+		t.Fatalf("told: %s", got)
+	}
+}
+
 // What is still to be told survives a restart of the daemon, and a stop of either session ends it.
 func TestToldAfterARestart(t *testing.T) {
 	r := newRig(t, nil)
+	<-r.d.settled // the first reconcile marks sessions the fake claude does not list as gone
 	parent, _ := liveBG(t, r.d, "aaaaaaaa", "boss")
 	child, _ := liveBG(t, r.d, "bbbbbbbb", "worker")
 	other, _ := liveBG(t, r.d, "cccccccc", "other")
@@ -102,6 +133,7 @@ func TestToldAfterARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
+	<-d.settled
 	for _, e := range []entity.Entity{parent, child} { // `claude agents` of the fake does not list them
 		_ = d.Registry.Update(e.ID, func(x *entity.Entity) { x.Status, x.Socket = entity.StatusIdle, e.Socket })
 	}
@@ -132,8 +164,10 @@ func TestToldAfterARestart(t *testing.T) {
 // Results and waiting work the same for a session of another machine.
 func TestResultAcrossTheMesh(t *testing.T) {
 	a, b := twoDaemons(t)
+	<-a.settled
+	<-b.settled
 	far, _ := liveBG(t, b, "dddddddd", "far")
-	near, _ := liveBG(t, a, "aaaaaaaa", "near")
+	near, ns := liveBG(t, a, "aaaaaaaa", "near")
 	until(t, 10*time.Second, "alpha knows the session", func() bool { _, ok := a.Registry.ByAlias("far"); return ok })
 	ctx := context.Background()
 	if r := a.resultOp(ctx, "far", 0, 0, 0); r.Code != "" || r.State != spawn.TurnWorking || r.Finished() {
@@ -152,5 +186,18 @@ func TestResultAcrossTheMesh(t *testing.T) {
 	if w.Results[0].Finished() || w.Results[1].Text != "from afar" || w.Results[2].Code != "not_found" {
 		t.Fatalf("%+v", w)
 	}
-	_ = near
+
+	// The machine of the session tells a parent on the other one, in the session's name and without a receipt.
+	until(t, 10*time.Second, "beta knows the parent", func() bool { _, ok := b.Registry.ByAlias("near"); return ok })
+	if !b.watchSpawn(far.ID, near.ID, "", false) {
+		t.Fatal("the parent will not be told")
+	}
+	l := ns.next(t)
+	if got := bodyOf(t, l); !strings.Contains(got, "far (beta/dddddddd), a session you started, has finished its turn. It said:\nfrom afar") || !strings.Contains(l, `from-name=\"far\"`) {
+		t.Fatalf("told: %s", l)
+	}
+	time.Sleep(300 * time.Millisecond) // the acknowledgement
+	if r := b.msgOp(ctx, "", "far", 5); len(r.Messages) != 0 {
+		t.Fatalf("the session has a receipt for a message it did not send: %+v", r.Messages)
+	}
 }

@@ -95,10 +95,10 @@ func TestResultSeesADialog(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "1.json"), []byte(`{"pid":1,"sessionId":"aaaaaaaa-0000-4000-8000-000000000000","kind":"bg","status":"waiting"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "1.json"), []byte(`{"pid":1,"sessionId":"aaaaaaaa-0000-4000-8000-000000000000","kind":"bg","status":"waiting","waitingFor":"permission prompt"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := w.sp.Result(tctx(t), id, 0, 0, 20*time.Second); err != nil || r.State != TurnNeedsInput {
+	if r, err := w.sp.Result(tctx(t), id, 0, 0, 20*time.Second); err != nil || r.State != TurnNeedsInput || r.Dialog != "permission prompt" {
 		t.Fatalf("%+v, %v", r, err)
 	}
 }

@@ -173,6 +173,7 @@ type sessionFile struct {
 	Name      string `json:"name"`
 	Kind      string `json:"kind"`
 	Status    string `json:"status"`
+	Waiting   string `json:"waitingFor"` // with status "waiting": such as "permission prompt"
 	Cwd       string `json:"cwd"`
 	Socket    string `json:"messagingSocketPath"`
 	UpdatedAt int64  `json:"updatedAt"`

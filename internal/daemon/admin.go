@@ -315,7 +315,7 @@ func (d *Daemon) send(ctx context.Context, addr, text string) SendReply {
 		return SendReply{Result: "unknown_destination", Error: fmt.Sprintf("no session matches %q (see `rsap ls`)", addr)}
 	}
 	from := "uds:" + filepath.Join(d.cfg.Home, "cli.sock")
-	body := d.messageLine(from, "rsap", text)
+	body := messageLine("", from, "rsap", text)
 	t0 := time.Now()
 	res := d.Router.Handle(ctx, dest, body)
 	d.observeLine(t0, dest, body, res)

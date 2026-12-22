@@ -5,6 +5,25 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-22
+
+The loop around delegated work, after a comparison with T3 Code (PRD-36, PRD-24). Upgrade every machine of the mesh:
+sessions on an older one cannot report results.
+
+### Added
+- The session that started another one is told when the work is done, with the answer. `--notify auto|every|off` on an Agent
+  call or `rsap spawn` says when; the default tells it once, if the reply to the spawn did not have the answer yet.
+- `rsap result <addr> [--turn N]` prints what a background session of any machine answered; `rsap wait <addr>... [--any]
+  [--timeout D]` waits until sessions are done. In Claude: the prompts `@<alias> /result` and `/wait [any] [SECONDS] <alias>...`.
+- `rsap send --wait SECONDS` prints the answer to the message.
+- `--worktree <base>` gives a new session its own Git worktree and branch (`rsap/<alias>`) of the repository at `--cwd`.
+- A session that has stopped to ask something is reported as `needs_input`; exit code 9.
+- `rsap spawn` and `rsap send` read the prompt from standard input when it is `-`.
+
+### Fixed
+- The reply to a spawn that did not wait long enough promised that the answer would arrive as a message. Nothing sent it
+  unless the new session decided to.
+
 ## [2.8.2] - 2026-12-22
 
 Documentation and website only; the program is that of 2.8.1.

@@ -130,7 +130,7 @@ func TestDroppedMessageIsReportedToItsSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(m.From, "/@rsap.sock") || m.FromName != "rsap" || !strings.Contains(m.Body, "id-gone") || !strings.Contains(m.Body, "unknown_destination") ||
-		!strings.Contains(m.Body, "dst (beta/dddddddd)") || !strings.Contains(m.Body, "&lt;b&gt;é") || strings.Contains(m.Body, long) {
+		!strings.Contains(m.Body, "beta/dddddddd") /* the alias is gone once the sync has run */ || !strings.Contains(m.Body, "&lt;b&gt;é") || strings.Contains(m.Body, long) {
 		t.Fatalf("notice: %+v", m)
 	}
 	r := a.msgOp(context.Background(), "id-gone", "", 0)

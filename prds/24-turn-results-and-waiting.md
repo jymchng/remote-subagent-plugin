@@ -1,6 +1,7 @@
 # PRD-24: Turn results, waiting and idle notifications
 
-Status: proposed (2026-12-19). Builds on PRD-11 (turn tracking), PRD-12/13 (spawn reply) and PRD-23.
+Status: built (2026-12-22) with PRD-36, except R1's history, R2 and R6; see "As built". Builds on PRD-11 (turn tracking),
+PRD-12/13 (spawn reply) and PRD-23.
 
 ## Summary
 
@@ -66,6 +67,19 @@ sessions) goes idle. It also makes RSAP peer sockets support the idle subscripti
 - `rsap wait a b c --all` returns when the last of three sessions finishes, and prints three results.
 - Killing a session mid-turn makes it `failed` and notifies the parent.
 - The idle-subscription spike result is written to `prds/` either way.
+
+## As built
+
+- **R3** `--notify auto|every|off`, `auto` by default. The machine of the session decides: `auto` tells the parent at the end
+  of the first turn, unless the reply to the spawn had the answer. The message comes from the session's own address, so the
+  parent can answer it, and a parent on an older rsap receives it (`@rsap` as a sender is not accepted across the mesh).
+  What is still to be told is kept in `RSAP_HOME/notify.json`. Stopping the session, or its parent on the same machine, ends it.
+- **R4** `rsap result <addr> [--turn N] [--json]` and `@<alias> /result`. There is no `--full`: the answer is always whole.
+- **R5** `rsap wait <addr>... [--any] [--timeout D] [--json]`; from Claude the prompt `/wait [any] [SECONDS] <alias>...`
+  instead of `--wait-for`. A session that has stopped to ask something ends the wait with exit code 9.
+- A request to another machine is the RPC kind `result`. The owner holds it for up to 15 s and the caller asks again.
+- **Not built:** R1's record of the last 20 turns with durations and token counts (the transcript has every turn already), R2's
+  `turn_state` in the registry (it would change frames that older versions sign and verify), and R6.
 
 ## Risks
 

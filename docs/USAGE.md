@@ -41,8 +41,57 @@ Only for a remote session:
 | `--tag <tag>` | with `auto`: only machines with this tag (`machine.tags` in their settings) |
 | `--exclude <machine>` | with `auto`: not this one |
 
-Three prompts of an Agent call start nothing: `/machines` lists the machines, `/list` the sessions, and `@<alias> /kill`
-stops a session.
+Some prompts of an Agent call start nothing: `/machines` lists the machines, `/list` the sessions, `@<alias> /kill` stops a
+session, and `@<alias> /result` and `/wait` read answers (next section).
+
+## Getting the answer
+
+A spawn waits up to `--wait` seconds for the first answer. After that:
+
+- **The session that started the work is told.** When the new session ends its first turn, its answer (up to 4 KiB of it)
+  arrives as a message from that session. `--notify every` does so after every turn, `--notify off` never. What you start
+  from a terminal has nobody to tell. The notice survives a restart of the daemon.
+- **Read it** at any time, for any background session of any machine:
+
+  ```
+  rsap result builder            # the last finished turn; --turn 2 for another one
+  ```
+
+- **Wait for it.** `--any` returns with the first one that is done:
+
+  ```
+  rsap wait tests docs lint --timeout 30m
+  ```
+
+- **Ask and wait:** `rsap send --wait 120 builder "Did the tests pass?"` prints the answer to that message.
+
+In Claude, the prompts are `@builder /result` and `/wait [any] [SECONDS] tests docs lint` (default 600 seconds).
+
+| state | meaning | `rsap wait` exits |
+|---|---|---|
+| `working` | a turn is running, or the first has not started | 8, when the time is up |
+| `done` | the last turn ended with an answer | 0 |
+| `needs_input` | it has stopped to ask something. Answer a question with a message; a permission prompt only at the session itself: `claude attach <id>` on its machine | 9 |
+| `failed` | the last turn ended with an API error | 1 |
+| `ended` | the session stopped in the middle of a turn | 1 |
+
+What is said in a foreground session cannot be read this way. Results, notices and `--worktree` need 2.9.0 or later on the
+machine that runs the session.
+
+## Several sessions in one repository
+
+```
+rsap spawn local --name fix-login --cwd ~/src/app --worktree main "Fix the login test and commit."
+```
+
+`--worktree <base>` gives the session a checkout of its own, `.claude/worktrees/fix-login` in that repository, on a new branch
+`rsap/fix-login` made from `<base>`. Sessions then do not touch each other's files or yours. On another machine, `--cwd` must
+name the repository there; RSAP does not copy it. The directory needs the same trust as before: `rsap trust` marks a
+repository. The worktree and the branch stay when the session stops. Remove them when you have merged the work:
+
+```
+git worktree remove .claude/worktrees/fix-login && git branch -d rsap/fix-login
+```
 
 ## Sessions that start sessions
 
@@ -67,7 +116,7 @@ session both check, each with its own settings.
 - `rsap ls --tree` shows each session under the one that started it.
 - `rsap stop --tree <address>` stops a session and all below it, on every machine, the deepest first. Given a foreground
   session, it stops what is below and leaves the session itself.
-- A worker's first reply comes back with the spawn; after that it answers by message.
+- A worker's first answer comes back with the spawn or, when that did not wait long enough, as a message.
 - Install 2.8.1 or later on every machine of the mesh before you use `--allow-spawn`.
 - Sessions on hosts reached by SSH cannot be given the right: the plugin is not there.
 - The limits guard against runaway trees. They are not a security boundary: a session can run any command its user can.
