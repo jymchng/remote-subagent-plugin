@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -44,6 +45,8 @@ type adminReq struct {
 	Op      string          `json:"op"`
 	Event   string          `json:"event"`
 	Payload json.RawMessage `json:"payload"`
+	// AgentSock is SSH_AUTH_SOCK of the calling session: a daemon run as a service has none (PRD-35 P35-R13).
+	AgentSock string `json:"agent_sock,omitempty"`
 }
 
 type adminResp struct {
@@ -75,6 +78,17 @@ func (h *Handler) Dispatch(ctx context.Context, event string, raw []byte) (strin
 	return "", fmt.Errorf("hook: unknown event %q", event)
 }
 
+type agentSockKey struct{}
+
+func withAgentSock(ctx context.Context, sock string) context.Context {
+	if sock == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, agentSockKey{}, sock)
+}
+
+func agentSock(ctx context.Context) string { s, _ := ctx.Value(agentSockKey{}).(string); return s }
+
 // ServeAdminConn serves one request on conn and closes it.
 func (h *Handler) ServeAdminConn(ctx context.Context, conn net.Conn) error {
 	defer conn.Close()
@@ -86,7 +100,7 @@ func (h *Handler) ServeAdminConn(ctx context.Context, conn net.Conn) error {
 	resp := adminResp{}
 	if err := json.Unmarshal(line, &req); err != nil || req.Op != "hook" {
 		resp.Error = "bad request"
-	} else if out, err := h.Dispatch(ctx, req.Event, req.Payload); err != nil {
+	} else if out, err := h.Dispatch(withAgentSock(ctx, req.AgentSock), req.Event, req.Payload); err != nil {
 		resp.Error = err.Error()
 	} else {
 		resp.Output = out
@@ -137,7 +151,7 @@ func HookCommand(event string, stdin io.Reader, stdout io.Writer, admin Dialer) 
 		return nil // daemon down: print nothing, Claude proceeds
 	}
 	defer conn.Close()
-	b, _ := json.Marshal(adminReq{Op: "hook", Event: ev, Payload: json.RawMessage(raw)})
+	b, _ := json.Marshal(adminReq{Op: "hook", Event: ev, Payload: json.RawMessage(raw), AgentSock: os.Getenv("SSH_AUTH_SOCK")})
 	wait := 30 * time.Second
 	if ev == "pretooluse" {
 		wait = DefaultHookTimeout + 30*time.Second

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -196,7 +197,7 @@ func (m *Mesh) handleAliasReserve(peer string) func(ctx context.Context, body []
 // proceeds on the local reservation and the deterministic rule settles any clash later, P07-R4).
 // A second return value reports the members asked and the grants given, for logs.
 func (m *Mesh) ReserveAliasQuorum(ctx context.Context, alias string, id entity.ID) (asked, granted int, err error) {
-	peers := m.Peers()
+	peers := slices.DeleteFunc(m.Peers(), m.isGuest) // a guest has no vote; its sessions are in our registry
 	if len(peers) == 0 {
 		return 0, 0, nil
 	}

@@ -84,6 +84,9 @@ func (m *Mesh) signRegistry(r *meshproto.Registry) {
 // under the same lock that claims the version, so two frames cannot apply out of order) and passes
 // it on. It reports false, doing nothing, for a frame older than one already applied.
 func (m *Mesh) noteDirectRegistry(peer string, r meshproto.Registry, apply func()) bool {
+	if m.isGuest(peer) {
+		m.signRegistry(&r) // the copy kept for the others carries our signature: the guest's means nothing to them
+	}
 	v := regVersion{r.Epoch, r.Seq}
 	m.rr.mu.Lock()
 	m.rr.init()
@@ -149,7 +152,7 @@ func (m *Mesh) handleRelayedRegistry(peer string) link.Handler {
 			m.log.Warn("relayed registry refused: no frame verifier configured", "machine", r.Machine, "via", peer)
 			return nil, nil
 		}
-		if err := m.cfg.VerifyFrame(r.Machine, regPayload(r), r.Sig, r.Cert); err != nil {
+		if err := m.verifyOrigin(r.Machine, regPayload(r), r.Sig, r.Cert); err != nil {
 			m.log.Warn("relayed registry refused", "machine", r.Machine, "via", peer, "err", err)
 			return nil, nil
 		}

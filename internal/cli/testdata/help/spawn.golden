@@ -1,9 +1,10 @@
 usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR] [--wait SECONDS] [--json] "<prompt>"
-       rsap spawn remote --machine NAME|auto [--min-ram N] [--min-disk N] [--tag T] [--exclude M] [same flags] "<prompt>"
+       rsap spawn remote --machine NAME|auto|ssh:NAME|ssh://[USER@]HOST[:PORT] [--min-ram N] [--min-disk N] [--tag T] [--exclude M] [same flags] "<prompt>"
 
 Start a [LOCAL] background session on this machine, or a [REMOTE] one on a machine of the
-mesh (auto: the one with the most free resources that matches). Waits --wait seconds
-(default 20, 0: not at all) for the first reply.
+mesh (auto: the one with the most free resources that matches; ssh: a registered SSH host,
+or any host by address, see `rsap ssh`). Waits --wait seconds (default 20, 0: not at all)
+for the first reply.
 
 exit codes:
   0  ok

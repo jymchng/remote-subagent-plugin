@@ -69,6 +69,13 @@ func (m *Mesh) relay(ctx context.Context, peer string, d deliverFrame) ([]byte, 
 	if d.Origin == "" {
 		d.Origin = peer
 	}
+	if m.isGuest(peer) && m.cfg.SignFrame != nil {
+		sig, cert, err := m.cfg.SignFrame(d.SignedBytes())
+		if err != nil {
+			return nil, coded("internal", err.Error())
+		}
+		d.Sig, d.Cert = sig, cert // we answer for our guest
+	}
 	body, err := json.Marshal(d)
 	if err != nil {
 		return nil, coded("internal", err.Error())
@@ -92,6 +99,9 @@ func (m *Mesh) relayCandidates(not string) []*link.Conn {
 		}
 	}
 	sort.Strings(names)
+	if s := firstOf(m.sponsorOf(not), m.HostSponsor(not)); s != "" { // a guest is reached through its sponsor only
+		sort.SliceStable(names, func(i, j int) bool { return names[i] == s && names[j] != s })
+	}
 	var out []*link.Conn
 	for _, n := range names {
 		if c := m.connTo(n); c != nil {
@@ -99,6 +109,15 @@ func (m *Mesh) relayCandidates(not string) []*link.Conn {
 		}
 	}
 	return out
+}
+
+func firstOf(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // relayPending delivers msgs (all for `machine`, oldest first) through another machine. It

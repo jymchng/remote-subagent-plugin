@@ -34,6 +34,8 @@ var commandTree = map[string]struct {
 	"doctor":          {flags: []string{"--json", "--wire", "--fix", "--hooks"}},
 	"hook":            {subs: []string{"sessionstart", "pretooluse"}},
 	"mesh":            {subs: []string{"init", "token", "join", "ls", "peer", "revoke", "unrevoke"}, flags: []string{"--name", "--listen", "--no-listen", "--host", "--join-at", "--join-via", "--rm", "--ttl", "--uses", "--replace", "--yes"}},
+	"ssh":             {subs: []string{"add", "ls", "test", "attach", "promote", "rm"}, flags: []string{"--port", "--identity", "--auto", "--forward-settings", "--discover", "--guest-dir", "--claude-path", "--no-probe", "--takeover", "--token", "--purge", "--yes", "--json"}},
+	"guest":           {subs: []string{"serve", "attach", "status"}, flags: []string{"--home", "--foreground", "--json"}},
 	"trust":           {},
 	"ping":            {},
 	"upgrade":         {flags: []string{"--check", "--version", "--force", "--no-verify-signature", "--yes"}},

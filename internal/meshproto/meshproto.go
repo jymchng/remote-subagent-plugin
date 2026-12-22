@@ -227,6 +227,8 @@ type Member struct {
 	// ReachInc is the machine's incarnation when it stated Addr and NoListen: the newer statement wins. Inc cannot say
 	// that, because it also rises for whoever has only seen a probe answered.
 	ReachInc uint64 `json:"reach_inc,omitempty"`
+	// Sponsor, for an SSH guest, is the member that speaks and signs for it (PRD-35); "" for a member.
+	Sponsor string `json:"sponsor,omitempty"`
 }
 
 // ReachProbe asks a peer to dial the sender's own advertised address (P32-R2). The answer says only whether the
@@ -280,6 +282,8 @@ type Gossip struct {
 	Inv json.RawMessage `json:"inv,omitempty"`
 	// Revoked is the sender's CA-signed revocation list (pki.RevocationList as JSON), PRD-04 P04-R7.
 	Revoked json.RawMessage `json:"revoked,omitempty"`
+	// Hosts are the SSH hosts the sender can start a guest on, running or not (PRD-35 P35-R2).
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // RelayRPC asks the receiver to forward one RPC request to Target over ITS direct link and return

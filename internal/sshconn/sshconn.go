@@ -113,9 +113,41 @@ func (t Target) String() string {
 	return b.String()
 }
 
+var client = struct {
+	mu      sync.Mutex
+	binary  string
+	timeout time.Duration
+}{binary: "ssh", timeout: 10 * time.Second}
+
+// Configure sets the ssh client to run and how long it may take to connect ("" and 0 keep the current values).
+func Configure(binary string, timeout time.Duration) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if binary != "" {
+		client.binary = binary
+	}
+	if timeout > 0 {
+		client.timeout = timeout
+	}
+}
+
+func configured() (string, time.Duration) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	return client.binary, client.timeout
+}
+
 // Args are ssh's arguments up to and including the destination.
-func (t Target) Args(opts ...string) []string {
-	a := append([]string{"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, opts...)
+func (t Target) Args(opts ...string) []string { return t.args(false, opts) }
+
+func (t Target) args(interactive bool, opts []string) []string {
+	_, timeout := configured()
+	a := []string{"-T"}
+	if !interactive {
+		a = append(a, "-o", "BatchMode=yes")
+	}
+	a = append(a, "-o", fmt.Sprintf("ConnectTimeout=%d", max(1, int(timeout/time.Second))))
+	a = append(a, opts...)
 	if t.Port != 0 {
 		a = append(a, "-p", strconv.Itoa(t.Port))
 	}
@@ -136,12 +168,38 @@ func Dial(ctx context.Context, addr string) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return start(t.String(), exec.Command("ssh", t.Args("-W", fmt.Sprintf("127.0.0.1:%d", t.MeshPort))...))
+	bin, _ := configured()
+	return start(t.String(), exec.Command(bin, t.Args("-W", fmt.Sprintf("127.0.0.1:%d", t.MeshPort))...))
+}
+
+// Command is one remote command to run over SSH (PRD-35).
+type Command struct {
+	Target      Target
+	Opts        []string // more ssh options
+	Remote      string   // the far login shell parses it: a constant with validated tokens in it, never user input
+	AgentSock   string   // SSH_AUTH_SOCK for this process; "": what this process has
+	Interactive bool     // ssh may ask on the terminal (an unknown host key)
+}
+
+// Run starts c and returns its standard input and output. As with Dial, a failure of ssh shows at the first Read.
+func Run(ctx context.Context, c Command) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	bin, _ := configured()
+	cmd := exec.Command(bin, append(c.Target.args(c.Interactive, c.Opts), c.Remote)...)
+	if c.AgentSock != "" {
+		cmd.Env = append(os.Environ(), "SSH_AUTH_SOCK="+c.AgentSock)
+	}
+	return startIn(c.Target.String(), cmd, !c.Interactive)
 }
 
 // start runs cmd with one end of a socket pair as its stdin and stdout and returns the other. A socket, unlike a
 // pair of pipes, has the deadlines that TLS needs.
-func start(name string, cmd *exec.Cmd) (net.Conn, error) {
+func start(name string, cmd *exec.Cmd) (net.Conn, error) { return startIn(name, cmd, true) }
+
+// startIn is start; without ownGroup ssh stays in the terminal's foreground group, from where it may ask questions.
+func startIn(name string, cmd *exec.Cmd, ownGroup bool) (net.Conn, error) {
 	syscall.ForkLock.RLock()
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 	if err == nil {
@@ -159,10 +217,10 @@ func start(name string, cmd *exec.Cmd) (net.Conn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ssh: %w", err)
 	}
-	c := &conn{Conn: nc, name: name, cmd: cmd, exited: make(chan struct{})}
+	c := &conn{Conn: nc, name: name, cmd: cmd, group: ownGroup, exited: make(chan struct{})}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = theirs, theirs, &c.stderr
 	cmd.WaitDelay = time.Second // a connection-sharing master in the background may keep stderr open
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: ownGroup}
 	if err := cmd.Start(); err != nil {
 		nc.Close()
 		return nil, fmt.Errorf("cannot run ssh: %w", err)
@@ -179,6 +237,7 @@ type conn struct {
 	net.Conn
 	name   string
 	cmd    *exec.Cmd
+	group  bool // cmd leads its own process group
 	stderr tail
 	exited chan struct{}
 	once   sync.Once
@@ -225,12 +284,16 @@ func (c *conn) Close() error {
 		select {
 		case <-c.exited: // reaped: its process ID may be another's by now
 		default:
-			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
+			pid := c.cmd.Process.Pid
+			if c.group {
+				pid = -pid
+			}
+			_ = syscall.Kill(pid, syscall.SIGTERM)
 			go func() {
 				select {
 				case <-c.exited:
 				case <-time.After(2 * time.Second):
-					_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+					_ = syscall.Kill(pid, syscall.SIGKILL)
 				}
 			}()
 		}

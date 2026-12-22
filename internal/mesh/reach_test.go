@@ -58,6 +58,19 @@ func TestOutboundOnlyMembers(t *testing.T) {
 	}
 }
 
+// The others learn at once that a newcomer nobody can dial is reached through us, not at the next digest round.
+func TestPathToANewOutboundOnlyMachineIsToldAtOnce(t *testing.T) {
+	w := newWorld(t, "alpha", "beta", "gamma")
+	w.cfgHook = func(n *node, c *Config) { c.RegistryEach, c.NoListen = time.Hour, n.name != "alpha" }
+	a := w.start("alpha", nil, true, nil)
+	b := w.start("beta", []Peer{{Machine: "alpha", Addr: a.listenOn}}, false, nil)
+	defer func() { a.stop(); b.stop() }()
+	eventually(t, 10*time.Second, "alpha and beta are linked", func() bool { return b.m.connTo("alpha") != nil && a.m.connTo("beta") != nil })
+	g := w.start("gamma", []Peer{{Machine: "alpha", Addr: a.listenOn}}, false, nil)
+	defer g.stop()
+	eventually(t, 5*time.Second, "beta knows the way to gamma", func() bool { return b.m.relayPath("gamma") == "relayed via alpha" })
+}
+
 // An outbound-only machine links to every member that listens, whatever their names: the usual rule (the smaller
 // name dials) would leave zeta waiting for beta.
 func TestOutboundOnlyMachineDialsEveryone(t *testing.T) {

@@ -44,6 +44,8 @@ type MachineRow struct {
 	TotalDisk int64    `json:"disk_total_bytes"`
 	Load1     float64  `json:"load1"`
 	Tags      []string `json:"tags,omitempty"`
+	SSH       string   `json:"ssh,omitempty"` // an SSH host (PRD-35): warm, or cold when no guest runs there
+	Via       string   `json:"via,omitempty"` // the machine whose SSH host it is, when that is another one
 
 	CPUs          float64                 `json:"cpus,omitempty"`
 	CPUUtilPct    float64                 `json:"cpu_util_pct,omitempty"`
@@ -69,7 +71,7 @@ func (d *Daemon) machines() MachinesReply {
 	now := time.Now()
 	for _, m := range d.machineTable() {
 		row := MachineRow{Name: m.Name, Self: m.Name == d.cfg.Machine, FreeRAM: m.FreeRAM, TotalRAM: m.TotalRAM,
-			FreeDisk: m.FreeDisk, TotalDisk: m.TotalDisk, Load1: m.Load, Tags: m.Tags}
+			FreeDisk: m.FreeDisk, TotalDisk: m.TotalDisk, Load1: m.Load, Tags: m.Tags, SSH: m.SSH, Via: m.Via}
 		var rec inventory.Record
 		ok := false
 		if row.Self {

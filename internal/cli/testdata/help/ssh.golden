@@ -1,0 +1,23 @@
+usage: rsap ssh add <name> <[user@]host> [--port P] [--identity FILE] [--auto true|false|cold] [--forward-settings] [--discover] [--guest-dir DIR] [--claude-path FILE] [--no-probe] [--json]
+       rsap ssh ls [--json]
+       rsap ssh test <name> [--json]
+       rsap ssh attach <name> [--takeover] [--json]
+       rsap ssh promote <name> [--token TOKEN] [--json]
+       rsap ssh rm <name> [--purge] [--yes] [--json]
+
+Run sessions on a machine that is not in the mesh: it needs sshd, an account and Claude
+Code. The first session there copies rsap to ~/.rsap-guest and starts a guest daemon; every
+machine of the mesh can use the host while it is registered. add connects first, and on a
+terminal lets ssh ask about an unknown host key. attach starts the guest without a session;
+--takeover takes it from another machine of the mesh. promote makes the host a member; its
+sessions go on. rm forgets the host; --purge stops its sessions and deletes what RSAP wrote
+there, and asks first.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  5  this machine is not in a mesh
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

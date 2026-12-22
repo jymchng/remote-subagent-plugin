@@ -117,10 +117,23 @@ func listen(addr string, cfg *tls.Config, opts Options, hook func(*meshproto.Hel
 	if err != nil {
 		return nil, err
 	}
+	return serve(ln, cfg, o, hook), nil
+}
+
+// ListenOn accepts links on the connections of ln, which need not be TCP.
+func ListenOn(ln net.Listener, cfg *tls.Config, opts Options) (*Listener, error) {
+	o, err := opts.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	return serve(ln, cfg, o, nil), nil
+}
+
+func serve(ln net.Listener, cfg *tls.Config, o Options, hook func(*meshproto.Hello)) *Listener {
 	l := &Listener{ln: ln, cfg: withALPN(cfg), opts: o, conns: make(chan *Conn, 16), quit: make(chan struct{}), hook: hook}
 	l.wg.Add(1)
 	go l.acceptLoop()
-	return l, nil
+	return l
 }
 
 // Addr is the bound address.

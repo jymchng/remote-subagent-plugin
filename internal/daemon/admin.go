@@ -17,6 +17,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
+	"github.com/jymchng/remote-subagent-plugin/internal/sshhost"
 )
 
 // listenAdmin binds the admin UDS (0600). A live socket means another daemon is running
@@ -128,6 +129,10 @@ type adminRequest struct {
 	TTL     int     `json:"ttl"` // join_at: seconds
 	Profile string  `json:"profile"`
 	Seconds float64 `json:"seconds"`
+
+	// ssh, spawn (PRD-35)
+	Host      *sshhost.Host `json:"host"`       // ssh add
+	AgentSock string        `json:"agent_sock"` // the caller's SSH_AUTH_SOCK
 }
 
 // serveAdmin accepts requests from the `rsap` CLI and from `rsap hook <event>` (PRD-14
@@ -170,6 +175,8 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.send(ctx, req.To, req.Text))
 	case "spawn":
 		reply(c, d.spawnLocal(ctx, req))
+	case "ssh":
+		reply(c, d.sshOp(ctx, req))
 	case "join_at":
 		reply(c, d.joinAt(ctx, req.Machine, time.Duration(req.TTL)*time.Second))
 	case "mesh":
@@ -404,7 +411,7 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 	res, err := spawnerAdapter{d}.Spawn(ctx, hook.SpawnRequest{
 		Kind: kind, Machine: machine, Alias: alias, AliasGiven: alias != "",
 		Model: req.Model, Mode: mode, Agent: req.Agent, Cwd: req.Cwd,
-		Task: req.Prompt, Wait: wait,
+		Task: req.Prompt, Wait: wait, AgentSock: req.AgentSock, FromCLI: true,
 		MinRAM: parseSize(req.MinRAM), MinDisk: parseSize(req.MinDisk), Tags: req.Tags, Exclude: req.Exclude,
 	})
 	if err != nil {

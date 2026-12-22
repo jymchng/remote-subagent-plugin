@@ -429,6 +429,10 @@ func (m *Mesh) antiEntropyOnce(ctx context.Context) {
 	if err != nil || kind != meshproto.KindReply {
 		return
 	}
+	if m.isGuest(name) {
+		_, _ = m.handleGuestGossip(name)(ctx, rb) // it speaks for itself only, asked or not
+		return
+	}
 	_, _ = m.handleGossip(name, c)(ctx, rb)
 }
 

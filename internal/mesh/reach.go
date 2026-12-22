@@ -36,6 +36,10 @@ type reachState struct {
 	lastAsk  sync.Map     // peer -> time.Time of its last probe request to us
 	dialErrs sync.Map     // address -> why the last dial failed
 	links    sync.Map     // peer -> []string, the machines it said it is linked to (its last digest)
+	telling  atomic.Bool  // tellLinks has a digest on its way
+
+	pathMu sync.Mutex
+	path   chan struct{} // closed when a machine may have become reachable
 }
 
 // OutboundOnly reports whether other machines cannot dial this one.
@@ -124,6 +128,51 @@ func (m *Mesh) DialErrors() map[string]string {
 		}
 	}
 	return out
+}
+
+// pathChange is closed at the next pathFound. Unlike notify, which wakes one reader, it wakes every worker that waits
+// for its machine to come back.
+func (m *Mesh) pathChange() <-chan struct{} {
+	m.reach.pathMu.Lock()
+	defer m.reach.pathMu.Unlock()
+	if m.reach.path == nil {
+		m.reach.path = make(chan struct{})
+	}
+	return m.reach.path
+}
+
+func (m *Mesh) pathFound() {
+	m.reach.pathMu.Lock()
+	defer m.reach.pathMu.Unlock()
+	if m.reach.path != nil {
+		close(m.reach.path)
+		m.reach.path = nil
+	}
+}
+
+// noteLinks keeps the machines a peer has links to. What waits for one that is new there can go now.
+func (m *Mesh) noteLinks(peer string, links []string) {
+	old, _ := m.reach.links.Swap(peer, links)
+	had, _ := old.([]string)
+	for _, l := range links {
+		if !slices.Contains(had, l) {
+			m.pathFound()
+			return
+		}
+	}
+}
+
+// tellLinks sends the peers our digest, which names our links, soon rather than at the next round: we have a link again
+// to a machine they can reach through others only. Several links in a moment make one digest.
+func (m *Mesh) tellLinks() {
+	if m.reach.telling.Swap(true) {
+		return
+	}
+	m.goRun(func() {
+		time.Sleep(100 * time.Millisecond)
+		m.reach.telling.Store(false)
+		m.broadcastDigest()
+	})
 }
 
 func pathOf(c *link.Conn) string {

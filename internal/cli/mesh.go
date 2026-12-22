@@ -296,7 +296,9 @@ func meshLs(args []string, stdout, stderr io.Writer) int {
 		if path == "" {
 			path = "-"
 		}
-		if m.OutboundOnly {
+		if m.Sponsor != "" {
+			path += " (SSH guest of " + m.Sponsor + ")"
+		} else if m.OutboundOnly {
 			path += " (outbound-only)"
 		}
 		fmt.Fprintf(stdout, "%-20s %-7s %-9d %-20s %s\n", m.Name, state, m.Queued, since, path)
@@ -308,7 +310,7 @@ func meshLs(args []string, stdout, stderr io.Writer) int {
 func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("spawn remote", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	machine := fs.String("machine", "auto", "machine name, or auto to let the daemon choose")
+	machine := fs.String("machine", "auto", "machine name, auto to let the daemon choose, or ssh://[user@]host[:port]")
 	name := fs.String("name", "", "alias for the session")
 	model := fs.String("model", "", "model, saved with the session")
 	mode := fs.String("mode", "", "permission mode (default auto)")
@@ -330,7 +332,7 @@ func cmdSpawnRemote(args []string, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 	req := map[string]any{
-		"op": "spawn", "remote": true, "machine": *machine, "prompt": prompt, "alias": *name, "model": *model,
+		"op": "spawn", "remote": true, "machine": *machine, "agent_sock": os.Getenv("SSH_AUTH_SOCK"), "prompt": prompt, "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait, "min_ram": *minRAM, "min_disk": *minDisk,
 	}
 	if *tag != "" {

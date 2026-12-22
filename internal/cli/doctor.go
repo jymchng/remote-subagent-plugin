@@ -178,6 +178,9 @@ func checkMesh() []doctorCheck {
 		if m.Left || m.Health != "" {
 			continue
 		}
+		if m.Sponsor != "" {
+			continue // an SSH guest
+		}
 		if members++; !m.OutboundOnly {
 			listening++
 		}
@@ -187,7 +190,39 @@ func checkMesh() []doctorCheck {
 		c.Level = levelWarn
 		c.Fix = "every path between the others runs through one machine: let a second one accept connections"
 	}
-	return append(out, c)
+	return append(append(out, c), checkSSH()...)
+}
+
+// checkSSH looks at the SSH hosts registered here, as the daemon reaches them.
+func checkSSH() []doctorCheck {
+	var ls daemon.SSHReply
+	if adminRPC(map[string]any{"op": "ssh", "sub": "ls"}, &ls) != nil || ls.Code != "" {
+		return nil
+	}
+	var out []doctorCheck
+	for _, h := range ls.Hosts {
+		if h.Dest == "" {
+			continue
+		}
+		if len(out) == 0 {
+			if _, err := exec.LookPath(setting("ssh.binary")); err != nil {
+				return []doctorCheck{{Name: "ssh", Level: levelFail, Detail: err.Error(), Fix: "install an ssh client, or set ssh.binary"}}
+			}
+		}
+		c := doctorCheck{Name: "ssh host", Level: levelOK, Detail: h.Name + ": " + h.State}
+		var r daemon.SSHReply
+		if h.State != daemon.HostWarm {
+			req := map[string]any{"op": "ssh", "sub": "test", "machine": h.Name, "agent_sock": os.Getenv("SSH_AUTH_SOCK")}
+			if err := adminRPCTimeout(req, &r, 40*time.Second); err != nil {
+				r.Error = err.Error()
+			}
+		}
+		if r.Error != "" {
+			c.Level, c.Detail, c.Fix = levelWarn, h.Name+": "+r.Error, "`rsap ssh test "+h.Name+"` in a terminal tries again"
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 func checkClaude() doctorCheck {

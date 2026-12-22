@@ -86,6 +86,18 @@ func (m *Mesh) handleRelayRPC(peer string) link.Handler {
 		if c := m.connTo(r.Target); c != nil {
 			return m.forwardRPC(ctx, c, r.Target, r.Kind, r.Body)
 		}
+		if m.ownHost(r.Target) { // P35-R2: any member may use a host registered here; its guest starts on demand
+			if err := m.cfg.EnsureGuest(ctx, r.Target); err != nil {
+				var ce interface{ ErrorCode() string }
+				if errors.As(err, &ce) {
+					return nil, coded(ce.ErrorCode(), err.Error())
+				}
+				return nil, coded("guest_bootstrap_failed", err.Error())
+			}
+			if c := m.connTo(r.Target); c != nil {
+				return m.forwardRPC(ctx, c, r.Target, r.Kind, r.Body)
+			}
+		}
 		// no direct link to the target: one more relay, if the budget allows
 		if r.Hops+1 >= maxRPCRelays {
 			return nil, coded(meshproto.CodeRelayUnreachable, "no link from "+m.cfg.Machine+" to "+r.Target)

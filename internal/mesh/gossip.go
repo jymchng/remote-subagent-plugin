@@ -27,6 +27,7 @@ type member struct {
 	// noListen: nobody can dial it (addr is then ""). inc is its ReachInc.
 	noListen bool
 	inc      uint64
+	sponsor  string // of an SSH guest: the member that speaks for it (guest.go)
 }
 
 // advertisedAddr is the address we tell others to use: Config.Advertise, else the listener's.
@@ -72,10 +73,13 @@ func (m *Mesh) gossipBody() []byte {
 	for n, k := range m.known {
 		if k.addr != "" || k.noListen {
 			st, inc := m.swimViewLocked(n, k.state)
-			g.Members = append(g.Members, meshproto.Member{Name: n, Addr: k.addr, State: st, Inc: inc, NoListen: k.noListen, ReachInc: k.inc})
+			g.Members = append(g.Members, meshproto.Member{Name: n, Addr: k.addr, State: st, Inc: inc, NoListen: k.noListen, ReachInc: k.inc, Sponsor: k.sponsor})
 		}
 	}
 	m.kmu.Unlock()
+	if m.cfg.Hosts != nil {
+		g.Hosts = m.cfg.Hosts()
+	}
 	sort.Slice(g.Members, func(i, j int) bool { return g.Members[i].Name < g.Members[j].Name })
 	b, _ := json.Marshal(g)
 	return b
@@ -116,6 +120,7 @@ func (m *Mesh) handleGossip(peer string, c *link.Conn) link.Handler {
 			m.invs[peer] = PeerInv{JSON: append([]byte(nil), g.Inv...), At: m.cfg.Now()}
 			m.kmu.Unlock()
 		}
+		m.guests.hosts.Store(peer, g.Hosts)
 		revChanged := m.acceptRevoked(g.Revoked)
 		addr := m.usableAddr(g.Self.Addr, c.Peer().Addr)
 		cannotDial := g.Self.NoListen || (g.Self.Addr != "" && addr == "")
@@ -171,16 +176,24 @@ func (m *Mesh) learnMember(mb meshproto.Member, firstHand bool) bool {
 		m.known[name] = k
 	}
 	old := *k
+	if !firstHand && !fresh && mb.Sponsor != "" && k.sponsor == "" && k.state != meshproto.MemberLeft && k.state != meshproto.MemberDead {
+		m.kmu.Unlock()
+		return false // nobody turns a member into somebody's guest
+	}
 	// Hearsay never rewrites an address we already have, except that a machine which started or stopped being
-	// reachable raised its incarnation to say so.
-	if fresh || firstHand || (mb.NoListen != k.noListen && mb.ReachInc > k.inc) {
-		k.addr, k.noListen, k.inc = addr, mb.NoListen, mb.ReachInc
+	// reachable, or a guest that changed sponsor, raised its incarnation to say so.
+	if fresh || firstHand || ((mb.NoListen != k.noListen || mb.Sponsor != k.sponsor) && mb.ReachInc > k.inc) {
+		k.addr, k.noListen, k.inc, k.sponsor = addr, mb.NoListen, mb.ReachInc, mb.Sponsor
 	}
 	if firstHand || k.state == "" {
 		k.state = state
 	}
-	changed := fresh || k.addr != old.addr || k.noListen != old.noListen || k.state != old.state
+	changed := fresh || k.addr != old.addr || k.noListen != old.noListen || k.sponsor != old.sponsor || k.state != old.state
+	newlyOutbound := firstHand && k.noListen && !old.noListen
 	m.kmu.Unlock()
+	if newlyOutbound { // the link came up before we knew: the others must hear that the way to it is through us
+		m.tellLinks()
+	}
 	if state == meshproto.MemberAlive {
 		m.considerDial(name)
 	}

@@ -76,7 +76,11 @@ func SaveMeshConfig(path string, c MeshConfig) error {
 // the router at the mesh for entities other machines own. A machine without an identity is a
 // one-machine daemon and rc is left alone.
 func (d *Daemon) openMesh(rc *router.Config) error {
-	id, err := pki.Load(d.cfg.Home)
+	load := func() (*pki.Identity, error) { return pki.Load(d.cfg.Home) }
+	if g := d.cfg.Guest; g != nil {
+		load = func() (*pki.Identity, error) { return pki.LoadGuest(d.cfg.Home, g.MeshID, d.cfg.Machine) }
+	}
+	id, err := load()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil // not in a mesh
@@ -89,7 +93,7 @@ func (d *Daemon) openMesh(rc *router.Config) error {
 	d.Identity = id
 	// The founder holds the CA key. Its signer shares d.Identity, so a renewed certificate is used by
 	// the join listener too.
-	if sm, err := pki.LoadMesh(d.cfg.Home); err == nil {
+	if sm, err := pki.LoadMesh(d.cfg.Home); err == nil && d.cfg.Guest == nil {
 		sm.Self = id
 		d.signer = sm
 	}
@@ -161,6 +165,14 @@ func (d *Daemon) buildMesh() error {
 			Inventory:   d.inventoryLine,
 			Server:      d.RPC,
 		},
+	}
+	if d.cfg.Guest != nil {
+		if err := d.guestMesh(&cfg); err != nil {
+			return err
+		}
+	} else {
+		d.guests = newGuests(d)
+		cfg.Hosts, cfg.EnsureGuest = d.guests.names, d.guests.ensureFor
 	}
 	if d.cfg.MeshLink != nil {
 		d.cfg.MeshLink(&cfg)

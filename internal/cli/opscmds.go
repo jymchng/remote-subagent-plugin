@@ -106,6 +106,14 @@ func cmdMachines(args []string, stdout, stderr io.Writer) int {
 		if m.Self {
 			name += " *"
 		}
+		if m.SSH == daemon.HostCold {
+			from := ""
+			if m.Via != "" {
+				from = " from " + m.Via
+			}
+			fmt.Fprintf(stdout, "%-16s (over ssh%s, cold: the first session there starts a guest)\n", name, from)
+			continue
+		}
 		if !m.Known {
 			fmt.Fprintf(stdout, "%-16s (no inventory received yet)\n", name)
 			continue
