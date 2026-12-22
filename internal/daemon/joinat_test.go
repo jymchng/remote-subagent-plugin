@@ -107,3 +107,17 @@ func TestJoinPortCloses(t *testing.T) {
 		return err != nil
 	})
 }
+
+// A forwarded join that never finishes does not hold up `rsap down`.
+func TestUnfinishedJoinDoesNotDelayShutdown(t *testing.T) {
+	a, _ := twoDaemons(t)
+	body, _ := json.Marshal(meshproto.JoinData{ID: strings.Repeat("a", 32)})
+	if _, err := a.joinRPC(context.Background(), meshproto.KindJoinUp, body); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	a.Close()
+	if took := time.Since(t0); took > 10*time.Second {
+		t.Fatalf("closing took %v", took)
+	}
+}

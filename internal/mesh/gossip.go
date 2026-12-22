@@ -190,7 +190,7 @@ func (m *Mesh) learnMember(mb meshproto.Member, firstHand bool) bool {
 // wantDial reports whether dialling k is our job; m.kmu must be held. Of two machines that listen the one with the
 // smaller name dials. A machine nobody can dial dials everyone.
 func (m *Mesh) wantDial(name string, k *member) bool {
-	return k.addr != "" && !k.noListen && (m.cfg.Machine < name || m.OutboundOnly()) &&
+	return k.addr != "" && (m.cfg.Machine < name || m.OutboundOnly()) &&
 		m.cfg.ClientTLS != nil && !m.cfg.NoGossipDial && m.ctx != nil && !m.staticAddr[k.addr]
 }
 

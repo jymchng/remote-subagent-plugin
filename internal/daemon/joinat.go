@@ -115,6 +115,7 @@ func (d *Daemon) joinSession(id string, create bool) (*joinSession, error) {
 		d.joins.mu.Unlock()
 	})
 	time.AfterFunc(joinForwardTime, s.stop)
+	context.AfterFunc(d.ctx, s.stop) // shutdown does not wait for a joiner
 	if d.joins.sessions == nil {
 		d.joins.sessions = map[string]*joinSession{}
 	}
