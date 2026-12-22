@@ -37,7 +37,6 @@ type relayedRegistries struct {
 	last    map[string]meshproto.Registry // newest frame per machine, resent to a peer that links up
 	applied int                           // relayed frames applied (tests)
 	at      map[string]time.Time          // when a RELAYED frame for the machine last arrived
-	via     map[string]string             // the peer it came through
 }
 
 type regVersion struct {
@@ -57,7 +56,6 @@ func (rr *relayedRegistries) init() {
 		rr.seen = map[string]regVersion{}
 		rr.last = map[string]meshproto.Registry{}
 		rr.at = map[string]time.Time{}
-		rr.via = map[string]string{}
 	}
 }
 
@@ -165,7 +163,6 @@ func (m *Mesh) handleRelayedRegistry(peer string) link.Handler {
 		m.rr.seen[r.Machine] = v
 		m.rr.last[r.Machine] = r
 		m.rr.at[r.Machine] = m.cfg.Now()
-		m.rr.via[r.Machine] = peer
 		m.rr.applied++
 		m.rr.mu.Unlock()
 

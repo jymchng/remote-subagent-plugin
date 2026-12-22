@@ -55,7 +55,7 @@ func (m *Mesh) digestBody() []byte {
 	} else {
 		delete(d, m.cfg.Machine)
 	}
-	b, _ := json.Marshal(meshproto.RegDigest{Machine: m.cfg.Machine, Digests: d})
+	b, _ := json.Marshal(meshproto.RegDigest{Machine: m.cfg.Machine, Digests: d, Links: m.Peers()})
 	return b
 }
 
@@ -91,6 +91,7 @@ func (m *Mesh) handleRegDigest(peer string, c *link.Conn) link.Handler {
 			return nil, coded("forbidden", "regdigest for "+d.Machine+" from "+peer)
 		}
 		m.regsync.digests.Add(1)
+		m.reach.links.Store(peer, d.Links)
 		var want []string
 		for mach, theirs := range d.Digests {
 			if mach == m.cfg.Machine || m.IsRevoked(mach) || !m.knownMachine(mach) {

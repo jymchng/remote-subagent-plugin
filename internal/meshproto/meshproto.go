@@ -320,6 +320,8 @@ type RelayedRegistry struct {
 type RegDigest struct {
 	Machine string            `json:"machine"`
 	Digests map[string]string `json:"digests"`
+	// Links are the machines the sender has a live link to: those it can relay to in one step (PRD-32 P32-R5).
+	Links []string `json:"links,omitempty"`
 }
 
 // RegPull asks the receiver for its current registry frames for the named machines.

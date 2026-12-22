@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -34,6 +35,7 @@ type reachState struct {
 	verdict  atomic.Int32 // of the last round: 0 unknown, 1 reachable, -1 not
 	lastAsk  sync.Map     // peer -> time.Time of its last probe request to us
 	dialErrs sync.Map     // address -> why the last dial failed
+	links    sync.Map     // peer -> []string, the machines it said it is linked to (its last digest)
 }
 
 // OutboundOnly reports whether other machines cannot dial this one.
@@ -131,15 +133,16 @@ func pathOf(c *link.Conn) string {
 	return "direct"
 }
 
-// relayPath names the peer through which we hear of a machine we have no link to.
+// relayPath names the linked peer that has a link to a machine we have none to, in the order relayCandidates tries them.
 func (m *Mesh) relayPath(name string) string {
-	m.rr.mu.Lock()
-	via := m.rr.via[name]
-	m.rr.mu.Unlock()
-	if via == "" || m.connTo(via) == nil {
-		return ""
+	peers := m.Peers()
+	sort.Strings(peers)
+	for _, p := range peers {
+		if v, ok := m.reach.links.Load(p); ok && slices.Contains(v.([]string), name) {
+			return "relayed via " + p
+		}
 	}
-	return "relayed via " + via
+	return ""
 }
 
 func (m *Mesh) outboundOnly(name string) bool {

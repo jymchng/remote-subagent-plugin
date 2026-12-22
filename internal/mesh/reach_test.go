@@ -32,12 +32,12 @@ func TestOutboundOnlyMembers(t *testing.T) {
 	b := w.start("beta", seed, false, nil)
 	g := w.start("gamma", seed, false, nil)
 	t.Cleanup(func() { a.stop(); b.stop(); g.stop() })
+	eventually(t, 10*time.Second, "beta knows the path to gamma, which has no sessions", func() bool {
+		return machine(b, "gamma").Path == "relayed via alpha" && machine(b, "gamma").OutboundOnly
+	})
 	g.reg.Put(ent("gamma", "99999999", "worker"))
 	b.reg.Put(ent("beta", "bbbbbbbb", "boss"))
-	eventually(t, 10*time.Second, "beta knows worker and the path to it", func() bool {
-		_, ok := b.reg.ByAlias("worker")
-		return ok && machine(b, "gamma").Path == "relayed via alpha" && machine(b, "gamma").OutboundOnly
-	})
+	eventually(t, 10*time.Second, "beta knows worker", func() bool { _, ok := b.reg.ByAlias("worker"); return ok })
 	if mi := machine(a, "beta"); !mi.OutboundOnly || mi.Path != "direct" {
 		t.Errorf("alpha's view of beta: %+v", mi)
 	}
