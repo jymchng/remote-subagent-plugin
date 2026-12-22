@@ -109,6 +109,7 @@ func usage(w io.Writer) {
                    start a [LOCAL] background session on this machine
   stop <addr> [--yes] [--json]   stop a background session (asks on a terminal)
   resume <addr> [message] [--json]   start a stopped background session again
+  msg <msg_id> | --from <addr>   what became of a message (queued, written, seen, dropped)
   spool ls|stats [--json]        messages queued for other machines
   spool purge (<addr>|--all) [--yes]   drop queued messages (asks on a terminal)
   config show [--json]           every setting, its value and where it came from
