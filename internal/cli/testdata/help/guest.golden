@@ -1,0 +1,13 @@
+usage: rsap guest serve --home DIR [--foreground]
+       rsap guest attach --home DIR
+       rsap guest status --home DIR [--json]
+
+The far end of `rsap ssh`: other machines run it over SSH. serve reads one request on stdin
+and starts the guest daemon; attach joins stdin and stdout to that daemon; status says whose
+guest it is and whether it runs.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  6  no such session, machine or message

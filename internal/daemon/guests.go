@@ -186,6 +186,9 @@ func (g *guests) bootstrap(ctx context.Context, h sshhost.Host, st *hostState, s
 		MeshID: d.Identity.MeshID, Machine: h.Name, Sponsor: d.cfg.Machine, Claude: p.Claude, Path: p.Path,
 		Discover: h.Discover, NoAuto: h.Auto == sshhost.AutoOff, IdleExit: d.cfg.GuestIdleExit.Milliseconds(),
 	}}
+	if s := d.Mesh.SponsorOf(h.Name); s != d.cfg.Machine {
+		q.Elsewhere = s
+	}
 	if h.ForwardSettings {
 		b, err := os.ReadFile(filepath.Join(d.cfg.Home, "claude-settings.json"))
 		if err != nil {
@@ -280,6 +283,13 @@ func (g *guests) run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		for _, h := range g.table.All() {
+			if g.d.Mesh.IsMember(h.Name) { // another member promoted it: it is no host any more
+				g.d.log.Info("the SSH host is a machine of the mesh now", "host", h.Name)
+				g.detach(h.Name)
+				_ = g.table.Remove(h.Name)
+				g.d.Mesh.AnnounceHosts()
+				continue
+			}
 			if h.Pin == "" {
 				continue
 			}
@@ -376,7 +386,7 @@ func (g *guests) rows() []SSHHostRow {
 	}
 	reach := g.d.Mesh.Reach()
 	for name, sponsor := range g.d.Mesh.HostsOf() {
-		if have[name] {
+		if have[name] || g.d.Mesh.IsMember(name) {
 			continue
 		}
 		r := SSHHostRow{Host: sshhost.Host{Name: name}, State: HostCold, Sponsor: sponsor, Sessions: g.sessions(name)}
@@ -435,6 +445,9 @@ func (d *Daemon) sshTarget(ctx context.Context, machine, sock string, fromCLI bo
 		}
 		return name, "via ssh", nil
 	} else if ok {
+		if s := d.Mesh.SponsorOf(name); s != d.cfg.Machine {
+			return name, "via ssh from " + s, nil
+		}
 		return name, "via ssh", nil
 	}
 	if s := d.Mesh.HostSponsor(name); s != "" {
@@ -545,9 +558,6 @@ func (g *guests) add(h sshhost.Host) SSHReply {
 	}
 	if g.d.Mesh.IsMember(h.Name) {
 		return SSHReply{OpError: opErr("name_taken", "%s is the name of a machine of the mesh", h.Name)}
-	}
-	if s := g.d.Mesh.HostSponsor(h.Name); s != "" {
-		return SSHReply{OpError: opErr("name_taken", "%s has already registered a host as %s, which every machine of the mesh can use", s, h.Name)}
 	}
 	old, had := g.table.Get(h.Name)
 	if had {

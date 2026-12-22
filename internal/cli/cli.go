@@ -147,9 +147,6 @@ settings: RSAP_HOME (default ~/.rsap) holds config.toml; RSAP_<SECTION>_<KEY> ov
 
 // Run executes one command and returns the process exit code.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if s, err := loadSettings(); err == nil {
-		sshconn.Configure(s.String("ssh.binary"), s.Duration("ssh.connect_timeout"))
-	}
 	if len(args) == 0 {
 		usage(stderr)
 		return ExitUsage
@@ -180,6 +177,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "hook":
 		return cmdHook(rest, stdin, stdout, stderr)
 	case "mesh":
+		configureSSH() // a join may go over ssh://
 		return cmdMeshIO(rest, stdin, stdout, stderr)
 	case "machines":
 		return cmdMachines(rest, stdout, stderr)
@@ -200,6 +198,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "completion":
 		return cmdCompletion(rest, stdout, stderr)
 	case "ssh":
+		configureSSH()
 		return cmdSSH(rest, stdin, stdout, stderr)
 	case "guest":
 		return cmdGuest(rest, stdin, stdout, stderr)
@@ -281,8 +280,16 @@ func cmdServe(args []string, stderr io.Writer) int {
 	return serveDaemon(daemonConfig(), *foreground, stderr, nil)
 }
 
+// configureSSH applies the ssh settings to this process. Only commands that may start ssh pay for reading them.
+func configureSSH() {
+	if s, err := loadSettings(); err == nil {
+		sshconn.Configure(s.String("ssh.binary"), s.Duration("ssh.connect_timeout"))
+	}
+}
+
 // serveDaemon runs a daemon in this process until a signal, or until quit is closed.
 func serveDaemon(cfg daemon.Config, foreground bool, stderr io.Writer, quit <-chan struct{}) int {
+	configureSSH()
 	if cfg.Settings.Bool("obs.off") {
 		obs.SetEnabled(false) // no metrics or trace events (P18-R11)
 	}

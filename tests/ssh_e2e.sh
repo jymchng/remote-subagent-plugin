@@ -20,7 +20,7 @@ fail() {
 SSHD_PIDS=""
 cleanup() {
   for w in a b; do [ -x "$E/bin/rsap" ] && m "$w" down >/dev/null 2>&1 || true; done
-  for f in "$E"/box*/.rsap-guest/*/rsapd.pid "$E"/box*/.rsap/rsapd.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true; done
+  for f in "$E"/box*/.rsap-guest/*/rsapd.pid "$E"/box*/.rsap/rsapd.pid; do [ -f "$f" ] && kill "$(cat "$f" 2>/dev/null)" 2>/dev/null || true; done
   for p in $SSHD_PIDS; do kill "$p" 2>/dev/null || true; done
   for h in box1 box2; do for u in $(sessions "$h"); do on "$h" claude stop "$u" >/dev/null 2>&1 || true; done; done
 }

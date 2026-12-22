@@ -155,7 +155,11 @@ func promoteGuest(home string, q guest.Request, send func(pki.JoinRequest) (pki.
 			return daemon.SaveMeshConfig(filepath.Join(home, "mesh.json"), daemon.MeshConfig{Listen: fmt.Sprintf("127.0.0.1:%d", r.Port)})
 		},
 		func() error {
-			return os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf("[claude]\nbin = %q\n", st.Claude)), 0o600)
+			conf := fmt.Sprintf("[claude]\nbin = %q\n", st.Claude)
+			if p := freePort(47318); p != 47318 { // another account's rsap has the default one
+				conf += fmt.Sprintf("\n[hook]\naddr = \"127.0.0.1:%d\"\n", p)
+			}
+			return os.WriteFile(filepath.Join(home, "config.toml"), []byte(conf), 0o600)
 		},
 		func() error { return os.Rename(home, dst) },
 		func() error { return os.Symlink(dst, home) },

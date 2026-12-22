@@ -44,6 +44,8 @@ type Request struct {
 	Settings string `json:"settings,omitempty"` // contents of claude-settings.json
 	Takeover bool   `json:"takeover,omitempty"`
 	Token    string `json:"token,omitempty"` // promote: the join token
+	// Elsewhere is the other member that has a guest of this name now. It must be this very guest.
+	Elsewhere string `json:"elsewhere,omitempty"`
 }
 
 // Reply is the answer.
@@ -206,6 +208,8 @@ func prepare(home string, q Request, exe string) (r Reply, err error) {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return r, err
+	} else if q.Elsewhere != "" {
+		return r, sshhost.Errorf(sshhost.CodeBusy, "%s has a guest called %s on another host: register this one under another name", q.Elsewhere, st.Machine)
 	}
 	id, err := pki.LoadGuest(home, st.MeshID, st.Machine)
 	if err != nil || string(id.CACert()) != q.CA {
