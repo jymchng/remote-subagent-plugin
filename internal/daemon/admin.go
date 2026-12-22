@@ -64,6 +64,7 @@ type Status struct {
 	Spawned       int     `json:"spawned"`
 	Claude        string  `json:"claude,omitempty"` // "" when `claude` was not found
 	Inventory     string  `json:"inventory,omitempty"`
+	Reachable     string  `json:"reachable,omitempty"`        // can other machines dial this one: yes, no or unknown; only in a mesh
 	CertExpires   string  `json:"cert_expires,omitempty"`     // only in a mesh
 	CertError     string  `json:"cert_renew_error,omitempty"` // why the last renewal attempt failed
 	Alerts        []Alert `json:"alerts,omitempty"`           // PRD-18 P18-R9
@@ -123,7 +124,8 @@ type adminRequest struct {
 	// observability: log-level, trace, pprof
 	Level   string  `json:"level"`
 	ID      string  `json:"id"`
-	N       int     `json:"n"` // msg: at most this many
+	N       int     `json:"n"`   // msg: at most this many
+	TTL     int     `json:"ttl"` // join_at: seconds
 	Profile string  `json:"profile"`
 	Seconds float64 `json:"seconds"`
 }
@@ -168,6 +170,8 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.send(ctx, req.To, req.Text))
 	case "spawn":
 		reply(c, d.spawnLocal(ctx, req))
+	case "join_at":
+		reply(c, d.joinAt(ctx, req.Machine, time.Duration(req.TTL)*time.Second))
 	case "mesh":
 		reply(c, d.meshStatus())
 	case "stop":
@@ -242,7 +246,12 @@ func (d *Daemon) status() Status {
 	certEnds, certErr := d.certStatus()
 	h := d.Health()
 	lvl, _ := d.SetLogLevel("")
+	reachable := ""
+	if d.Mesh != nil {
+		reachable = d.Mesh.Reachable()
+	}
 	return Status{
+		Reachable:     reachable,
 		SchemaVersion: StatusSchemaVersion,
 		Alerts:        d.Alerts(v), Health: &h, LogLevel: lvl, MetricsAddr: d.MetricsAddr(),
 		CertExpires: certEnds, CertError: certErr,

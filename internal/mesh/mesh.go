@@ -139,6 +139,13 @@ type Config struct {
 
 	// ListenAddr, when set, accepts links from other machines ("host:port", ":0" picks a port).
 	ListenAddr string
+	// NoListen: nobody can dial this machine. It says so in its gossip and dials every member that listens.
+	NoListen bool
+	// ReachEvery is how often peers are asked to dial us back; two failures in a row make this machine
+	// outbound-only until a probe succeeds (P32-R2). 0: never.
+	ReachEvery time.Duration
+	// JoinRPC serves the join_* kinds, for a signer that joiners cannot dial (P32-R6).
+	JoinRPC func(ctx context.Context, kind string, body []byte) ([]byte, error)
 
 	// ClientTLS(peerName) and ServerTLS come from pki.Identity; PeerName extracts the verified
 	// machine name from a connection state.
@@ -202,6 +209,7 @@ type Mesh struct {
 
 	rtt     sync.Map    // peer -> time.Duration of the last direct probe (obs.go)
 	traffic linkTraffic // frame and byte totals over every link, closed ones included (obs.go)
+	reach   reachState  // whether others can dial us (reach.go)
 	lnDown  atomic.Bool // the listener was closed or stopped accepting
 	traces  msgTraces   // msg_id -> trace ID of queued messages (obs.go)
 }
@@ -262,6 +270,8 @@ func (discard) Write(p []byte) (int, error) { return len(p), nil }
 func (m *Mesh) linkOptions() link.Options {
 	o := m.cfg.LinkOptions
 	o.Machine, o.MeshID, o.Build, o.PeerName = m.cfg.Machine, m.cfg.MeshID, m.cfg.Build, m.cfg.PeerName
+	o.Dialer = dialer(o.Dialer)
+	o.OnDialError = m.dialFailed
 	return o
 }
 
@@ -295,7 +305,7 @@ func (m *Mesh) Start(ctx context.Context) error {
 		}
 		m.goRun(func() {
 			link.Maintain(ctx, p.Addr, m.cfg.ClientTLS(p.Machine), m.linkOptions(),
-				func(c *link.Conn) { m.linkUp(ctx, c, false) },
+				func(c *link.Conn) { m.reach.dialErrs.Delete(p.Addr); m.linkUp(ctx, c, false) },
 				func(err error) { m.log.Debug("link dial failed", "peer", p.Machine, "err", err) })
 		})
 	}
@@ -303,6 +313,7 @@ func (m *Mesh) Start(ctx context.Context) error {
 	m.goRun(func() { m.housekeeping(ctx) })
 	m.goRun(func() { m.watchRegistry(ctx) })
 	m.goRun(func() { m.swimLoop(ctx) })
+	m.goRun(func() { m.reachLoop(ctx) })
 	m.goRun(func() { m.watchRelayedRegistries(ctx) })
 	if m.cfg.Revocations != nil {
 		if m.cfg.RevokePoll <= 0 {
@@ -403,6 +414,10 @@ func (m *Mesh) linkUp(ctx context.Context, c *link.Conn, inbound bool) {
 	c.Handle(meshproto.KindRelayRPC, m.handleRelayRPC(peer))
 	c.Handle(meshproto.KindCertRenew, m.handleCertRenew(peer))
 	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))
+	c.Handle(meshproto.KindReachProbe, m.handleReachProbe(peer, c))
+	for _, k := range []string{meshproto.KindJoinOpen, meshproto.KindJoinUp, meshproto.KindJoinDown} {
+		c.Handle(k, m.handleRPC(peer, k))
+	}
 	c.Handle(KindTrace, m.handleTrace())
 	c.Handle(KindSeen, m.handleSeen())
 

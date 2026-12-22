@@ -74,6 +74,7 @@ var Defs = []Def{
 	{Section: "delivery", Key: "max_batch_bytes", Kind: Int, Default: "65536", Hot: true, Meaning: "largest merged message", check: positive},
 	{Section: "delivery", Key: "inbox_max", Kind: Int, Default: "1000", Hot: true, Meaning: "messages that may wait for one session before more are refused", check: positive},
 	{Section: "delivery", Key: "receipt_ttl", Default: "24h", Hot: true, Meaning: "how long `rsap msg` remembers what became of a message", check: duration(time.Second)},
+	{Section: "mesh", Key: "reach_every", Default: "10m", Meaning: "how often two machines are asked to dial this one back; when they cannot, it becomes outbound-only (0s: never)", check: duration(0)},
 	{Section: "link", Key: "weight_reg", Kind: Int, Default: "1", Hot: true, Meaning: "frames of registry updates per round when every class has frames queued (1 to 16)", check: weight},
 	{Section: "link", Key: "weight_msg", Kind: Int, Default: "4", Hot: true, Meaning: "frames of messages per round (1 to 16)", check: weight},
 	{Section: "link", Key: "weight_rpc", Kind: Int, Default: "2", Hot: true, Meaning: "frames of spawn/stop calls per round (1 to 16)", check: weight},

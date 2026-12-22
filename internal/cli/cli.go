@@ -123,6 +123,7 @@ func usage(w io.Writer) {
                    to 'rsap hook sessionstart' after saving FILE.bak. It never starts or
                    stops the daemon.
   mesh init|token|join|ls   create, join and list a mesh of machines
+  mesh peer [<machine> <address>]   the address this one dials another on (host:port or ssh://user@host)
   mesh revoke|unrevoke <machine> [--yes]   on the founder: shut a machine out (revoke asks)
   trust DIR...     mark folders trusted for Claude Code
   upgrade          install the newest release (checksum + cosign checked), restart the daemon
@@ -237,8 +238,8 @@ func daemonConfig() daemon.Config {
 		HookAddr:     s.String("hook.addr"),
 		Tags:         s.List("machine.tags"),
 		MaxEntities:  int(s.Int("limits.max_entities")),
-		SpoolMinFree: uint64(s.Int("spool.min_free")),
-		Settings:     s,
+		SpoolMinFree: uint64(s.Int("spool.min_free")), ReachEvery: s.Duration("mesh.reach_every"),
+		Settings: s,
 	}
 }
 
@@ -474,6 +475,9 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	if st.Inventory != "" {
 		fmt.Fprintln(stdout, st.Inventory)
+	}
+	if st.Reachable != "" {
+		fmt.Fprintf(stdout, "reachable: %s\n", reachableText(st.Reachable))
 	}
 	if st.CertExpires != "" {
 		fmt.Fprintf(stdout, "cert     expires %s\n", st.CertExpires)

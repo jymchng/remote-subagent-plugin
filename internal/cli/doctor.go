@@ -116,6 +116,9 @@ func runChecks(cfg daemon.Config, hookFiles []string, wireToo bool) []doctorChec
 		add(doctorCheck{Name: "daemon", Level: levelFail, Detail: "not reachable on " + cfg.AdminSocket(),
 			Fix: "start it with `rsap up`. Until then LocalClaudeSession calls fail with \"Agent type not found\" (PRD-14 P14-R5)"})
 	}
+	if up {
+		add(checkMesh()...)
+	}
 	add(checkClaude())
 	add(checkPermissions(cfg, up)...)
 	add(checkHookURL(cfg, up))
@@ -158,6 +161,33 @@ func countLevels(checks []doctorCheck) (nf, nw int) {
 		}
 	}
 	return
+}
+
+// checkMesh reports peers that cannot be dialled and a mesh that hangs on one listening machine (PRD-32).
+func checkMesh() []doctorCheck {
+	var r daemon.MeshReply
+	if adminRPC(map[string]any{"op": "mesh"}, &r) != nil || !r.InMesh {
+		return nil
+	}
+	var out []doctorCheck
+	for a, why := range r.DialErrors {
+		out = append(out, doctorCheck{Name: "mesh peer", Level: levelWarn, Detail: "cannot dial " + a + ": " + why})
+	}
+	listening, members := 0, 0
+	for _, m := range r.Machines {
+		if m.Left || m.Health != "" {
+			continue
+		}
+		if members++; !m.OutboundOnly {
+			listening++
+		}
+	}
+	c := doctorCheck{Name: "mesh", Level: levelOK, Detail: fmt.Sprintf("%d machines, %d accept connections", members, listening)}
+	if members > 2 && listening < 2 {
+		c.Level = levelWarn
+		c.Fix = "every path between the others runs through one machine: let a second one accept connections"
+	}
+	return append(out, c)
 }
 
 func checkClaude() doctorCheck {

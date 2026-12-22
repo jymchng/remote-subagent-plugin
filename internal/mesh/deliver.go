@@ -783,7 +783,7 @@ func (m *Mesh) Call(ctx context.Context, machine, kind string, body []byte) (str
 // Machines lists every machine we know of, with the link state, for `rsap mesh ls`.
 func (m *Mesh) Machines() []MachineInfo {
 	seen := map[string]bool{m.cfg.Machine: true}
-	out := []MachineInfo{{Name: m.cfg.Machine, Self: true, Up: true}}
+	out := []MachineInfo{{Name: m.cfg.Machine, Self: true, Up: true, OutboundOnly: m.OutboundOnly()}}
 	add := func(name string) {
 		if seen[name] {
 			return
@@ -795,7 +795,7 @@ func (m *Mesh) Machines() []MachineInfo {
 			select {
 			case <-p.conn.Done():
 			default:
-				mi.Up, mi.Since, mi.Inbound = true, p.since, p.inbound
+				mi.Up, mi.Since, mi.Inbound, mi.Path = true, p.since, p.inbound, pathOf(p.conn)
 			}
 		}
 		m.mu.RUnlock()
@@ -833,6 +833,10 @@ func (m *Mesh) Machines() []MachineInfo {
 			if out[i].Health == meshproto.MemberLeft {
 				out[i].Health = ""
 			}
+			out[i].OutboundOnly = m.outboundOnly(out[i].Name)
+			if !out[i].Up && !out[i].Left && out[i].Health == "" {
+				out[i].Path = m.relayPath(out[i].Name)
+			}
 		}
 	}
 	return out
@@ -861,4 +865,8 @@ type MachineInfo struct {
 	Queued  int       `json:"queued"` // messages waiting in the spool for this machine
 	// RTTMicros is the last direct SWIM probe round trip in microseconds (0: not measured yet).
 	RTTMicros int64 `json:"rtt_us,omitempty"`
+	// Path is how we reach it: "direct", "ssh", "relayed via <machine>" or "" (PRD-32 P32-R5).
+	Path string `json:"path,omitempty"`
+	// OutboundOnly: nobody can dial it.
+	OutboundOnly bool `json:"outbound_only,omitempty"`
 }

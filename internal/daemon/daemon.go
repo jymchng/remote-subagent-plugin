@@ -52,6 +52,8 @@ type Config struct {
 	// the spool's default, 512 MiB. RSAP_SPOOL_MIN_FREE sets it (fault injection: a value above
 	// the free space makes the disk count as full).
 	SpoolMinFree uint64
+	// ReachEvery is how often peers are asked to dial this machine back (PRD-32 P32-R2); 0: never.
+	ReachEvery time.Duration
 
 	HookAddr string // loopback address for the PreToolUse hook, default 127.0.0.1:47318; "127.0.0.1:0" picks a port
 
@@ -136,7 +138,9 @@ type Daemon struct {
 	clock         func() time.Time // tests: the time health and alerts see
 	spoolProbe    string           // tests: the directory the spool health check writes in
 
-	receipts *receipts // what became of the messages sent here (receipts.go)
+	ctx      context.Context // of Start; ends in Close
+	joins    joinState       // joins taken for, or through, another machine (joinat.go)
+	receipts *receipts       // what became of the messages sent here (receipts.go)
 
 	settled chan struct{} // closed after the first reconcile and discovery scan (Start)
 
@@ -280,6 +284,7 @@ func New(cfg Config) (*Daemon, error) {
 // Start brings everything up. It returns once the admin socket and hook port are listening.
 func (d *Daemon) Start(ctx context.Context) error {
 	ctx, d.cancel = context.WithCancel(ctx)
+	d.ctx = ctx
 	d.started = time.Now()
 
 	// A second daemon must fail fast (P02-R1): probe the admin socket now, but only LISTEN on it

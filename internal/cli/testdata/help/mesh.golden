@@ -1,12 +1,17 @@
-usage: rsap mesh init [--name N] [--listen HOST:PORT]
-       rsap mesh token [--ttl D] [--uses N] [--host H] [--replace MACHINE]
-       rsap mesh join <token> [--name N] [--listen HOST:PORT] [--replace]
+usage: rsap mesh init [--name N] [--listen HOST:PORT | --no-listen]
+       rsap mesh token (--host H | --join-at MACHINE [--host H] | --join-via ssh://USER@HOST) [--ttl D] [--uses N] [--replace MACHINE]
+       rsap mesh join <token> [--name N] [--listen HOST:PORT | --no-listen] [--join-via ssh://USER@HOST] [--replace]
        rsap mesh ls [--json]
+       rsap mesh peer [<machine> <host:port | ssh://[user@]host[:port][/mesh-port]> | <machine> --rm] [--json]
        rsap mesh revoke <machine> [--yes]
        rsap mesh unrevoke <machine>
 
 Create a mesh, mint a one-time join token, join with it, list the members. revoke (on the
-founder) shuts a machine out and asks first; unrevoke lifts the block.
+founder) shuts a machine out and asks first; unrevoke lifts the block. --no-listen is for a
+machine nobody can dial: it dials the others. --join-at lets a member take the join for a
+founder nobody can dial; the founder still checks the token. An ssh:// address carries the
+link inside the system's ssh client, with your SSH configuration. peer sets the address this
+machine dials another on.
 
 exit codes:
   0  ok
