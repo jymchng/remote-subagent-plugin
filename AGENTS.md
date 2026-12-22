@@ -126,6 +126,7 @@ exists only in the owner's main checkout (a new worktree does not have it: read 
 - **All development leads to a release** (owner instruction, 2026-12-22). Work is not finished when it is merged into
   `dev`: once `dev`'s CI is green, the integration owner carries on with the release steps below, without waiting to be
   asked, and reports the work as done only when the release is published and its install check has passed.
+  **Releases never need the owner's approval**: do not ask for it or wait for it. The checks below still apply.
 - For every release (a merge of `dev` into `main`), the integration owner must:
   1. On `dev`, increment `version` in `.claude-plugin/plugin.json` and `website/src/lib/site.ts` (a test compares them) to the
      next appropriate semantic version, move
