@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 )
 
 // PeekInfo is what a session is doing (PRD-27 R1), from the end of its transcript.
@@ -195,7 +195,7 @@ func inputLine(raw json.RawMessage) string {
 	return ""
 }
 
-var secretRe = regexp.MustCompile(`(?i)\b(sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{8,}|github_pat_[a-z0-9_]{8,}|xox[a-z]-[a-z0-9-]{8,}|AKIA[0-9A-Z]{12,}|rsap1\.[a-z0-9._-]+)|((?:bearer|(?:[a-z0-9_]*(?:token|secret|password|passwd|api_?key)))["']?\s*[=: ]\s*["']?)[^\s"']{6,}`)
+var secretRe = lazyre.New(`(?i)\b(sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{8,}|github_pat_[a-z0-9_]{8,}|xox[a-z]-[a-z0-9-]{8,}|AKIA[0-9A-Z]{12,}|rsap1\.[a-z0-9._-]+)|((?:bearer|(?:[a-z0-9_]*(?:token|secret|password|passwd|api_?key)))["']?\s*[=: ]\s*["']?)[^\s"']{6,}`)
 
 // redact hides what looks like a credential. It is a courtesy, not a guarantee.
 func redact(s string) string { return secretRe.ReplaceAllString(s, "${2}[redacted]") }

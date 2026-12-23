@@ -200,7 +200,7 @@ func (d *Daemon) serveWorkspace(ctx context.Context, q wsRequest) (r wsReply, er
 			return r, err
 		}
 		p, err := d.Spawner.Peek(e.ID)
-		return wsReply{Peek: &p}, err
+		return wsReply{Peek: &p, Cwd: d.Spawner.Dir(e)}, err
 	case wsMove:
 		if q.Move == nil {
 			break
@@ -235,11 +235,13 @@ func (d *Daemon) ownSession(id entity.ID) (entity.Entity, error) {
 	return *e, nil
 }
 
+// sessionDir is ownSession with Cwd set to the directory it works in now.
 func (d *Daemon) sessionDir(id entity.ID) (entity.Entity, error) {
 	e, err := d.ownSession(id)
 	if err != nil {
 		return e, err
 	}
+	e.Cwd = d.Spawner.Dir(e)
 	if st, err := os.Stat(e.Cwd); e.Cwd == "" || err != nil || !st.IsDir() {
 		return e, &codedErr{workspace.CodeBadPath, fmt.Sprintf("the working directory of %s, %s, is gone", e.ID, e.Cwd)}
 	}
@@ -860,7 +862,7 @@ func (d *Daemon) peekOp(ctx context.Context, addr string) PeekReply {
 	if err != nil {
 		r.OpError = wsFail(err)
 	} else if w.Peek != nil {
-		r.PeekInfo = *w.Peek
+		r.PeekInfo, r.Cwd = *w.Peek, firstNonEmpty(w.Cwd, r.Cwd)
 	}
 	return r
 }

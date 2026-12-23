@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"github.com/jymchng/remote-subagent-plugin/internal/workspace"
 )
 
@@ -80,7 +80,7 @@ func cmdFetch(args []string, stdout, stderr io.Writer) int {
 }
 
 // sessionPath splits "<addr>:<path>". An address may hold colons only at its start (uds:, @machine:).
-var sessionPath = regexp.MustCompile(`^((?:uds:)?[^:]+):(.*)$`)
+var sessionPath = lazyre.New(`^((?:uds:)?[^:]+):(.*)$`)
 
 func splitSide(s string) (addr, path string, remote bool) {
 	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, ".") {

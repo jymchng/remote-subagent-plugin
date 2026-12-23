@@ -15,6 +15,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/workspace"
 )
 
 // Nested spawning (PRD-29): a session that RSAP started may start others only when its own start allowed it, and a tree
@@ -195,7 +196,9 @@ func treeDepth(t entity.Tree) int {
 // grantSettings writes the settings file of a session that may start `grant` further levels: the operator's own, plus
 // RSAP_SPAWN_DEPTH. --settings is the one way to a session's hooks that Claude Code keeps through a resume; the
 // environment of `claude --bg` is that of its background service.
-func (d *Daemon) grantSettings(grant int) string {
+// In a repository that was copied for it (--repo, or a move), a session works in place: Claude Code would otherwise have it
+// make a worktree of its own before the first edit, as every background session in a repository.
+func (d *Daemon) grantSettings(grant int, cwd string) string {
 	base := map[string]any{}
 	if d.cfg.SettingsFile != "" {
 		b, err := os.ReadFile(d.cfg.SettingsFile)
@@ -209,11 +212,21 @@ func (d *Daemon) grantSettings(grant int) string {
 	}
 	env[hook.SpawnDepthEnv] = strconv.Itoa(grant)
 	base["env"] = env
+	name := fmt.Sprintf("claude-settings.spawn-%d.json", grant)
+	if workspace.IsCopy(cwd) {
+		wt, _ := base["worktree"].(map[string]any)
+		if wt == nil {
+			wt = map[string]any{}
+		}
+		wt["bgIsolation"] = "none"
+		base["worktree"] = wt
+		name = fmt.Sprintf("claude-settings.spawn-%d-copy.json", grant)
+	}
 	b, err := json.Marshal(base)
 	if err != nil {
 		return ""
 	}
-	path := filepath.Join(d.cfg.Home, fmt.Sprintf("claude-settings.spawn-%d.json", grant))
+	path := filepath.Join(d.cfg.Home, name)
 	d.tree.mu.Lock()
 	defer d.tree.mu.Unlock()
 	if old, err := os.ReadFile(path); err == nil && string(old) == string(b) {

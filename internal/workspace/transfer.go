@@ -6,9 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sync"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 )
 
 // Chunk is how much of a pack one request carries.
@@ -32,7 +33,7 @@ type transfer struct {
 	used time.Time
 }
 
-var idRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var idRe = lazyre.New(`^[0-9a-f]{32}$`)
 
 // Path is the file of a transfer.
 func (t *Transfers) Path(id string) string { return filepath.Join(t.Dir, id) }

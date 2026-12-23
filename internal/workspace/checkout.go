@@ -6,12 +6,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 )
 
 // Cache keeps the history of the repositories that were handed to this machine, one bare repository per first commit,
@@ -80,7 +81,7 @@ type Checkout struct {
 
 const marker = "rsap-workspace" // in .git of every repository made here
 
-var nameRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+var nameRe = lazyre.New(`[^A-Za-z0-9._-]+`)
 
 func cleanName(s string) string {
 	s = strings.TrimLeft(nameRe.ReplaceAllString(s, "-"), ".-")
@@ -231,6 +232,21 @@ func Discard(parent, top string) error {
 	}
 	_ = os.Remove(filepath.Dir(top)) // the session's directory, when nothing else is in it
 	return nil
+}
+
+// IsCopy reports whether dir is in a repository that Unpack made: one that is there for a single session.
+func IsCopy(dir string) bool {
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			_, err := os.Lstat(filepath.Join(dir, ".git", marker))
+			return err == nil
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return false
+		}
+		dir = up
+	}
 }
 
 // Trim deletes the repositories used longest ago until the cache fits in limit bytes.

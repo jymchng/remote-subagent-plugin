@@ -217,3 +217,41 @@ func TestMoveRefusals(t *testing.T) {
 		t.Fatalf("a refusal left it %s", x.Status)
 	}
 }
+
+// A session with a repository of its own works in place; and what Claude Code calls its worktree is where its work is.
+func TestWhereASessionWorks(t *testing.T) {
+	r := newRig(t, nil)
+	<-r.d.settled
+	repo, copied := filepath.Join(r.root, "repo"), filepath.Join(r.root, "copy")
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(copied, ".git"), filepath.Join(copied, "sub")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(copied, ".git", "rsap-workspace"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]bool{repo: false, r.root: false, copied: true, filepath.Join(copied, "sub"): true} {
+		b, err := os.ReadFile(r.d.grantSettings(0, dir))
+		if err != nil || strings.Contains(string(b), `"bgIsolation":"none"`) != want {
+			t.Errorf("%s: %s %v", dir, b, err)
+		}
+	}
+	e, _ := liveBG(t, r.d, "abababab", "w")
+	e.Cwd = repo
+	if got := r.d.Spawner.Dir(e); got != repo {
+		t.Fatal(got)
+	}
+	job := filepath.Join(r.cfg.ClaudeHome, "jobs", "abababab")
+	if err := os.MkdirAll(job, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{copied: copied, "/gone": repo} {
+		if err := os.WriteFile(filepath.Join(job, "state.json"), []byte(`{"worktreePath":"`+path+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.d.Spawner.Dir(e); got != want {
+			t.Errorf("%s: %s", path, got)
+		}
+	}
+}

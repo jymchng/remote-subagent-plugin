@@ -53,10 +53,10 @@ if OUT=$(m a spawn remote --machine b --repo "$E/bin" "x" 2>&1); then fail "no r
 has "$OUT" no_repository || fail "no repository: $OUT"
 
 say "its work comes back as a branch"
-echo done > "$D/result"; g "$D" add result; g "$D" commit -q -m "by w1"; echo half > "$D/half"
+echo ready > "$D/result"; g "$D" add result; g "$D" commit -q -m "by w1"; echo half > "$D/half"
 OUT=$(cd "$R" && m a fetch w1) || fail "fetch: $OUT"
 has "$OUT" "2 commit(s)" || fail "fetch: $OUT"
-[ "$(git -C "$R" show rsap/w1:result)" = done ] && [ "$(git -C "$R" show rsap/w1:half)" = half ] || fail "the branch"
+[ "$(git -C "$R" show rsap/w1:result)" = ready ] && [ "$(git -C "$R" show rsap/w1:half)" = half ] || fail "the branch"
 [ "$BEFORE" = "$(git -C "$R" status --porcelain=v2 --branch; cat "$R/f")" ] || fail "fetch changed the repository's own state"
 OUT=$(cd "$R" && m a fetch w1); has "$OUT" "Nothing new" || fail "fetch again: $OUT"
 OUT=$(printf '%s' '{"session_id":"s","cwd":"'"$R"'","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"RemoteClaudeSession","description":"t","prompt":"@w2 /fetch"}}' | m a hook pretooluse)

@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 )
 
 // Moving a session between machines (PRD-25): what the spawner of the old and of the new machine do. A session is its
@@ -69,6 +69,31 @@ func (s *Spawner) Forget(ctx context.Context, sessionID string) {
 	}
 }
 
+// job is the part of ~/.claude/jobs/<id>/state.json this package uses.
+type job struct {
+	Flags    []string `json:"respawnFlags"`
+	Worktree string   `json:"worktreePath"`
+}
+
+func (s *Spawner) job(id entity.ID) (j job) {
+	_, short, _ := id.Split()
+	if b, err := os.ReadFile(filepath.Join(s.cfg.ClaudeHome, "jobs", short, "state.json")); err == nil {
+		_ = json.Unmarshal(b, &j)
+	}
+	return j
+}
+
+// Dir is where the session works now: Claude Code has background sessions make a Git worktree before their first edit in
+// a repository, and go on there.
+func (s *Spawner) Dir(e entity.Entity) string {
+	if w := s.job(e.ID).Worktree; w != "" {
+		if st, err := os.Stat(w); err == nil && st.IsDir() {
+			return w
+		}
+	}
+	return e.Cwd
+}
+
 // Options are what a session was started with, as far as Claude Code recorded it.
 type Options struct{ Mode, Model, Agent string }
 
@@ -76,20 +101,15 @@ type Options struct{ Mode, Model, Agent string }
 func (s *Spawner) OptionsOf(e entity.Entity) (o Options) {
 	st := s.snapshotTranscript(e.SessionID)
 	o.Model, o.Agent = st.model, st.agent
-	_, short, _ := e.ID.Split()
-	var job struct {
-		Flags []string `json:"respawnFlags"`
-	}
-	if b, err := os.ReadFile(filepath.Join(s.cfg.ClaudeHome, "jobs", short, "state.json")); err == nil && json.Unmarshal(b, &job) == nil {
-		for i := 0; i+1 < len(job.Flags); i++ {
-			switch job.Flags[i] {
-			case "--permission-mode":
-				o.Mode = job.Flags[i+1]
-			case "--model":
-				o.Model = job.Flags[i+1]
-			case "--agent":
-				o.Agent = job.Flags[i+1]
-			}
+	flags := s.job(e.ID).Flags
+	for i := 0; i+1 < len(flags); i++ {
+		switch flags[i] {
+		case "--permission-mode":
+			o.Mode = flags[i+1]
+		case "--model":
+			o.Model = flags[i+1]
+		case "--agent":
+			o.Agent = flags[i+1]
 		}
 	}
 	if o.Mode == "" {
@@ -110,7 +130,7 @@ func (s *Spawner) Transcript(sessionID string) string {
 	return m[0]
 }
 
-var slugRe = regexp.MustCompile(`[^A-Za-z0-9]`)
+var slugRe = lazyre.New(`[^A-Za-z0-9]`)
 
 // TranscriptDir is where the transcript of a session in cwd belongs: beside an older copy of it, if there is one.
 func (s *Spawner) TranscriptDir(sessionID, cwd string) string {
@@ -148,7 +168,7 @@ func (s *Spawner) ID(sessionID string) (entity.ID, error) {
 	return entity.MakeID(s.cfg.Machine, sessionID[:8])
 }
 
-var sessionRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var sessionRe = lazyre.New(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // Adopt resumes a session whose transcript has been put in place. e names it: SessionID, Label, Cwd, Parent and its
 // place in the spawn tree. alias is only for its display name; the caller claims it once the old machine has let go.

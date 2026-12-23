@@ -192,3 +192,18 @@ func TestWorktreeIsRemovedWhenTheSpawnFails(t *testing.T) {
 		t.Error("left the worktree")
 	}
 }
+
+// Right after a resume the transcript still ends with a finished turn, but the session is not done.
+func TestResultAfterAResume(t *testing.T) {
+	t.Parallel()
+	w, id := resultWorld(t, asked, said("1"), turnOver)
+	const session = "aaaaaaaa-0000-4000-8000-000000000000"
+	w.sp.track(id, session, 2)
+	if r, err := w.sp.Result(tctx(t), id, 0, 0, 0); err != nil || r.State != TurnWorking {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	writeTranscript(t, w.home, session, asked, said("2"), turnOver)
+	if r, err := w.sp.Result(tctx(t), id, 0, 0, 5*time.Second); err != nil || r.State != TurnDone || r.Text != "2" {
+		t.Fatalf("%+v, %v", r, err)
+	}
+}

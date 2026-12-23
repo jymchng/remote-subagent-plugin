@@ -166,6 +166,8 @@ func (d *Daemon) moveFrom(ctx context.Context, o moveOrder) (r MoveReply) {
 	if d.cfg.Guest != nil || o.To == d.cfg.Machine {
 		return fail(&codedErr{"unsupported", fmt.Sprintf("%s cannot be moved from %s to %s", e.ID, d.cfg.Machine, o.To)})
 	}
+	e.Cwd = d.Spawner.Dir(e)
+	r.OldCwd = e.Cwd
 	log := d.Spawner.Transcript(e.SessionID)
 	if log == "" {
 		return fail(&codedErr{"unsupported", fmt.Sprintf("%s has no transcript yet, so there is nothing to resume elsewhere", e.ID)})
@@ -337,7 +339,7 @@ var quietTime = 500 * time.Millisecond
 
 // sendDir sends the files a session works on: its repository with all changes, or the directory as it is.
 func (d *Daemon) sendDir(ctx context.Context, p wsPeer, e entity.Entity) (*handed, int64, error) {
-	if _, err := d.sessionDir(e.ID); err != nil {
+	if _, err := d.sessionDir(e.ID); err != nil { // it is e.Cwd too
 		return nil, 0, err
 	}
 	hint := "name a directory on " + p.machine + " that has the files (--cwd)"

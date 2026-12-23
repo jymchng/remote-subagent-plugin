@@ -24,6 +24,10 @@ func (s *Spawner) track(id entity.ID, sessionID string, expected int) {
 		old()
 	}
 	s.trackers[id] = cancel
+	if s.expect == nil {
+		s.expect = map[entity.ID]int{}
+	}
+	s.expect[id] = expected
 	s.trMu.Unlock()
 
 	s.wg.Add(1)
@@ -52,8 +56,16 @@ func (s *Spawner) cancelTrack(id entity.ID) {
 	if c := s.trackers[id]; c != nil {
 		c()
 		delete(s.trackers, id)
+		delete(s.expect, id)
 	}
 	s.trMu.Unlock()
+}
+
+// expected is the number of turns the session has finished once it is done with what it was last started for.
+func (s *Spawner) expected(id entity.ID) int {
+	s.trMu.Lock()
+	defer s.trMu.Unlock()
+	return s.expect[id]
 }
 
 // markIdle reports a finished turn to the registry, unless the session was stopped meanwhile.
