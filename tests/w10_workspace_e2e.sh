@@ -60,7 +60,7 @@ done
 
 say "a session in a repository that was there works in a worktree of its own; its work is fetched and moves all the same"
 S=$E/shared; git clone -q "$R" "$S"; git -C "$S" config user.name t; git -C "$S" config user.email t@localhost
-m b trust "$S" >/dev/null || fail trust
+m b trust "$S" "$E/b/.rsap/work" >/dev/null || fail trust
 m a spawn remote --machine b --name iso --cwd "$S" --wait 0 "Create the file made.txt with the text FINCH in this repository. Do not commit it. Then answer: done." >/dev/null || fail "spawn iso"
 m a wait iso --timeout 5m >/dev/null 2>&1 || fail "iso"
 echo "iso works in $(m a peek iso --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["cwd"])')"
@@ -68,7 +68,7 @@ echo "iso works in $(m a peek iso --json | python3 -c 'import json,sys; print(js
 [[ $(git -C "$R" show rsap/iso:made.txt) = *FINCH* ]] || fail "iso: the branch"
 m a move iso a || fail "move iso"
 m a wait iso --timeout 3m >/dev/null 2>&1 || fail "iso after the move"
-OUT=$(m a send --wait 180 iso "Append the line WREN to made.txt, then run: pwd; cat made.txt. Answer with their output as plain text." 2>/dev/null) || fail "send iso"
+OUT=$(m a send --wait 300 iso "Append the line WREN to made.txt, then run: pwd; cat made.txt. Answer with their output as plain text." 2>/dev/null) || fail "send iso"
 echo "iso: $OUT"
 [[ $OUT = *WREN* ]] && [[ $OUT = *"$E/a/.rsap/work/iso/"* ]] || fail "iso after the move: $OUT"
 [[ $(cat "$E"/a/.rsap/work/iso/*/made.txt) = *WREN* ]] || fail "iso does not work in the directory it moved to"

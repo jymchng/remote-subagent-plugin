@@ -101,7 +101,12 @@ func main() {
 		logArgv("rm", args)
 		event("rm " + strings.Join(args[1:], " "))
 		if r, ok := byShort(args[1]); ok && !alive(r.PID) { // the transcript stays
+			dir := filepath.Join(home, "jobs", r.Short)
+			if _, err := os.Stat(filepath.Join(dir, "dirty")); err == nil {
+				die(1, "kept %s: its worktree has uncommitted changes", r.Short)
+			}
 			_ = os.Remove(dbPath(r.UUID))
+			_ = os.RemoveAll(dir)
 		} else {
 			die(1, "no job %s that can be removed", args[1])
 		}

@@ -255,3 +255,28 @@ func TestWhereASessionWorks(t *testing.T) {
 		}
 	}
 }
+
+// What a session left behind and Claude Code will not give up is not overwritten: the way back is refused, with the reason.
+func TestMoveBackToWhatWasLeft(t *testing.T) {
+	a, b := twoDaemons(t)
+	e := mover(t, a, b, hook.NotifyOff, "")
+	_, short, _ := e.ID.Split()
+	job := filepath.Join(a.cfg.ClaudeHome, "jobs", short)
+	if err := os.WriteFile(filepath.Join(job, "dirty"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := a.moveOp(context.Background(), "nomad", "beta", "")
+	if r.Code != "" || !strings.Contains(r.Note, "was kept") {
+		t.Fatalf("%+v", r)
+	}
+	until(t, 10*time.Second, "idle on beta", func() bool { return b.resultOp(context.Background(), "nomad", 0, 1, 0).State == spawn.TurnDone })
+	if r := a.moveOp(context.Background(), "nomad", "alpha", ""); r.Code != "stale_session" || !strings.Contains(r.Error, "claude rm "+short) {
+		t.Fatalf("%+v", r)
+	}
+	if err := os.Remove(filepath.Join(job, "dirty")); err != nil {
+		t.Fatal(err)
+	}
+	if r := a.moveOp(context.Background(), "nomad", "alpha", ""); r.Code != "" || r.ID != string(e.ID) {
+		t.Fatalf("%+v", r)
+	}
+}

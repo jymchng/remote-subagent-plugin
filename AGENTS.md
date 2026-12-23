@@ -202,7 +202,8 @@ warns outside 2.1.332 to 2.1.352):
 - `--resume <uuid>` finds the transcript in any project directory, and new turns are appended to that file. With no job of
   that ID on the machine it takes other flags (`--name`, `--model`, `--settings`, …) and keeps the ID; with one, flags make a
   copy. `claude rm <id>` removes the job and keeps the transcript. `~/.claude/jobs/<id>/state.json` has the flags
-  (`respawnFlags`). `rsap move` rests on this (checked with 2.1.356).
+  (`respawnFlags`) and the worktree the session is in (`worktreePath`): a background session makes one before its first edit in
+  a repository, unless its settings have `worktree.bgIsolation = "none"`. `claude rm` keeps a job whose worktree is not clean. `rsap move` rests on this (checked with 2.1.356).
 - The gateway environment travels in `--settings ~/.rsap/claude-settings.json`, because the background service may
   have started without it.
 
@@ -214,7 +215,8 @@ warns outside 2.1.332 to 2.1.352):
   upgrade and uninstall commands against a local release of the checkout), `tests/pii_test.sh` (no names, emails,
   hostnames, home paths or keys in tracked files).
 - Live runs with real Claude Code: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`,
-  `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`, `tests/w7_pacing_e2e.sh` (a burst to one session).
+  `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`, `tests/w7_pacing_e2e.sh` (a burst to one session),
+  `tests/w10_workspace_e2e.sh` (hand-off, fetch, move, MCP).
   Where and with what to run them is in `PRIVATE_RULES.md`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
 - `tests/w8_reach_e2e.sh`: outbound-only machines, a join through a member, links over a real `sshd` (needs `sshd`).

@@ -18,6 +18,9 @@ import (
 // CodeMoved: the session is on another machine now.
 const CodeMoved Code = "session_moved"
 
+// CodeStale: an earlier stay of the session on this machine is in the way.
+const CodeStale Code = "stale_session"
+
 // lockSession keeps wakes and moves of one session apart.
 func (s *Spawner) lockSession(ctx context.Context, id entity.ID) (unlock func(), err error) {
 	s.wkMu.Lock()
@@ -61,12 +64,20 @@ func (s *Spawner) Halt(ctx context.Context, id entity.ID) error {
 	return nil
 }
 
-// Forget removes the session from Claude Code's list of background sessions. Its transcript stays.
-func (s *Spawner) Forget(ctx context.Context, sessionID string) {
-	if len(sessionID) >= 8 {
-		_, _ = s.run(ctx, "", "rm", sessionID[:8])
-		s.agents.invalidate()
+// Forget removes the session from Claude Code's list of background sessions. Its transcript stays. Claude Code keeps a
+// session whose worktree has changes that are not committed, and nobody but the user may give those up: then left is
+// that worktree.
+func (s *Spawner) Forget(ctx context.Context, id entity.ID) (left string) {
+	_, short, ok := id.Split()
+	if !ok {
+		return ""
 	}
+	_, _ = s.run(ctx, "", "rm", short)
+	s.agents.invalidate()
+	if _, err := os.Stat(filepath.Join(s.cfg.ClaudeHome, "jobs", short, "state.json")); err == nil {
+		return firstNonEmpty(s.job(id).Worktree, "an unknown directory")
+	}
+	return ""
 }
 
 // job is the part of ~/.claude/jobs/<id>/state.json this package uses.
@@ -92,6 +103,13 @@ func (s *Spawner) Dir(e entity.Entity) string {
 		}
 	}
 	return e.Cwd
+}
+
+// StaleErr: the session cannot come back because of what it left behind.
+func StaleErr(id entity.ID, left string) error {
+	_, short, _ := id.Split()
+	m, _, _ := id.Split()
+	return newErr(CodeStale, "%s has been on %s before, and left changes there that are not committed, in %s: commit or remove them, run `claude rm %s` on %s, and try again", id, m, left, short, m)
 }
 
 // Options are what a session was started with, as far as Claude Code recorded it.
@@ -198,7 +216,9 @@ func (s *Spawner) Adopt(ctx context.Context, e entity.Entity, alias string, o Op
 	defer s.slots.release()
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.SpawnTimeout+30*time.Second)
 	defer cancel()
-	s.Forget(ctx, e.SessionID) // a job from an earlier stay here would make this a copy
+	if left := s.Forget(ctx, id); left != "" { // a job from an earlier stay here would make this a copy
+		return e, StaleErr(id, left)
+	}
 	before, _ := s.Turns(e.SessionID)
 
 	args := s.spawnArgs(req) // --bg first, the prompt last

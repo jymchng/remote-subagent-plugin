@@ -149,6 +149,9 @@ a directory that exists on the new machine. The new copy is in `~/.rsap/work/<al
 - If anything fails, the session stays where it was.
 - Files that Git ignores (installed packages, build output) are not sent, and commands it had running in the background end.
   The session is told where it is now.
+- Claude Code has a background session make a worktree before it edits a repository that others use too. Such a session takes
+  the state of its worktree along. If that has uncommitted changes, the worktree also stays on the old machine, and the session
+  can come back there only when you have dealt with it (`stale_session` says how).
 - A session that works in your home directory needs `--cwd`. Machines reached over SSH cannot take part.
 - Every machine of the mesh needs 2.10.0: older ones do not follow a session that has moved.
 

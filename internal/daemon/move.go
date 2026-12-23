@@ -238,6 +238,7 @@ func (d *Daemon) moveFrom(ctx context.Context, o moveOrder) (r MoveReply) {
 	type outcome struct {
 		w     wsReply
 		bytes int64
+		left  string
 		err   error
 	}
 	done := make(chan outcome, 1)
@@ -251,12 +252,12 @@ func (d *Daemon) moveFrom(ctx context.Context, o moveOrder) (r MoveReply) {
 			if ctx.Err() == nil {
 				undo()
 			}
-			done <- outcome{w, n, err}
+			done <- outcome{w, n, "", err}
 			return
 		}
-		d.departed(ctx, e, *w.Entity)
+		left := d.departed(ctx, e, *w.Entity)
 		release()
-		done <- outcome{w, n, nil}
+		done <- outcome{w, n, left, nil}
 	})
 	select {
 	case res := <-done:
@@ -265,6 +266,9 @@ func (d *Daemon) moveFrom(ctx context.Context, o moveOrder) (r MoveReply) {
 			return abandon(res.err)
 		}
 		r.ID, r.Cwd = string(res.w.Entity.ID), res.w.Entity.Cwd
+		if res.left != "" {
+			r.Note = strings.TrimPrefix(r.Note+"; its worktree on "+d.cfg.Machine+" was kept, because it has changes that are not committed (they were sent along): "+res.left, "; ")
+		}
 		if e.Alias != "" {
 			for end := time.Now().Add(5 * time.Second); time.Now().Before(end); _ = sleep(ctx, 50*time.Millisecond) {
 				if x, ok := d.Registry.ByAlias(e.Alias); ok && string(x.ID) == r.ID {
@@ -415,7 +419,7 @@ func (d *Daemon) sendSession(ctx context.Context, p wsPeer, e entity.Entity, a a
 }
 
 // departed leaves the address behind.
-func (d *Daemon) departed(ctx context.Context, old, now entity.Entity) {
+func (d *Daemon) departed(ctx context.Context, old, now entity.Entity) (left string) {
 	if err := d.Registry.Put(old.Moved(now.ID)); err != nil {
 		d.log.Warn("recording a move", "id", old.ID, "err", err)
 	}
@@ -425,8 +429,9 @@ func (d *Daemon) departed(ctx context.Context, old, now entity.Entity) {
 			d.log.Warn("registering a moved session", "id", now.ID, "err", err)
 		}
 	}
-	d.Spawner.Forget(ctx, old.SessionID)
+	left = d.Spawner.Forget(ctx, old.ID)
 	d.log.Info("session moved", "id", old.ID, "now", now.ID)
+	return left
 }
 
 // checkAdopt: can this machine take the session?
@@ -438,8 +443,11 @@ func (d *Daemon) checkAdopt(ctx context.Context, a adoptOrder) (r wsReply, err e
 	if err != nil {
 		return r, err
 	}
-	if e, ok := d.Registry.Get(id); ok && e.MovedTo() == "" && e.SessionID == a.Session && e.Status != entity.StatusStopped {
-		return r, &codedErr{"bad_request", fmt.Sprintf("a session with this ID is running on %s: %s", d.cfg.Machine, id)}
+	if e, ok := d.Registry.Get(id); ok && e.MovedTo() == "" && e.SessionID == a.Session {
+		return r, &codedErr{"bad_request", fmt.Sprintf("a session with this ID is on %s already: %s", d.cfg.Machine, id)}
+	}
+	if left := d.Spawner.Forget(ctx, id); left != "" {
+		return r, spawn.StaleErr(id, left)
 	}
 	if lim := d.cfg.Tree.orDefaults(); a.Tree.Depth+a.Tree.Grant > lim.Depth {
 		return r, &codedErr{"depth_exceeded", fmt.Sprintf("sessions can be at most %d levels deep on %s (spawn.max_depth)", lim.Depth, d.cfg.Machine)}
@@ -511,8 +519,12 @@ func (d *Daemon) adopt(ctx context.Context, a adoptOrder) (r wsReply, err error)
 }
 
 func movedPrompt(from, to, oldCwd, cwd string) string {
+	own := ""
+	if workspace.IsCopy(cwd) {
+		own = "The directory was made for you alone: change files in it directly, without making a worktree. "
+	}
 	return fmt.Sprintf("[RSAP] You have been moved from machine %s to machine %s. Your working directory is now %s; it was %s, so paths in the "+
-		"conversation so far may be different here. Files that Git ignores (such as build output and installed packages) may be missing, and "+
+		"conversation so far may be different here. "+own+"Files that Git ignores (such as build output and installed packages) may be missing, and "+
 		"commands you had running in the background have ended. To write to another session, use the from address of a message you get from "+
 		"now on: addresses from before may not exist here. There is nothing to do now: answer \"OK\" and wait for messages.", from, to, cwd, oldCwd)
 }
