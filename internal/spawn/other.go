@@ -771,8 +771,7 @@ func (s *Spawner) ScanOthers(ctx context.Context) {
 		fs, err := l.List(lctx)
 		cancel()
 		if err != nil {
-			s.logf("cannot list the sessions of %s: %v", name, err)
-			continue
+			s.logf("cannot list all sessions of %s: %v", name, err)
 		}
 		open := map[entity.ID]bool{}
 		for _, f := range fs {
@@ -792,7 +791,7 @@ func (s *Spawner) ScanOthers(ctx context.Context) {
 			}
 		}
 		for _, o := range s.others.live(name) {
-			if o.found && !open[o.id] {
+			if o.found && !open[o.id] && err == nil {
 				o.mu.Lock()
 				o.stopped = true
 				s.dropFound(o)

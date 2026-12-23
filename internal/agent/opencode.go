@@ -33,6 +33,7 @@ type openServer struct {
 	PID      int    `json:"pid"`
 	Began    string `json:"began"`
 	URL      string `json:"url"`
+	User     string `json:"-"` // "" for opencode
 	Password string `json:"password"`
 }
 
@@ -47,6 +48,17 @@ func (o *OpenCode) server() (sv openServer, err error) {
 		return sv, fmt.Errorf("%w: opencode serve does not run", ErrGone)
 	}
 	return sv, nil
+}
+
+// of is the server that s runs on.
+func (o *OpenCode) of(s *Session) (openServer, error) {
+	if s.Addr == "" {
+		return o.server()
+	}
+	if !alive(s.PID, s.Began) { // the port may be somebody else's by now
+		return openServer{}, fmt.Errorf("%w: its OpenCode has ended", ErrGone)
+	}
+	return openServer{PID: s.PID, Began: s.Began, URL: s.Addr, User: s.login[0], Password: s.login[1]}, nil
 }
 
 func (o *OpenCode) Version(ctx context.Context) (string, error) { return o.version(ctx) }
@@ -140,7 +152,13 @@ func (sv openServer) call(ctx context.Context, method, path, dir string, in, out
 	if err != nil {
 		return err
 	}
-	req.SetBasicAuth("opencode", sv.Password)
+	if sv.Password != "" {
+		user := sv.User
+		if user == "" {
+			user = "opencode"
+		}
+		req.SetBasicAuth(user, sv.Password)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := openClient.Do(req)
 	if err != nil {
@@ -194,12 +212,16 @@ func (o *OpenCode) Start(ctx context.Context, s *Session, prompt string) error {
 }
 
 func (o *OpenCode) Wake(ctx context.Context, s *Session) error {
+	if s.Addr != "" {
+		_, err := o.of(s)
+		return err
+	}
 	_, err := o.serve(ctx)
 	return err
 }
 
 func (o *OpenCode) Deliver(ctx context.Context, s *Session, m Message) (started bool, err error) {
-	sv, err := o.server()
+	sv, err := o.of(s)
 	if err != nil {
 		return false, err
 	}
@@ -213,6 +235,24 @@ func (o *OpenCode) Deliver(ctx context.Context, s *Session, m Message) (started 
 	if model, _ := o.model(s); model != nil {
 		p["model"] = model
 	}
+	if s.Addr != "" { // without them OpenCode would take its defaults, and leave the plan mode the user is in
+		var now struct {
+			Agent string `json:"agent"`
+			Model struct {
+				ID       string `json:"id"`
+				Provider string `json:"providerID"`
+			} `json:"model"`
+		}
+		if err := sv.call(ctx, "GET", "/session/"+s.ID, s.Cwd, nil, &now); err != nil {
+			return false, err
+		}
+		if now.Agent != "" {
+			p["agent"] = now.Agent
+		}
+		if now.Model.ID != "" {
+			p["model"] = map[string]string{"providerID": now.Model.Provider, "modelID": now.Model.ID}
+		}
+	}
 	switch {
 	case s.Mode == "plan":
 		p["agent"] = "plan"
@@ -224,7 +264,7 @@ func (o *OpenCode) Deliver(ctx context.Context, s *Session, m Message) (started 
 }
 
 func (o *OpenCode) Status(ctx context.Context, s *Session) (st Status, err error) {
-	sv, err := o.server()
+	sv, err := o.of(s)
 	if err != nil {
 		return st, err
 	}
@@ -282,7 +322,7 @@ type openMessage struct {
 }
 
 func (o *OpenCode) messages(ctx context.Context, s *Session) (ms []openMessage, err error) {
-	sv, err := o.server()
+	sv, err := o.of(s)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +393,7 @@ func (o *OpenCode) Turns(ctx context.Context, s *Session) (out []Turn, err error
 
 // Stop ends the turn. The server goes on for other sessions; Close ends it.
 func (o *OpenCode) Stop(ctx context.Context, s *Session) error {
-	sv, err := o.server()
+	sv, err := o.of(s)
 	if err != nil {
 		return nil
 	}
@@ -363,11 +403,18 @@ func (o *OpenCode) Stop(ctx context.Context, s *Session) error {
 }
 
 func (o *OpenCode) Attach(s *Session) (args, env []string) {
-	sv, err := o.server()
+	sv, err := o.of(s)
 	if err != nil {
 		return []string{o.Bin, "--session", s.ID}, nil
 	}
-	return []string{o.Bin, "attach", sv.URL, "--dir", s.Cwd, "--session", s.ID}, []string{"OPENCODE_SERVER_PASSWORD=" + sv.Password}
+	args = []string{o.Bin, "attach", sv.URL, "--dir", s.Cwd, "--session", s.ID}
+	if sv.Password != "" {
+		env = append(env, "OPENCODE_SERVER_PASSWORD="+sv.Password)
+	}
+	if sv.User != "" {
+		env = append(env, "OPENCODE_SERVER_USERNAME="+sv.User)
+	}
+	return args, env
 }
 
 // Caller finds the session with a call of this tool and input in progress. OpenCode does not tell an MCP server which
