@@ -22,7 +22,7 @@ The work is one seam in RSAP, then one adapter per agent. Order: onlybash, Codex
 | message to an idle session | starts a turn | starts a turn | starts a turn | starts a turn |
 | message during a turn | read in the same turn | read in the same turn (`turn/steer`) | read in the same run | **waits until the turn ends** |
 | result | returned to the sender (`"wait":true`) | `turn/completed` and the item events | `session.idle`, then the messages | `agent.completed`, then the history |
-| session the user opened | yes, the daemon gives every session a socket (documented) | **yes**: a second client's turn appeared in the open terminal | only if its server is reachable; not tested | same socket as a created one; not tested with an open terminal |
+| session the user opened | yes, the daemon gives every session a socket (documented) | **yes**: a second client's turn appeared in the open terminal | only if its server is reachable: then yes, seen in the open terminal | same socket as a created one; not tested with an open terminal |
 | who calls an MCP tool | not said | **said**: `thread_id` in `_meta` | not said | not said, and see below |
 
 Other findings:
@@ -95,7 +95,12 @@ Other findings:
 - fdx since 4.0.121 offers MCP tools to its model. Its messages during a turn still wait for the end of the turn.
 - OpenCode 1.19.6 with a new home can use a full CPU and stop answering after its first turn, also without RSAP. Its sessions can
   then still be stopped: RSAP ends the server. It did not happen with a home that had been used before.
-- Not built: sessions opened in Codex's or OpenCode's own terminal, moving, forwarding their credentials to SSH hosts, OpenCode 2.
+- Sessions opened in a terminal: Codex 0.180 runs them on a server of its own with a socket in its home, fdx and onlybash give each a socket.
+  OpenCode listens only with a port; RSAP looks its process up (`/proc`, `lsof` on macOS), and takes the sessions used since it started, because
+  OpenCode does not tell which one the terminal shows.
+- R10: no credentials of these agents are forwarded, not even with `--forward-settings`. That option was given for Claude Code's settings, and hosts
+  that have it must not start to receive other secrets with an upgrade; and a copy of a ChatGPT login may stop working when either side renews it.
+- Not built, on purpose: moving (see below) and OpenCode 2, which is not what npm installs.
 
 ## Work, in order
 

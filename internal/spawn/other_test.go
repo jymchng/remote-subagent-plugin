@@ -220,6 +220,21 @@ func TestSessionOfTheUserIsFound(t *testing.T) {
 	}
 }
 
+// The registry outlives the daemon. A session that its user closed while no daemon ran must not stay in it.
+func TestSessionClosedWhileTheDaemonWasDown(t *testing.T) {
+	w := newOtherWorld(t, "onlybash")
+	for _, a := range []string{"onlybash", "codex"} { // codex is switched off
+		id, _ := entity.MakeID(w.cfg.Machine, agent.Short(a, "gone"))
+		if err := w.reg.Put(entity.Entity{ID: id, Machine: w.cfg.Machine, Role: entity.RoleFG, SessionID: entity.OtherSession(a, "gone"), Status: entity.StatusIdle}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.sp.ScanOthers(context.Background())
+	if l := w.reg.Snapshot().All(); len(l) != 0 {
+		t.Errorf("%+v", l)
+	}
+}
+
 func TestCallerByKey(t *testing.T) {
 	w := newOtherWorld(t, "codex")
 	r := w.start(t, "codex", "one", "SAY hi")

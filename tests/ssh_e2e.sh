@@ -26,7 +26,7 @@ cleanup() {
 }
 sessions() { [ -x "$E/$1/tools/claude" ] && on "$1" claude agents --json --all 2>/dev/null | python3 -c 'import json,sys
 for a in json.load(sys.stdin): print(a.get("id") or a.get("sessionId","")[:8])' 2>/dev/null || true; }
-trap 'cleanup; rm -rf "$E"' EXIT
+trap 'cleanup; pkill -f "^$E/.*(codex|fdx|onlybash|opencode)" || true; rm -rf "$E"' EXIT # sessions of the fakes outlive the daemons
 rm -rf "$E"; mkdir -p "$E"/{a,b,box1,box2}/{state,.claude} "$E"/{bin,ssh}; chmod 700 "$E/ssh"
 (cd "$P" && CGO_ENABLED=0 go build -buildvcs=false -o "$E/bin/rsap" ./cmd/rsap && go build -o "$E/bin/claude" ./internal/spawn/testdata/fakeclaude &&
   go build -o "$E/bin/codex" ./internal/agent/testdata/fakeagent) || fail "build"

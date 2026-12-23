@@ -209,9 +209,15 @@ session that started them work as described here, between machines and on SSH ho
 | `--mode` (default: the one in its own settings) | `plan`, `auto` | `plan`, `auto`, `acceptEdits`, `default`, `dontAsk` | as fdx | `plan` |
 | `--allow-spawn` | yes | yes | no | yes |
 | `--agent` | no | no | no | yes: its own agents |
-| a session you opened yourself can be sent messages | no | yes | yes | no |
+| a session you opened yourself can be sent messages | yes | yes | yes | if started with a port |
 
 - `--model` takes the names that agent uses.
+- Sessions you opened yourself appear in `rsap ls` within about 20 seconds, as `fg`. A message shows in the open terminal and starts a turn there;
+  RSAP does not stop them or pass on what is said in them.
+  - Codex keeps a session on its background server for a while after you close the terminal. Until then it stays listed, and a message to it is
+    answered out of sight, with the permissions it had.
+  - OpenCode can be reached only when it listens: start it with `opencode --port 0`. Its sessions appear after their first message. On a machine
+    with other users also set `OPENCODE_SERVER_PASSWORD` for it, since anyone there can connect to the port; RSAP reads it from that process.
 - RSAP never answers a question for permission, and starts no session with approvals switched off. `rsap ls` and `rsap result` show that
   a session waits; `rsap attach <address>` opens it in your terminal so that you can answer.
 - They get RSAP's tools from the MCP server `rsap mcp --all`, which RSAP adds for its own sessions only; your configuration
@@ -222,7 +228,7 @@ session that started them work as described here, between machines and on SSH ho
 - `rsap spawn` in the shell of such a session is held to the same limits as its tools. onlybash is the exception: RSAP cannot tell
   its shell from yours.
 - `rsap move` moves only sessions of Claude Code. An SSH host uses the login that the agent has there: `--forward-settings`
-  covers only Claude Code.
+  covers only Claude Code, so log in there once.
 - `agents.<name> = "off"` in the settings leaves an agent alone; a path there names the program to use.
 
 ## Messages
