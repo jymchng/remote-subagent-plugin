@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
 	"github.com/jymchng/remote-subagent-plugin/internal/discover"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
@@ -119,7 +121,7 @@ func runChecks(cfg daemon.Config, hookFiles []string, wireToo bool) []doctorChec
 	if up {
 		add(checkMesh()...)
 	}
-	add(checkClaude())
+	add(checkAgents(cfg)...)
 	add(checkPermissions(cfg, up)...)
 	add(checkHookURL(cfg, up))
 	add(checkSessionsDir())
@@ -221,6 +223,42 @@ func checkSSH() []doctorCheck {
 			c.Level, c.Detail, c.Fix = levelWarn, h.Name+": "+r.Error, "`rsap ssh test "+h.Name+"` in a terminal tries again"
 		}
 		out = append(out, c)
+	}
+	return out
+}
+
+// checkAgents looks at Claude Code and the other coding agents. A machine needs at least one.
+func checkAgents(cfg daemon.Config) []doctorCheck {
+	claude := checkClaude()
+	out := []doctorCheck{claude}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for _, i := range agent.Infos {
+		bin := cfg.Agents[i.Name]
+		if bin == "off" {
+			continue
+		}
+		if bin == "" {
+			bin = i.Name
+		}
+		v, err := agent.New(i.Name, agent.Host{Bin: bin, Env: os.Environ()}, "").Version(ctx)
+		c := doctorCheck{Name: i.Name, Level: levelOK, Detail: "version " + v}
+		var known *agent.Error
+		switch {
+		case errors.As(err, &known) && known.Code == "agent_missing" && cfg.Agents[i.Name] == "":
+			continue // not everybody has it
+		case err != nil:
+			c.Level, c.Detail, c.Fix = levelWarn, err.Error(), "correct agents."+i.Name+" in config.toml (\"off\": RSAP leaves "+i.Name+" alone)"
+		default:
+			if err := i.CheckVersion(v); err != nil {
+				c.Level, c.Detail, c.Fix = levelWarn, err.Error(), "install a version that fits; until then --with "+i.Name+" is refused"
+			}
+		}
+		out = append(out, c)
+	}
+	if _, err := exec.LookPath(claudeBin()); err != nil && len(out) > 1 {
+		out[0].Level = levelWarn
+		out[0].Detail += "; sessions of the other coding agents work without it"
 	}
 	return out
 }

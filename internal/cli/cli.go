@@ -110,15 +110,17 @@ func usage(w io.Writer) {
   result <addr> [--turn N] [--json]       what a session answered last
   wait <addr>... [--any] [--timeout D] [--json]   wait until sessions are done, print their answers
   peek <addr> [--json]   what a session is doing: last tool calls, last text
+  attach <addr> [--json]         open a background session of this machine in this terminal
   fetch <addr> [--into REPO] [--branch NAME] [--json]
                    bring a session's work into your Git repository, as branch rsap/<alias>
   cp <addr>:<path> <local> | <local> <addr>:<path>   copy files from or to a session's directory
   move <addr> <machine>|auto [--cwd DIR] [--json]    move an idle session to another machine
   tail [<addr>] [-n N] [--json]  watch messages and spawns as they happen
-  spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR]
-              [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off]
+  spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--with AGENT]
+              [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off]
               [--worktree BASE | --repo DIR [--repo-untracked]] [--json] "<prompt>"|-
-                   start a [LOCAL] background session on this machine
+                   start a [LOCAL] background session on this machine (--with codex, fdx,
+                   onlybash or opencode: of that coding agent)
   stop [--tree] <addr> [--yes] [--json]   stop a background session (asks on a terminal;
                    --tree: and every session below it)
   resume <addr> [message] [--json]   start a stopped background session again

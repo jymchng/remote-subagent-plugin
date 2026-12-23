@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -159,9 +160,11 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "spawned [%s] %s\n", r.Label, r.Alias)
 	fmt.Fprintf(stdout, "  id:      %s\n", r.ID)
 	fmt.Fprintf(stdout, "  label:   %s\n", r.Label)
-	fmt.Fprintf(stdout, "  mode:    %s\n", r.Mode)
-	fmt.Fprintf(stdout, "  model:   %s\n", orPending(r.Model))
-	fmt.Fprintf(stdout, "  agent:   %s\n", orPending(r.Agent))
+	if own := "the one in its settings"; r.With != "" {
+		fmt.Fprintf(stdout, "  with:    %s\n  mode:    %s\n  model:   %s\n", r.With, cmp.Or(r.Mode, own), cmp.Or(r.Model, own))
+	} else {
+		fmt.Fprintf(stdout, "  mode:    %s\n  model:   %s\n  agent:   %s\n", r.Mode, orPending(r.Model), orPending(r.Agent))
+	}
 	fmt.Fprintf(stdout, "  address: %s\n", r.Address)
 	fmt.Fprintf(stdout, "  also:    %s\n", r.AliasAddress)
 	if r.Branch != "" {

@@ -9,6 +9,7 @@ package hook
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -346,7 +347,12 @@ func resultText(kind Kind, r SpawnResult) string {
 	if r.Placement != "" {
 		fmt.Fprintf(&b, "  placed: %s\n", r.Placement)
 	}
-	fmt.Fprintf(&b, "  alias: %s\n  id: %s\n  model: %s\n  agent: %s\n", r.Alias, r.ID, orPending(r.Model), orPending(r.Agent))
+	fmt.Fprintf(&b, "  alias: %s\n  id: %s\n", r.Alias, r.ID)
+	if r.With != "" { // it has no transcript that says more later
+		fmt.Fprintf(&b, "  coding agent: %s\n  model: %s\n", r.With, cmp.Or(r.Model, "the default of its settings"))
+	} else {
+		fmt.Fprintf(&b, "  model: %s\n  agent: %s\n", orPending(r.Model), orPending(r.Agent))
+	}
 	if r.Status != "" {
 		fmt.Fprintf(&b, "  state: %s\n", r.Status)
 	}

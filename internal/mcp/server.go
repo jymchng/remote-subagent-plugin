@@ -101,7 +101,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 					ID json.RawMessage `json:"requestId"`
 				}
 				_ = json.Unmarshal(q.Params, &p)
-				s.cancel(p.ID)
+				s.cancel(p.ID, nil)
 			}
 			continue
 		}
@@ -122,7 +122,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			defer s.cancel(q.ID)
+			defer stop()
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
@@ -130,7 +130,8 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 				return
 			}
 			text, data, err := t.Run(cctx, args)
-			if cctx.Err() != nil {
+			// Before the reply: a client may use the ID again as soon as it has the answer, and this must not end that call.
+			if !s.cancel(q.ID, cctx) {
 				return // nobody waits for it
 			}
 			res := callResult{Content: []content{{"text", text}}, Structured: data}
@@ -146,13 +147,17 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	return nil
 }
 
-func (s *Server) cancel(id json.RawMessage) {
+// cancel ends the call id. With ctx, the context of a call that has come to its end, it does nothing if that is over.
+func (s *Server) cancel(id json.RawMessage, ctx context.Context) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if stop := s.live[string(id)]; stop != nil {
-		stop()
-		delete(s.live, string(id))
+	stop := s.live[string(id)]
+	if stop == nil || (ctx != nil && ctx.Err() != nil) {
+		return false
 	}
+	stop()
+	delete(s.live, string(id))
+	return true
 }
 
 func (s *Server) find(params json.RawMessage) (t Tool, args json.RawMessage, msg string) {

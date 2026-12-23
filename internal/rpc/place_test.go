@@ -159,3 +159,22 @@ func TestPlaceIsPure(t *testing.T) {
 		t.Fatalf("Place reordered its input: %v", cands)
 	}
 }
+
+// A session of another coding agent goes only where that agent is; Claude Code is not needed there.
+func TestPlaceOtherAgents(t *testing.T) {
+	bare := live("bare", 4, 50, 1, 5)
+	bare.HasClaude, bare.Agents = false, []string{"codex"}
+	big := live("big", 64, 500, 0, 0)
+	got, _, err := Place([]Candidate{big, bare}, PlaceRequest{Now: t0, With: "codex"})
+	if err != nil || got.Machine != "bare" {
+		t.Errorf("%v %v", got.Machine, err)
+	}
+	for _, prefer := range []string{"", "big"} {
+		if _, _, err := Place([]Candidate{big}, PlaceRequest{Now: t0, With: "codex", Prefer: prefer}); code(err) != CodeNoMachineFits || !strings.Contains(err.Error(), "codex") {
+			t.Errorf("%q: %v", prefer, err)
+		}
+	}
+	if _, _, err := Place([]Candidate{bare}, PlaceRequest{Now: t0}); code(err) != CodeNoMachineFits {
+		t.Errorf("Claude Code placed where it is not installed: %v", err)
+	}
+}
