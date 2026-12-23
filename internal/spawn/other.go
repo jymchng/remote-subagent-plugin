@@ -421,6 +421,11 @@ func (s *Spawner) resultOther(ctx context.Context, o *other, turn, after int, wa
 func (o *other) result(turn, after int) (r TurnResult, rest bool, err error) {
 	done := finished(o.turns)
 	open := len(o.turns) > done || o.st.Busy && !o.stopped
+	if open && done > 0 && len(o.turns) == done && !o.pending() {
+		// An agent can list a turn as ended a moment before it says that it is idle. Whoever waits for "the turn after those
+		// that have ended" must not take it for one of them.
+		done--
+	}
 	say := func(n int) {
 		if n > 0 && n <= done {
 			if r.State, r.Text = TurnDone, o.turns[n-1].Text; o.turns[n-1].Failed {

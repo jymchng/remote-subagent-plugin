@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 )
@@ -200,5 +201,18 @@ func TestCallerByKey(t *testing.T) {
 		if id, err := w.sp.CallerByKey(context.Background(), k, "x", nil); err == nil {
 			t.Errorf("key %q is taken for %s", k, id)
 		}
+	}
+}
+
+// onlybash lists a turn as ended a moment before its socket says idle. `rsap send --wait` then waited for one more turn.
+func TestTurnThatIsAboutToEnd(t *testing.T) {
+	o := &other{turns: []agent.Turn{{Done: true, Text: "old"}, {Done: true, Text: "new"}}, st: agent.Status{Busy: true}}
+	r, rest, err := o.result(0, 1)
+	if err != nil || rest || r.State != TurnWorking || r.Turns != 1 {
+		t.Fatalf("%+v %v %v", r, rest, err)
+	}
+	o.st.Busy = false
+	if r, rest, _ = o.result(0, r.Turns); !rest || r.State != TurnDone || r.Text != "new" || r.Turns != 2 {
+		t.Fatalf("%+v %v", r, rest)
 	}
 }

@@ -142,8 +142,8 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
 
 ## Known limits
 
-- Sessions of Codex, fdx, onlybash and OpenCode were tested with the real programs on one Linux machine and with a canned model,
-  between machines only with stand-ins for them.
+- Sessions of Codex, fdx, onlybash and OpenCode were tested with the real programs, but between two daemons on one Linux machine and with
+  canned model answers, not on separate machines or with a real model.
 - Linux (amd64, arm64). On macOS the install, daemon and uninstall are tested in CI, sessions across machines
   are not; Windows is not supported.
 - Every machine links to every other, which suits a handful of machines. Messages, registry updates and spawn/stop

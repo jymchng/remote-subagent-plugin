@@ -120,8 +120,8 @@ their own, not as the base.
 
 ## Not tested
 
-macOS; OpenCode V2; long queues; the real programs between two machines (the fakes are tested there); the finished build with a real model
-(the gateway had no quota left: a canned model answered instead).
+macOS; OpenCode V2; long queues; separate machines (two daemons on one machine were used); the finished build with a real model (the gateway had no
+quota left: a canned model answered instead).
 
 For Codex the gateway needed a shim that drops three optional fields (`text`, `prompt_cache_key`, `service_tier`).
 
