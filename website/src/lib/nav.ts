@@ -10,10 +10,10 @@ export const nextSteps = [
     external: false,
   },
   {
-    title: "The recorded run",
-    body: "Five terminal captures from two hosts: spawning, session lists, mesh state and a remote write.",
-    href: "/#evidence",
-    label: "Evidence",
+    title: "The recorded runs",
+    body: "Real terminals, played back: a machine joins, sessions start on three machines, answer messages and move.",
+    href: "/#recordings",
+    label: "Recordings",
     external: false,
   },
   {
@@ -25,7 +25,7 @@ export const nextSteps = [
   },
   {
     title: "Known limits",
-    body: "What was not tested, which performance targets were missed, and why messaging has no recording yet.",
+    body: "What was not tested, which performance targets were missed, and what no recording shows.",
     href: "/#limits",
     label: "Limits",
     external: false,

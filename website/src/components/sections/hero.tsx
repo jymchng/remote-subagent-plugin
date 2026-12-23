@@ -86,7 +86,7 @@ export function Hero() {
               <ArrowRight className="size-4" aria-hidden="true" />
             </a>
             <a
-              href="#evidence"
+              href="#recordings"
               className="inline-flex h-10 items-center gap-2 rounded-md border border-border bg-secondary/40 px-4 text-sm font-medium text-foreground transition-colors duration-200 hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               See the recorded run

@@ -108,6 +108,15 @@ answer messages (2.3.0).
 | a session on beta builds the FastAPI URL shortener and reports by message | ![](evidences/10-remote-session-builds-the-url-shortener.png) |
 | on beta, `pytest --cov` run by the tester, not the model: 3 passed, 95% | ![](evidences/11-beta-pytest-coverage-and-mesh.png) |
 
+A second run, 2.10.2 on two hosts linked by SSH alone (played as recordings on [the website](https://rsap.cc-plugins.uvwx.ai/#recordings)):
+
+| what | terminal |
+|---|---|
+| a fifth machine's view of the mesh, after joining over SSH | ![](evidences/12-a-fifth-machine-joins-over-ssh.png) |
+| one prompt starts sessions on three machines | ![](evidences/13-one-prompt-three-machines.png) |
+| Claude asks two sessions with `SendMessage` and gets both answers | ![](evidences/14-ask-two-sessions-get-two-answers.png) |
+| a session moves to another machine and still knows the code word | ![](evidences/15-a-session-moves-and-remembers.png) |
+
 > Before the 2.3.0 fix, a session's reply to a message was sometimes refused by Claude Code's auto-mode check (the
 > request was carried out, the answer never sent); rows 9 to 11 show the fixed behaviour.
 > The install, a second run and `rsap uninstall` are also checked on clean Linux and macOS machines after every
@@ -128,7 +137,7 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
 - Linux (amd64, arm64). On macOS the install, daemon and uninstall are tested in CI, sessions across machines
   are not; Windows is not supported.
 - Every machine links to every other, which suits a handful of machines. Messages, registry updates and spawn/stop
-  calls can go through up to two other machines when there is no direct link. Any mesh member is trusted.
+  calls can go through up to two other machines when there is no direct link, messages between hosts reached by SSH through up to three. Any mesh member is trusted.
 - Performance, measured on a 4-vCPU Codespace: about 10,000 msg/s across 5 machines (target 100,000), p99 latency 41 ms at
   light load (target 10 ms over RTT), and 2.9% CPU for an idle daemon with 10,000 sessions (target 1%). 25 machines have
   been shown, not 50. Details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
@@ -136,7 +145,7 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
   days; later versions renew after 60 while the founder (the machine that made the mesh) is reachable.
 - Claude Code drops cross-session messages sent faster than about one per second, so RSAP writes to a session at most
   every 1.2 s and merges what arrives in between into one message (`delivery.interval`).
-- Tested with Claude Code 2.1.332 to 2.1.356; `rsap doctor` warns outside that range. Nested spawning across two machines has
+- Tested with Claude Code 2.1.332 to 2.1.357; `rsap doctor` warns outside that range. Nested spawning across two machines has
   been tested only with a stand-in for Claude Code.
 - No independent security review yet; the threat review in [prds/WAVE4-security.md](prds/WAVE4-security.md) was done
   by the project's own agents.

@@ -9,10 +9,10 @@ import (
 // recorded fixtures cover 2.1.332 to 2.1.339 and 2.1.352, whose session files the golden test
 // parses. 2.1.352 also ran the Wave 5 two-machine run end to end, and `rsap doctor --wire` passed
 // against 2.1.351 session files. 2.1.356 ran the hand-off, fetch, move and MCP runs of PRD-25 and
-// PRD-28 on two machines. Outside the range the scanner warns and carries on.
+// PRD-28 on two machines, 2.1.357 all live suites and a run on five machines. Outside the range the scanner warns and carries on.
 const (
 	TestedMin = "2.1.332"
-	TestedMax = "2.1.356"
+	TestedMax = "2.1.357"
 )
 
 // parseVersion extracts major.minor.patch from strings such as "2.1.336" or
