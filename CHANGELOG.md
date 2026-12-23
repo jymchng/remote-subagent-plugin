@@ -8,7 +8,7 @@ All notable changes to RSAP are recorded here. Format:
 ## [2.11.0] - 2026-12-23
 
 Sessions of other coding agents: Codex, fdx, onlybash and OpenCode (PRD-37). Upgrade every machine of the mesh: older ones cannot
-start such sessions, and cannot check the record of one that reaches them through a third machine.
+start such sessions and take those of others for sessions of Claude Code.
 
 ### Added
 - `rsap spawn local|remote --with codex|fdx|onlybash|opencode` starts a session of that agent. In Claude Code the types are
