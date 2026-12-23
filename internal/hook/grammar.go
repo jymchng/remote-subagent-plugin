@@ -80,6 +80,7 @@ type Call struct {
 	Model      string // "" = the machine default
 	Mode       string // Claude permission mode
 	Agent      string
+	With       string // the coding agent, from the subagent type
 	Cwd        string // "" = the caller's cwd
 	Wait       time.Duration
 	MinRAM     int64 // bytes
@@ -124,7 +125,7 @@ var (
 
 // ParseCall parses one Agent call of the given kind.
 func ParseCall(kind Kind, in ToolInput, o ParseOptions) (Call, error) {
-	c := Call{Kind: kind, Background: in.RunInBackground}
+	c := Call{Kind: kind, With: AgentOf(in.SubagentType), Background: in.RunInBackground}
 	flags := map[string]string{}
 	var multi = map[string][]string{} // tag and exclude accumulate
 	set := func(k, v string) {
@@ -235,8 +236,11 @@ func ParseCall(kind Kind, in ToolInput, o ParseOptions) (Call, error) {
 	}
 	if mode == "" {
 		mode = DefaultMode(o.PermissionMode)
+		if c.With != "" && mode != "plan" {
+			mode = "" // the one in the agent's own settings
+		}
 	}
-	if !modeRe.MatchString(mode) {
+	if mode != "" && !modeRe.MatchString(mode) {
 		return Call{}, errf(CodeBadValue, "--mode %q is not a permission mode (for example auto, acceptEdits, plan, default)", mode)
 	}
 	c.Mode = mode

@@ -63,18 +63,19 @@ func (c Client) run(ctx context.Context, remote string, opts ...string) (net.Con
 
 // Probe is what the script found (P35-R4).
 type Probe struct {
-	OS            string `json:"os"` // as Go names them
-	Arch          string `json:"arch"`
-	Base          string `json:"base"`   // the directory guests live in
-	Claude        string `json:"claude"` // absolute path, "" when there is none
-	ClaudeVersion string `json:"claude_version"`
-	Path          string `json:"-"`     // the PATH of a login shell
-	Login         string `json:"login"` // is Claude Code logged in: yes, no or unknown
-	DiskFree      int64  `json:"disk_free_bytes"`
-	RAMFree       int64  `json:"ram_free_bytes"` // 0 = unknown
-	Guest         string `json:"guest"`          // none, stopped or running
-	Exec          string `json:"-"`              // "ok", else why files there cannot be run
-	Have          bool   `json:"-"`              // the binary asked for is there
+	OS            string   `json:"os"` // as Go names them
+	Arch          string   `json:"arch"`
+	Base          string   `json:"base"`   // the directory guests live in
+	Claude        string   `json:"claude"` // absolute path, "" when there is none
+	ClaudeVersion string   `json:"claude_version"`
+	Agents        []string `json:"agents,omitempty"` // other coding agents there (PRD-37)
+	Path          string   `json:"-"`                // the PATH of a login shell
+	Login         string   `json:"login"`            // is Claude Code logged in: yes, no or unknown
+	DiskFree      int64    `json:"disk_free_bytes"`
+	RAMFree       int64    `json:"ram_free_bytes"` // 0 = unknown
+	Guest         string   `json:"guest"`          // none, stopped or running
+	Exec          string   `json:"-"`              // "ok", else why files there cannot be run
+	Have          bool     `json:"-"`              // the binary asked for is there
 }
 
 // Session is the script running on a host, after its probe.
@@ -130,7 +131,7 @@ func (c Client) Open(ctx context.Context, sha string) (*Session, error) {
 	s.ready = true
 	kib := func(k string) int64 { n, _ := strconv.ParseInt(kv[k], 10, 64); return n << 10 }
 	s.Probe = Probe{OS: strings.ToLower(kv["os"]), Arch: goArch(kv["arch"]), Base: kv["base"], Claude: kv["claude"],
-		ClaudeVersion: kv["version"], Path: kv["path"], Login: kv["login"], DiskFree: kib("disk"), RAMFree: kib("ram"),
+		ClaudeVersion: kv["version"], Agents: strings.Fields(kv["agents"]), Path: kv["path"], Login: kv["login"], DiskFree: kib("disk"), RAMFree: kib("ram"),
 		Guest: kv["guest"], Exec: kv["exec"], Have: kv["have"] == "yes"}
 	if c.Host.ClaudePath != "" {
 		s.Probe.Claude = c.Host.ClaudePath
@@ -208,8 +209,8 @@ func (s *Session) Check() error {
 		return Errorf(CodeNoExec, "%s: %s. Choose another directory with --guest-dir of `rsap ssh add`", h.Name, why)
 	case !pathRE.MatchString(p.Base):
 		return Errorf(CodeBootstrap, "%s: the path of the home directory has characters RSAP does not put into a command. Choose a directory with --guest-dir", h.Name)
-	case p.Claude == "":
-		return Errorf(CodeClaude, "%s has no Claude Code: install it there, or name it with --claude-path of `rsap ssh add`", h.Name)
+	case p.Claude == "" && len(p.Agents) == 0:
+		return Errorf(CodeClaude, "%s has no Claude Code (nor codex, fdx, onlybash or opencode): install it there, or name it with --claude-path of `rsap ssh add`", h.Name)
 	}
 	return nil
 }

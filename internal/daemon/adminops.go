@@ -47,6 +47,8 @@ type MachineRow struct {
 	SSH       string   `json:"ssh,omitempty"` // an SSH host (PRD-35): warm, or cold when no guest runs there
 	Via       string   `json:"via,omitempty"` // the machine whose SSH host it is, when that is another one
 
+	Agents []inventory.Agent `json:"agents,omitempty"` // coding agents other than Claude Code that it can run
+
 	CPUs          float64                 `json:"cpus,omitempty"`
 	CPUUtilPct    float64                 `json:"cpu_util_pct,omitempty"`
 	Load5         float64                 `json:"load5,omitempty"`
@@ -83,6 +85,7 @@ func (d *Daemon) machines() MachinesReply {
 			row.Known = true
 			row.CPUs, row.CPUUtilPct, row.Load5, row.Load15 = rec.EffectiveCPUs(), rec.CPUUtilPct, rec.Load5, rec.Load15
 			row.OS, row.Arch, row.ClaudeVersion, row.UptimeSec = rec.OS, rec.Arch, rec.ClaudeVersion, rec.UptimeSec
+			row.Agents = rec.Agents
 			row.RTTMs = float64(rec.RTTUs) / 1000
 			if rec.SampledAt > 0 {
 				row.SampleAgeSec = now.Sub(time.UnixMilli(rec.SampledAt)).Seconds()
@@ -122,6 +125,8 @@ type ResolveReply struct {
 	Status  string `json:"status,omitempty"`
 	Address string `json:"address,omitempty"` // the uds: address a session on this machine writes to
 	Local   bool   `json:"local,omitempty"`   // the session runs on this machine
+	Cwd     string `json:"cwd,omitempty"`
+	With    string `json:"with,omitempty"` // the coding agent, when it is not Claude Code
 }
 
 func (d *Daemon) resolveOp(addr string) ResolveReply {
@@ -147,6 +152,7 @@ func (d *Daemon) resolveOp(addr string) ResolveReply {
 	r.Kind, r.ID, r.Alias, r.Machine = "session", string(e.ID), e.Alias, e.Machine
 	r.Label, r.Role, r.Status = string(e.Label), string(e.Role), string(e.Status)
 	r.Address, r.Local = "uds:"+d.Peers.SocketFor(*e), e.Machine == "" || e.Machine == d.cfg.Machine
+	r.Cwd, r.With = e.Cwd, e.With()
 	return r
 }
 

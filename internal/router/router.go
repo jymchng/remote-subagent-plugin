@@ -34,6 +34,7 @@ package router
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,7 +94,10 @@ type Result struct {
 type Envelope struct {
 	// As sends in the name of a session of this machine, for what RSAP passes on about it. There is no receipt: the
 	// session did not send it, and must not be told when it is dropped.
-	As      entity.ID
+	As entity.ID
+	// Local is the session of this machine that sends the message, when the daemon has established it by other means than
+	// the line's from (a call of the MCP server by another coding agent). Unlike As, it is told what becomes of it.
+	Local   entity.ID
 	Hops    int    // router hops already crossed
 	TraceID string // rsap_trace_id; generated when empty
 	// Sender, when set, names the sending entity directly (a line that came from another
@@ -125,6 +129,9 @@ type Config struct {
 	Machine       string
 	PeerSocketFor func(e entity.Entity) string // peer socket that stands for e on this machine; "" falls back to e.Socket
 	Waker         Waker                        // nil: stopped recipients are unreachable
+	// Other hands a line to a session of another coding agent, which has no messaging socket (PRD-37). An error that is
+	// os.ErrNotExist means that it does not run.
+	Other func(ctx context.Context, id entity.ID, line []byte) error
 
 	DeliverTimeout time.Duration // 5s: dial + write into a session socket
 	SendTimeout    time.Duration // 2s: how long a full shard queue may hold the sender before busy
@@ -457,11 +464,11 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	var detail string
 	if env.Control {
 		sender = entity.Entity{ID: entity.ID(r.cfg.Machine + "/@rsap"), Machine: r.cfg.Machine, Alias: "rsap", Role: entity.RoleExt, Socket: r.cfg.ControlSocket}
-	} else if env.As != "" {
-		if e, ok := r.cfg.Registry.Get(env.As); ok {
+	} else if as := cmp.Or(env.As, env.Local); as != "" {
+		if e, ok := r.cfg.Registry.Get(as); ok {
 			sender = *e
 		} else {
-			code, detail = Malformed, "no session "+string(env.As)
+			code, detail = Malformed, "no session "+string(as)
 		}
 	} else if env.Sender != "" {
 		if e, ok := r.cfg.Registry.Get(env.Sender); ok {
@@ -1129,11 +1136,11 @@ func (s *shard) deliver(j *job) bool {
 	if cur.Status == entity.StatusStopped {
 		return false
 	}
-	if cur.Socket == "" {
+	if cur.Socket == "" && cur.With() == "" {
 		j.finish(Unreachable, "entity has no messaging socket")
 		return true
 	}
-	err := r.write(cur.Socket, j.wire)
+	err := r.write(*cur, j.wire)
 	switch {
 	case err == nil:
 		j.finish(Delivered, "")
@@ -1145,7 +1152,11 @@ func (s *shard) deliver(j *job) bool {
 	return true
 }
 
-func (r *Router) write(socket string, wire []byte) error {
+func (r *Router) write(to entity.Entity, wire []byte) error {
+	if to.With() != "" && r.cfg.Other != nil {
+		return r.cfg.Other(r.ctx, to.ID, wire)
+	}
+	socket := to.Socket
 	var c net.Conn
 	var err error
 	if r.cfg.Dial != nil {
@@ -1268,7 +1279,7 @@ func (s *shard) deliverRetry(j *job) error {
 		if !ok {
 			return errors.New("entity removed")
 		}
-		err := s.r.write(cur.Socket, j.wire)
+		err := s.r.write(*cur, j.wire)
 		if err == nil || !isGone(err) || time.Now().After(deadline) {
 			return err
 		}

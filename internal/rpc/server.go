@@ -203,7 +203,7 @@ func (s *Server) handleSpawn(ctx context.Context, body []byte) ([]byte, error) {
 	}
 	res, err := s.cfg.Spawner.Spawn(ctx, spawn.Request{
 		Label: entity.LabelRemote, Alias: alias, Prompt: req.Prompt, Model: req.Model,
-		Mode: req.Mode, Agent: req.Agent, Cwd: cwd, Parent: req.Parent, Wait: wait, Tree: tree, Worktree: req.Worktree,
+		Mode: req.Mode, Agent: req.Agent, Cwd: cwd, Parent: req.Parent, Wait: wait, Tree: tree, Worktree: req.Worktree, With: req.With,
 	})
 	if err != nil {
 		return nil, fromSpawn(err)

@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
+	"github.com/jymchng/remote-subagent-plugin/internal/config"
 	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
@@ -108,15 +110,17 @@ func usage(w io.Writer) {
   result <addr> [--turn N] [--json]       what a session answered last
   wait <addr>... [--any] [--timeout D] [--json]   wait until sessions are done, print their answers
   peek <addr> [--json]   what a session is doing: last tool calls, last text
+  attach <addr> [--json]         open a background session of this machine in this terminal
   fetch <addr> [--into REPO] [--branch NAME] [--json]
                    bring a session's work into your Git repository, as branch rsap/<alias>
   cp <addr>:<path> <local> | <local> <addr>:<path>   copy files from or to a session's directory
   move <addr> <machine>|auto [--cwd DIR] [--json]    move an idle session to another machine
   tail [<addr>] [-n N] [--json]  watch messages and spawns as they happen
-  spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR]
-              [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off]
+  spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--with AGENT]
+              [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off]
               [--worktree BASE | --repo DIR [--repo-untracked]] [--json] "<prompt>"|-
-                   start a [LOCAL] background session on this machine
+                   start a [LOCAL] background session on this machine (--with codex, fdx,
+                   onlybash or opencode: of that coding agent)
   stop [--tree] <addr> [--yes] [--json]   stop a background session (asks on a terminal;
                    --tree: and every session below it)
   resume <addr> [message] [--json]   start a stopped background session again
@@ -200,6 +204,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdAlias(rest, stdout, stderr)
 	case "resolve":
 		return cmdResolve(rest, stdout, stderr)
+	case "attach":
+		return cmdAttach(rest, stdout, stderr)
 	case "result":
 		return cmdResult(rest, stdout, stderr)
 	case "wait":
@@ -270,6 +276,7 @@ func daemonConfig() daemon.Config {
 	return daemon.Config{
 		Machine: MachineName(), Home: Home(),
 		ClaudeBin: s.String("claude.bin"), ClaudeHome: s.String("claude.home"),
+		Agents: agentPrograms(s), AgentMCP: agentMCP(),
 		SettingsFile: settingsFile(),
 		HookAddr:     s.String("hook.addr"),
 		Tags:         s.List("machine.tags"),
@@ -279,6 +286,24 @@ func daemonConfig() daemon.Config {
 		AllowAdhoc: s.Bool("ssh.allow_adhoc"), GuestIdleExit: s.Duration("ssh.guest_idle_exit"), FetchBinary: fetchBinary,
 		Settings: s,
 	}
+}
+
+// agentPrograms are the settings of section agents.
+func agentPrograms(s *config.Settings) map[string]string {
+	m := map[string]string{}
+	for _, i := range agent.Infos {
+		m[i.Name] = s.String("agents." + i.Name)
+	}
+	return m
+}
+
+// agentMCP is the MCP server that RSAP gives to the sessions it starts with other agents.
+func agentMCP() []string {
+	bin, err := os.Executable()
+	if err != nil {
+		bin = "rsap"
+	}
+	return []string{bin, "mcp", "--all"}
 }
 
 // settingsFile is ~/.rsap/claude-settings.json when it exists (the gateway environment
@@ -568,7 +593,7 @@ func cmdLs(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, e := range r.Entities {
 		e.ID = strings.Repeat("  ", depth[e.ID]) + e.ID
-		fmt.Fprintf(stdout, "%-20s %-24s %-3s %-8s %-8s %s\n", e.ID, e.Alias, e.Role, e.Status, e.Label, e.Address)
+		fmt.Fprintf(stdout, "%-20s %-24s %-3s %-8s %-8s %s\n", e.ID, e.Alias, e.Role, e.Status, e.Label, strings.TrimSpace(e.Address+"  "+e.With))
 	}
 	return ExitOK
 }

@@ -13,9 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 	"github.com/jymchng/remote-subagent-plugin/internal/sshhost"
 )
@@ -84,6 +86,7 @@ type Listed struct {
 	Parent  string `json:"parent,omitempty"` // the session that started it
 	Root    string `json:"root,omitempty"`   // the top of its spawn tree (PRD-29)
 	Depth   int    `json:"depth,omitempty"`
+	With    string `json:"with,omitempty"` // the coding agent, when it is not Claude Code
 }
 
 type ListReply struct {
@@ -120,15 +123,21 @@ type adminRequest struct {
 	// CallerSession is CLAUDE_CODE_SESSION_ID of the shell `rsap spawn` ran in: a session that uses the command is held
 	// to the same limits as one that calls the Agent tool (PRD-29).
 	CallerSession string `json:"caller_session"`
-	AllowSpawn    int    `json:"allow_spawn"`
-	Notify        string `json:"notify"`
-	Worktree      string `json:"worktree"`
-	Repo          string `json:"repo"`           // spawn: the repository to hand over; fetch: the one to fetch into
-	RepoUntracked bool   `json:"repo_untracked"` // spawn
-	Branch        string `json:"branch"`         // fetch
-	Path          string `json:"path"`           // cp: in the session's directory
-	Local         string `json:"local"`          // cp: on this machine, absolute
-	Upload        bool   `json:"upload"`         // cp: from Local to Path
+	// CallerID is a session of this machine that rsap mcp has identified (whoami): the message or spawn is its own. Tool
+	// and Input tell whoami which call of a shared MCP server it is about.
+	CallerID      string          `json:"caller_id"`
+	Tool          string          `json:"tool"`
+	Input         json.RawMessage `json:"input"`
+	AllowSpawn    int             `json:"allow_spawn"`
+	With          string          `json:"with"` // spawn: the coding agent, "" for Claude Code
+	Notify        string          `json:"notify"`
+	Worktree      string          `json:"worktree"`
+	Repo          string          `json:"repo"`           // spawn: the repository to hand over; fetch: the one to fetch into
+	RepoUntracked bool            `json:"repo_untracked"` // spawn
+	Branch        string          `json:"branch"`         // fetch
+	Path          string          `json:"path"`           // cp: in the session's directory
+	Local         string          `json:"local"`          // cp: on this machine, absolute
+	Upload        bool            `json:"upload"`         // cp: from Local to Path
 
 	// result, wait
 	Addrs []string `json:"addrs"`
@@ -193,7 +202,11 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 	case "ls":
 		reply(c, d.list())
 	case "send":
-		reply(c, d.send(ctx, req.To, req.Text))
+		if req.CallerID != "" {
+			reply(c, d.sendAs(ctx, entity.ID(req.CallerID), req.To, req.Text))
+		} else {
+			reply(c, d.send(ctx, req.To, req.Text))
+		}
 	case "spawn":
 		reply(c, d.spawnLocal(ctx, req))
 	case "ssh":
@@ -213,12 +226,9 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 	case "resolve":
 		reply(c, d.resolveOp(req.To))
 	case "whoami":
-		e, ok := d.sessionByClaudeID(req.CallerSession)
-		if !ok {
-			reply(c, ResolveReply{OpError: opErr("caller_unknown", "RSAP has no record of this session yet; try again in a few seconds")})
-			return
-		}
-		reply(c, d.resolveOp(string(e.ID)))
+		reply(c, d.callerOp(ctx, req))
+	case "attach":
+		reply(c, d.attachOp(req.To))
 	case "alias":
 		reply(c, d.aliasOp(ctx, req))
 	case "resume":
@@ -329,7 +339,7 @@ func (d *Daemon) list() ListReply {
 		out.Entities = append(out.Entities, Listed{
 			ID: string(e.ID), Alias: e.Alias, Role: string(e.Role), Label: string(e.Label),
 			Status: string(e.Status), Address: "uds:" + d.Peers.SocketFor(*e),
-			Parent: now(e.Parent), Root: now(e.TreeRoot()), Depth: e.TreeDepth(),
+			Parent: now(e.Parent), Root: now(e.TreeRoot()), Depth: e.TreeDepth(), With: e.With(),
 		})
 	}
 	return out
@@ -347,9 +357,27 @@ func (d *Daemon) send(ctx context.Context, addr, text string) SendReply {
 		return SendReply{Result: "unknown_destination", Error: fmt.Sprintf("no session matches %q (see `rsap ls`)", addr)}
 	}
 	from := "uds:" + filepath.Join(d.cfg.Home, "cli.sock")
-	body := messageLine("", from, "rsap", text+shellNote)
+	return d.deliverLine(ctx, dest, messageLine("", from, "rsap", text+shellNote), router.Envelope{})
+}
+
+// sendAs delivers a message of a session of this machine that is known by other means than its socket.
+func (d *Daemon) sendAs(ctx context.Context, from entity.ID, addr, text string) SendReply {
+	dest, ok := d.resolve(addr)
+	if !ok {
+		return SendReply{Result: "unknown_destination", Error: fmt.Sprintf("no session matches %q (see mesh_sessions)", addr)}
+	}
+	e, ok := d.Registry.Get(from)
+	if !ok || e.Machine != d.cfg.Machine {
+		return SendReply{Result: "caller_unknown", Error: fmt.Sprintf("no session %s on this machine", from)}
+	}
+	// The router names the sender itself; what the line says does not count.
+	line := messageLine("", "uds:"+d.Peers.SocketFor(*e), firstNonEmpty(e.Alias, string(e.ID)), text)
+	return d.deliverLine(ctx, dest, line, router.Envelope{Local: from})
+}
+
+func (d *Daemon) deliverLine(ctx context.Context, dest string, body []byte, env router.Envelope) SendReply {
 	t0 := time.Now()
-	res := d.Router.Handle(ctx, dest, body)
+	res := d.Router.HandleEnv(ctx, dest, body, env)
 	d.observeLine(t0, dest, body, res)
 	var r struct {
 		Result string `json:"result"`
@@ -358,6 +386,10 @@ func (d *Daemon) send(ctx context.Context, addr, text string) SendReply {
 	}
 	_ = json.Unmarshal(res, &r)
 	return SendReply{Result: r.Result, MsgID: r.MsgID, Detail: r.Detail}
+}
+
+func escapeAttr(s string) string {
+	return strings.ReplaceAll(escapeBody(strings.Join(strings.Fields(s), " ")), `"`, "&quot;")
 }
 
 func escapeBody(s string) string {
@@ -408,6 +440,7 @@ type SpawnReply struct {
 	Machine      string `json:"machine,omitempty"`
 	Model        string `json:"model,omitempty"` // read back from the transcript; "" while pending
 	Agent        string `json:"agent,omitempty"`
+	With         string `json:"with,omitempty"` // the coding agent, when it is not Claude Code
 	Mode         string `json:"mode,omitempty"`
 	Status       string `json:"status,omitempty"`
 	Address      string `json:"address,omitempty"`       // "uds:<peer socket>"
@@ -458,11 +491,14 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 	if req.Worktree != "" && req.Cwd == "" {
 		return fail(string(spawn.CodeBadRequest), "--worktree needs --cwd, a Git repository on the machine of the session")
 	}
-	if req.Repo != "" && (req.Cwd != "" || req.Worktree != "" || !filepath.IsAbs(req.Repo)) {
+	if req.Repo != "" && (req.Cwd != "" || req.Worktree != "" || !filepath.IsAbs(req.Repo) && req.CallerID == "") {
 		return fail(string(spawn.CodeBadRequest), "--repo is an absolute path and cannot go with --cwd or --worktree: it gives the session a directory of its own")
 	}
 	mode := req.Mode
-	if mode == "" {
+	if req.With == agent.Claude {
+		req.With = ""
+	}
+	if mode == "" && req.With == "" {
 		mode = "auto"
 	}
 	kind, machine := hook.KindLocal, ""
@@ -473,16 +509,35 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		}
 	}
 	var parent entity.ID
-	if req.CallerSession != "" {
+	if strings.HasPrefix(req.CallerSession, keyPrefix) { // the shell of a session of another agent
+		r := d.callerOp(ctx, req)
+		if r.Code != "" {
+			return fail(r.Code, "%s. A session starts others with the tool session_spawn", r.Error)
+		}
+		parent = entity.ID(r.ID)
+	} else if req.CallerSession != "" {
 		if e, ok := d.sessionByClaudeID(req.CallerSession); ok {
 			parent = e.ID
 		}
 	}
+	callerCwd := ""
+	if req.CallerID != "" {
+		e, ok := d.Registry.Get(entity.ID(req.CallerID))
+		if !ok {
+			return fail("caller_unknown", "no session %s", req.CallerID)
+		}
+		parent, callerCwd = e.ID, e.Cwd
+		if req.Repo != "" && !filepath.IsAbs(req.Repo) {
+			req.Repo = filepath.Join(e.Cwd, req.Repo)
+		}
+		req.Prompt += hook.Note(firstNonEmpty(e.Alias, string(e.ID)), req.Notify != hook.NotifyOff, req.With)
+	}
 	res, err := spawnerAdapter{d}.Spawn(ctx, hook.SpawnRequest{
+		With: req.With, CallerCwd: callerCwd,
 		Parent: parent, AllowSpawn: req.AllowSpawn, Notify: req.Notify, Worktree: req.Worktree, Repo: req.Repo, Untracked: req.RepoUntracked,
 		Kind: kind, Machine: machine, Alias: alias, AliasGiven: alias != "",
 		Model: req.Model, Mode: mode, Agent: req.Agent, Cwd: req.Cwd,
-		Task: req.Prompt, Wait: wait, AgentSock: req.AgentSock, FromCLI: true,
+		Task: req.Prompt, Wait: wait, AgentSock: req.AgentSock, FromCLI: req.CallerID == "",
 		MinRAM: parseSize(req.MinRAM), MinDisk: parseSize(req.MinDisk), Tags: req.Tags, Exclude: req.Exclude,
 	})
 	if err != nil {
@@ -500,7 +555,7 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		OK: true, Alias: res.Alias, ID: string(res.ID), Label: string(res.Label), Machine: res.Machine,
 		Model: res.Model, Agent: res.Agent, Mode: mode, Status: string(res.Status),
 		AliasAddress: "@" + res.Alias, FirstReply: res.FirstReply, Note: res.Note, Placement: res.Placement,
-		Cwd: res.Cwd, Branch: res.Branch, Copy: res.Copy,
+		Cwd: res.Cwd, Branch: res.Branch, Copy: res.Copy, With: res.With,
 	}
 	if res.Peer != "" {
 		out.Address = "uds:" + res.Peer

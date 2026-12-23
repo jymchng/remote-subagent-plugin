@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -84,8 +85,9 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "alias for the session (default <machine>-local-<4hex>)")
 	model := fs.String("model", "", "model, saved with the session")
-	mode := fs.String("mode", "", "permission mode (default auto)")
+	mode := fs.String("mode", "", "permission mode (default auto; for another agent than Claude Code, the one in its settings)")
 	agent := fs.String("agent", "", "agent type, saved with the session")
+	with := fs.String("with", "", "the coding agent: claude (default), codex, fdx, onlybash or opencode")
 	cwd := fs.String("cwd", "", "working directory (default the daemon's work dir)")
 	wait := fs.Float64("wait", 20, "seconds to wait for the first reply; 0 returns at once")
 	allow := fs.Int("allow-spawn", 0, "let the session start sessions itself, this many levels deep")
@@ -132,8 +134,8 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	req := map[string]any{
 		"repo": *repo, "repo_untracked": *untracked,
 		"op": "spawn", "prompt": prompt, "alias": *name, "model": *model,
-		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait,
-		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		"mode": *mode, "agent": *agent, "with": *with, "cwd": *cwd, "wait": *wait,
+		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": shellCaller(),
 	}
 	var r daemon.SpawnReply
 	if err := adminRPCTimeout(req, &r, time.Duration(*wait*float64(time.Second))+120*time.Second); err != nil {
@@ -158,9 +160,11 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "spawned [%s] %s\n", r.Label, r.Alias)
 	fmt.Fprintf(stdout, "  id:      %s\n", r.ID)
 	fmt.Fprintf(stdout, "  label:   %s\n", r.Label)
-	fmt.Fprintf(stdout, "  mode:    %s\n", r.Mode)
-	fmt.Fprintf(stdout, "  model:   %s\n", orPending(r.Model))
-	fmt.Fprintf(stdout, "  agent:   %s\n", orPending(r.Agent))
+	if own := "the one in its settings"; r.With != "" {
+		fmt.Fprintf(stdout, "  with:    %s\n  mode:    %s\n  model:   %s\n", r.With, cmp.Or(r.Mode, own), cmp.Or(r.Model, own))
+	} else {
+		fmt.Fprintf(stdout, "  mode:    %s\n  model:   %s\n  agent:   %s\n", r.Mode, orPending(r.Model), orPending(r.Agent))
+	}
 	fmt.Fprintf(stdout, "  address: %s\n", r.Address)
 	fmt.Fprintf(stdout, "  also:    %s\n", r.AliasAddress)
 	if r.Branch != "" {

@@ -60,6 +60,7 @@ is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12
 | 34 | [Environment and secrets](34-session-environment-and-secrets.md) | `--env` forwarding by name, secret files, machine profiles | |
 | 35 | [SSH spawn](35-ssh-spawn.md) | Spawn on any machine reachable by `ssh` with no install or join: a guest daemon started over SSH, sponsored by the caller's daemon; `rsap ssh add|test|promote|rm` (adds D32) | 32 (SSH carrier) |
 | 36 | [What to take from T3 Code](36-what-to-take-from-t3-code.md) | Comparison with T3 Code; `rsap send --wait`, needs-input state, `--worktree` | 24 |
+| 37 | [Other coding agents](37-other-coding-agents.md) | Built: sessions of Codex, fdx, onlybash and OpenCode in the mesh, one driver each | 24, 28 |
 
 Suggested order of what is left: 26 (the
 largest gain in what remote sessions cost), then 30, the rest of 27, 31, 34 and 33.

@@ -150,7 +150,7 @@ func (d *Daemon) autoCandidates(prefer string, allowSpawn int) []rpc.Candidate {
 
 func candidateFrom(name string, r inventory.Record, at time.Time, alive bool) rpc.Candidate {
 	return rpc.Candidate{
-		Machine: name, Alive: alive, HasClaude: r.ClaudeInstalled,
+		Machine: name, Alive: alive, HasClaude: r.ClaudeInstalled, Agents: r.AgentNames(), AnyAgent: r.AnyAgent,
 		FreeRAM: r.RAMAvail, FreeDisk: r.DiskFree, Load1: r.Load1, Sessions: r.Sessions.Total(),
 		Tags: r.Tags, InventoryAt: at,
 	}
@@ -162,7 +162,7 @@ func (d *Daemon) machineTable() []hook.MachineInfo {
 	add := func(name string, r inventory.Record) {
 		out = append(out, hook.MachineInfo{
 			Name: name, FreeRAM: int64(r.RAMAvail), TotalRAM: int64(r.RAMTotal),
-			FreeDisk: int64(r.DiskFree), TotalDisk: int64(r.DiskTotal), Load: r.Load1, Tags: r.Tags,
+			FreeDisk: int64(r.DiskFree), TotalDisk: int64(r.DiskTotal), Load: r.Load1, Tags: r.Tags, Agents: r.AgentNames(),
 		})
 	}
 	add(d.cfg.Machine, d.Inventory.Current())
@@ -235,13 +235,19 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	// Never place on a machine whose inventory we have not seen (or have not seen lately): fetch it
 	// now. This is what makes a spawn right after a link comes up work.
 	d.ensureInventory(ctx, prefer)
-	req := rpc.PlaceRequest{MinRAM: uint64(r.MinRAM), MinDisk: uint64(r.MinDisk), Tags: r.Tags, Exclude: r.Exclude, Prefer: prefer}
+	req := rpc.PlaceRequest{MinRAM: uint64(r.MinRAM), MinDisk: uint64(r.MinDisk), Tags: r.Tags, Exclude: r.Exclude, Prefer: prefer, With: r.With}
 	chosen, reason, err := rpc.Place(d.autoCandidates(prefer, r.AllowSpawn), req)
 	if err != nil && prefer == "" && r.AllowSpawn == 0 {
 		if name, how := d.coldAuto(ctx, r.AgentSock, r.Exclude); name != "" {
 			d.ensureInventory(ctx, name)
 			var again error
-			if chosen, reason, again = rpc.Place(d.autoCandidates(prefer, r.AllowSpawn), req); again == nil {
+			cands := d.autoCandidates(prefer, r.AllowSpawn)
+			for i, c := range cands { // it has just started, and has not looked for its agents yet
+				if c.Machine == name && c.AnyAgent && r.With != "" {
+					cands[i].Agents = append(cands[i].Agents, r.With)
+				}
+			}
+			if chosen, reason, again = rpc.Place(cands, req); again == nil {
 				err, via = nil, how
 			}
 		}
@@ -296,7 +302,7 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	trace := obs.NewTraceID()
 	d.tracer.Emit(obs.Event{Name: obs.SpanSpawnStart, TraceID: trace, Peer: chosen.Machine, Bytes: len(r.Task)})
 	resp, err := d.RPCClient.Spawn(obs.WithTrace(ctx, trace), chosen.Machine, meshproto.SpawnRequest{
-		Alias: r.Alias, Prompt: r.Task, Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
+		Alias: r.Alias, Prompt: r.Task, Model: r.Model, Mode: r.Mode, Agent: r.Agent, With: r.With, Cwd: cwd,
 		WaitMS: r.Wait.Milliseconds(), Parent: r.Parent, Caller: d.cfg.Machine,
 		AllowSpawn: r.AllowSpawn, Nested: r.Tree != nil && r.Tree.Depth > 1,
 		Notify: r.Notify, Worktree: r.Worktree,
@@ -348,7 +354,7 @@ func (d *Daemon) remoteResult(machine string, reason rpc.Reason, resp meshproto.
 	out := hook.SpawnResult{
 		Label: entity.LabelRemote, Machine: machine, Alias: resp.Entity.Alias, ID: resp.Entity.ID,
 		Model: resp.Model, Agent: resp.Agent, FirstReply: resp.FirstReply, Status: resp.Entity.Status,
-		Placement: string(reason), Note: note, WillTell: resp.WillTell, Branch: resp.Branch,
+		Placement: string(reason), Note: note, WillTell: resp.WillTell, Branch: resp.Branch, With: resp.Entity.With(),
 	}
 	if resp.Branch != "" {
 		out.Cwd = resp.Entity.Cwd
@@ -431,7 +437,7 @@ func messageLine(msgID, from, name, text string) []byte {
 	m := map[string]any{
 		"msgV": 1, "type": "user", "priority": "next", "from": from,
 		"message": map[string]any{"role": "user", "content": fmt.Sprintf(
-			`<cross-session-message from=%q from-name=%q>%s</cross-session-message>`, from, name, escapeBody(text))},
+			`<cross-session-message from="%s" from-name="%s">%s</cross-session-message>`, escapeAttr(from), escapeAttr(name), escapeBody(text))},
 	}
 	if msgID != "" {
 		m["msg_id"] = msgID

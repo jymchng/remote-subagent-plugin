@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,8 @@ type Config struct {
 	// return promptly (cache `claude --version` yourself if it is slow). The sampler never
 	// runs claude itself and never calls `claude agents`.
 	Claude func() (version string, err error)
+
+	Agents func() (list []Agent, any bool) // see Record.Agents and AnyAgent; it must not take time
 
 	Interval  time.Duration // sample period, default 2s
 	Heartbeat time.Duration // publish at least this often, default 30s
@@ -213,7 +216,7 @@ func changedBeyond(a, b Record) bool {
 	}
 	return a.RAMTotal != b.RAMTotal || a.CPUs != b.CPUs || a.CPULimit != b.CPULimit ||
 		a.ClaudeInstalled != b.ClaudeInstalled || a.ClaudeVersion != b.ClaudeVersion ||
-		!sameStrings(a.Tags, b.Tags) || a.State != b.State
+		!slices.Equal(a.Agents, b.Agents) || !sameStrings(a.Tags, b.Tags) || a.State != b.State
 }
 
 func frac(a, b, total uint64) float64 {
@@ -293,6 +296,9 @@ func (s *Sampler) sample(now time.Time) Record {
 			s.claudeVer, s.claudeOK, s.claudeAt = v, err == nil, now
 		}
 		r.ClaudeInstalled, r.ClaudeVersion = s.claudeOK, s.claudeVer
+	}
+	if s.cfg.Agents != nil {
+		r.Agents, r.AnyAgent = s.cfg.Agents()
 	}
 	return r
 }

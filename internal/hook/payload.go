@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 )
 
 // Payload is the part of a Claude Code hook payload RSAP reads. The recorded real payloads
@@ -83,13 +85,45 @@ func MatchType(subagentType string) Kind {
 	if i := strings.LastIndexByte(s, ':'); i >= 0 {
 		s = s[i+1:]
 	}
-	switch strings.ToLower(strings.TrimSpace(s)) {
+	switch s = strings.ToLower(strings.TrimSpace(s)); s {
 	case "localclaudesession", "local":
 		return KindLocal
 	case "remoteclaudesession", "remote", "remotesession":
 		return KindRemote
 	}
-	return KindNone
+	k, _ := matchOther(s)
+	return k
+}
+
+// matchOther recognises the types of the other coding agents: LocalCodexSession, RemoteFdxSession and so on (PRD-37).
+func matchOther(s string) (Kind, string) {
+	k := KindNone
+	rest, ok := strings.CutPrefix(s, "local")
+	if ok {
+		k = KindLocal
+	} else if rest, ok = strings.CutPrefix(s, "remote"); ok {
+		k = KindRemote
+	}
+	rest, ok = strings.CutSuffix(rest, "session")
+	if _, known := agent.Lookup(rest); k == KindNone || !ok || !known {
+		return KindNone, ""
+	}
+	return k, rest
+}
+
+// AgentOf is the coding agent a subagent_type names, "" for Claude Code.
+func AgentOf(subagentType string) string {
+	_, a := matchOther(strings.ToLower(strings.TrimSpace(subagentType[strings.LastIndexByte(subagentType, ':')+1:])))
+	return a
+}
+
+// TypeName is the subagent_type for a kind of session of a coding agent.
+func TypeName(k Kind, with string) string {
+	i, ok := agent.Lookup(with)
+	if !ok {
+		return k.String()
+	}
+	return strings.Replace(k.String(), "Claude", i.Title, 1)
 }
 
 func isAgentTool(name string) bool { return name == "Agent" || name == "Task" }

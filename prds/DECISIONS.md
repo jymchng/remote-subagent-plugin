@@ -129,3 +129,5 @@ these. A change here needs the user's say-so.
   mTLS) and D4 (a guest depends on one sponsor).
 - D33. **Nested spawning, within limits** (user, 2026-12-22): revises D24. Spawned sessions may spawn when their own
   spawn allowed it, up to the depth and tree budgets of PRD-29 (built).
+- D34. **Other coding agents** (user, 2026-12-23): sessions of Codex, fdx, onlybash and OpenCode run in the mesh next to those
+  of Claude Code (PRD-37). RSAP answers no permission request for them and never switches approvals off.

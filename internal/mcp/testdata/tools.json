@@ -14,7 +14,7 @@
  },
  {
   "name": "mesh_sessions",
-  "description": "Claude Code sessions on all machines, with alias, state, parent and the address for SendMessage.",
+  "description": "Coding agent sessions on all machines, with alias, state, parent and the address for messages.",
   "inputSchema": {
    "type": "object",
    "properties": {
