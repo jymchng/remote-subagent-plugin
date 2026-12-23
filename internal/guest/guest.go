@@ -42,8 +42,10 @@ type Request struct {
 	State    State  `json:"state"`
 	CA       string `json:"ca"`                 // the mesh CA's certificate, PEM
 	Settings string `json:"settings,omitempty"` // contents of claude-settings.json
-	Takeover bool   `json:"takeover,omitempty"`
-	Token    string `json:"token,omitempty"` // promote: the join token
+	// Logins are the login files of other coding agents, by agent.
+	Logins   map[string]string `json:"logins,omitempty"`
+	Takeover bool              `json:"takeover,omitempty"`
+	Token    string            `json:"token,omitempty"` // promote: the join token
 	// Elsewhere is the other member that has a guest of this name now. It must be this very guest.
 	Elsewhere string `json:"elsewhere,omitempty"`
 }
@@ -232,6 +234,9 @@ func prepare(home string, q Request, exe string) (r Reply, err error) {
 		if err := os.Remove(settings); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return r, err
 		}
+	}
+	if err := putLogins(home, q.Logins, os.Environ()); err != nil {
+		return r, err
 	}
 	if old == st && Running(home) {
 		return r, nil

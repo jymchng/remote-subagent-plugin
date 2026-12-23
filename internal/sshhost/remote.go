@@ -265,14 +265,21 @@ func (s *Session) Upload(ctx context.Context, path string) error {
 	return nil
 }
 
-// Purge deletes the guest and all it wrote; it returns the directory that stays because the user's work is in it.
-func (s *Session) Purge(ctx context.Context) (left string, err error) {
+// Purge deletes the guest and all it wrote; it returns what stays: the directory with the user's
+// work, and logins of other agents that changed after RSAP put them there.
+func (s *Session) Purge(ctx context.Context) (left []string, err error) {
 	kv := map[string]string{}
 	if _, err := io.WriteString(s.c, "purge\n"); err != nil {
-		return "", s.failure(ctx, err)
+		return nil, s.failure(ctx, err)
 	}
 	err = s.read(ctx, "purge", kv)
-	return kv["left"], err
+	if kv["left"] != "" {
+		left = append(left, kv["left"])
+	}
+	for _, a := range strings.Fields(kv["logins"]) {
+		left = append(left, "the login of "+a+", which was changed there")
+	}
+	return left, err
 }
 
 func (c Client) guestCommand(sub, base, sha string) (string, error) {

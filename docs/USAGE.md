@@ -227,8 +227,8 @@ session that started them work as described here, between machines and on SSH ho
   such a session have no return address, because RSAP cannot know who sent them.
 - `rsap spawn` in the shell of such a session is held to the same limits as its tools. onlybash is the exception: RSAP cannot tell
   its shell from yours.
-- `rsap move` moves only sessions of Claude Code. An SSH host uses the login that the agent has there: `--forward-settings`
-  covers only Claude Code, so log in there once.
+- `rsap move` moves only sessions of Claude Code. On an SSH host, log in to the agent there, or give the host this machine's login: see
+  "Hosts reached by SSH".
 - `agents.<name> = "off"` in the settings leaves an agent alone; a path there names the program to use.
 
 ## Messages
@@ -253,6 +253,14 @@ rsap spawn remote --machine gpu1 "Train the model in ~/run and report the loss."
 
 - The first session there copies `rsap` to `~/.rsap-guest` and starts a guest daemon, which ends after
   `ssh.guest_idle_exit` without sessions and without its sponsor, the machine that connects to it.
+- `rsap ssh add ... --forward-settings` gives the host this machine's `~/.rsap/claude-settings.json` and the logins of the other coding agents
+  that the host has (Codex `~/.codex/auth.json`, fdx `~/.fdx/auth/credentials.json`, onlybash `~/.onlybash/auth.json`, OpenCode
+  `~/.local/share/opencode/auth.json`). Everybody who can read your files there can use them. They go over SSH when the guest starts or is attached.
+  - A login that the host has already, or that has changed there since, is never replaced. `rsap ssh rm --purge` removes what RSAP put there, and names
+    a login it left because it was changed.
+  - Not given: keys in environment variables or in an agent's settings, and a Codex login kept in the system's keyring.
+  - With a login that renews itself (a ChatGPT account), one machine may have to log in again after the other renewed it. An API key has no such limit.
+  - A host registered with 2.12.0 or older gets only the Claude settings until you add it again with this option.
 - Every machine of the mesh can use a registered host. The host itself gets no mesh certificate.
 - Connections use your own `ssh` and its configuration. The host is unreachable while its sponsor is down; messages wait, and
   `rsap ssh attach <name> --takeover` lets another machine with SSH access step in.

@@ -134,10 +134,24 @@ func TestProbeUploadPurge(t *testing.T) {
 			if !s.Probe.Have || s.Probe.Guest != "stopped" {
 				t.Errorf("%+v", s.Probe)
 			}
+			// Logins of other agents that the guest was given: one as it was, one changed there since.
+			logins := filepath.Join(home, ".rsap-guest", testID, "logins")
+			for p, text := range map[string]string{logins + "/codex": "k", logins + "/codex.path": home + "/a b/x.json", home + "/a b/x.json": "k",
+				logins + "/fdx": "k", logins + "/fdx.path": home + "/fdx/y.json", home + "/fdx/y.json": "own"} {
+				if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte(text), 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			left, err := s.Purge(ctx)
 			s.Close()
-			if err != nil || left != work {
+			if err != nil || len(left) != 2 || left[0] != work || !strings.Contains(left[1], "login of fdx,") {
 				t.Errorf("left %q, %v", left, err)
+			}
+			if _, err := os.Stat(home + "/a b"); err == nil {
+				t.Error("the given login stays")
+			}
+			if b, _ := os.ReadFile(home + "/fdx/y.json"); string(b) != "own" {
+				t.Error("the host's own login is gone")
 			}
 			var rest []string
 			filepath.Walk(filepath.Join(home, ".rsap-guest"), func(p string, _ os.FileInfo, _ error) error {
