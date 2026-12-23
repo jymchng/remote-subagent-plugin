@@ -194,19 +194,24 @@ func TestSessionOfTheUserIsFound(t *testing.T) {
 			if err := w.sp.Stop(ctx, id); err == nil {
 				t.Error("the user's session was stopped")
 			}
-			if res, err := w.sp.Result(ctx, id, 0, 1, 10*time.Second); err != nil || res.Text != "hello" {
-				t.Errorf("%+v %v", res, err)
+			for i := 0; ; i++ {
+				if res, err := w.sp.Result(ctx, id, 0, 0, time.Second); err == nil && res.Text == "hello" {
+					break
+				} else if i > 50 {
+					t.Fatalf("%+v %v", res, err)
+				}
+				time.Sleep(100 * time.Millisecond)
 			}
 			if err := w.sp.Deliver(ctx, id, []byte("SAY got it")); err != nil {
 				t.Fatal(err)
 			}
-			if res, err := w.sp.Result(ctx, id, 0, 2, 10*time.Second); err != nil || res.Text != "got it" {
+			if res, err := w.sp.Result(ctx, id, 0, 1, 10*time.Second); err != nil || res.Text != "got it" {
 				t.Errorf("%+v %v", res, err)
 			}
 			if err := w.sp.Wake(ctx, id, [][]byte{[]byte("SAY awake")}); err != nil {
 				t.Fatal(err)
 			}
-			if res, err := w.sp.Result(ctx, id, 0, 3, 10*time.Second); err != nil || res.Text != "awake" {
+			if res, err := w.sp.Result(ctx, id, 0, 2, 10*time.Second); err != nil || res.Text != "awake" {
 				t.Errorf("%+v %v", res, err)
 			}
 			_ = exec.Command("pkill", "-KILL", "-f", w.bin+"/").Run()
