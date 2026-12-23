@@ -1,6 +1,6 @@
 # PRD-28: MCP interface to the mesh
 
-Status: built in 2.10.0 (2026-12-23). Complements PRD-14; does not replace the Agent-hook path.
+Status: built in 2.10.1 (2026-12-23). Complements PRD-14; does not replace the Agent-hook path.
 
 ## Summary
 

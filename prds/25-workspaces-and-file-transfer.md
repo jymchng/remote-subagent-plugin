@@ -1,6 +1,6 @@
 # PRD-25: Workspaces: repository hand-off and file transfer
 
-Status: built in 2.10.0 (2026-12-23), with `rsap move`; see "As built". Builds on PRD-13 (P13-R14 remote work dir), PRD-06 (bulk class) and PRD-22.
+Status: built in 2.10.1 (2026-12-23), with `rsap move`; see "As built". Builds on PRD-13 (P13-R14 remote work dir), PRD-06 (bulk class) and PRD-22.
 
 ## Summary
 

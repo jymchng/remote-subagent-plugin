@@ -5,10 +5,11 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
-## [2.10.0] - 2026-12-23
+## [2.10.1] - 2026-12-23
 
 Files between machines, and sessions that move (PRD-25, PRD-28, and the peek of PRD-27). Upgrade every machine of the mesh
-before you use `rsap move`: older ones do not follow a session that has moved.
+before you use `rsap move`: older ones do not follow a session that has moved. (2.10.0 was tagged on the
+wrong commit and not published.)
 
 ### Added
 - `--repo <dir>` on an Agent call or `rsap spawn` gives the session a copy of your Git repository, with your uncommitted

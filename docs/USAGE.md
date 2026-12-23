@@ -82,7 +82,7 @@ In Claude, the prompts are `@builder /result` and `/wait [any] [SECONDS] tests d
 | `ended` | the session stopped in the middle of a turn | 1 |
 
 What is said in a foreground session cannot be read this way. Results, notices and `--worktree` need 2.9.0 or later on the
-machine that runs the session; `rsap peek`, `--repo`, `rsap fetch`, `rsap cp` and `rsap move` need 2.10.0.
+machine that runs the session; `rsap peek`, `--repo`, `rsap fetch`, `rsap cp` and `rsap move` need 2.10.1.
 
 ## Several sessions in one repository
 
@@ -153,7 +153,7 @@ a directory that exists on the new machine. The new copy is in `~/.rsap/work/<al
   the state of its worktree along. If that has uncommitted changes, the worktree also stays on the old machine, and the session
   can come back there only when you have dealt with it (`stale_session` says how).
 - A session that works in your home directory needs `--cwd`. Machines reached over SSH cannot take part.
-- Every machine of the mesh needs 2.10.0: older ones do not follow a session that has moved.
+- Every machine of the mesh needs 2.10.1: older ones do not follow a session that has moved.
 
 ## Tools for Claude
 

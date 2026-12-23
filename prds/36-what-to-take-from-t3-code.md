@@ -47,8 +47,8 @@ wait, read, be told, keep the edits apart. That loop is what this PRD takes over
 | other agents | RSAP rests on Claude Code's session sockets and hooks |
 | a hosted relay with accounts | the mesh needs no third party; SSH and outbound-only machines cover the cases (PRD-32, PRD-35) |
 | workflows and scheduled tasks | Claude Code has its own; a session of RSAP can use them |
-| moving a thread to another machine | taken in 2.10.0: `rsap move` (PRD-25) |
-| tools over MCP for outside agents | taken in 2.10.0 for Claude Code sessions: `rsap mcp` (PRD-28) |
+| moving a thread to another machine | taken in 2.10.1: `rsap move` (PRD-25) |
+| tools over MCP for outside agents | taken in 2.10.1 for Claude Code sessions: `rsap mcp` (PRD-28) |
 | answering a permission prompt from elsewhere | Claude Code offers no way in for a background session; RSAP reports the state, and `claude attach` answers it |
 
 ## As built
