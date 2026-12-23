@@ -5,6 +5,8 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-23
+
 Sessions of other coding agents: Codex, fdx, onlybash and OpenCode (PRD-37). Upgrade every machine of the mesh: older ones cannot
 start such sessions, and cannot check the record of one that reaches them through a third machine.
 
@@ -23,7 +25,7 @@ start such sessions, and cannot check the record of one that reaches them throug
 ### Changed
 - A machine without Claude Code is fine when it has another agent: `rsap doctor` warns instead of failing, and
   `rsap ssh add` accepts the host.
-- The systemd service stops only the daemon (`KillMode=process`), because sessions of other agents are its children.
+- The systemd service stops only the daemon (`KillMode=process`), because sessions of other agents are its children. `rsap restart`, and so `rsap upgrade`, adds this to an older service file.
 
 ### Fixed
 - The MCP server could cancel a call without an answer when a client used the ID of the call before it again.
