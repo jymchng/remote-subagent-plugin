@@ -20,7 +20,7 @@ export function Evidence() {
       <div className="mx-auto max-w-6xl px-5">
         <SectionHeading
           eyebrow="Evidence"
-          title="A run on two machines, with the terminal captures kept."
+          title="An earlier run on two machines, with the terminal captures kept."
           description="Two GitHub Codespaces, installed with the commands above and linked through tunnels; Claude Code 2.1.352. Each machine started sessions on the other, they messaged each other, and one built and tested an app. These images are the saved terminals from that run; click one to read it at full size."
         />
 

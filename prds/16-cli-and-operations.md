@@ -90,7 +90,7 @@ Built in `internal/cli` (`cmds.go`, `doctor.go`, `doctor_hooks.go`) and `interna
   `[y/N]` prompt and anything else is refused (exit 7, P16-R10). Not found exits 6. An
   already stopped session is a no-op. The registry status becomes `stopped`.
 - `rsap doctor [--json] [--wire] [--fix] [--hooks FILE...]` checks the daemon, `claude` and its version
-  (warn outside 2.1.332-2.1.356), modes of `RSAP_HOME`, `hook.token` and the admin socket,
+  (warn outside 2.1.332-2.1.357), modes of `RSAP_HOME`, `hook.token` and the admin socket,
   the hook port file and `GET /v2/healthz`, the Claude sessions directory, and free RAM and
   disk against the spawn guard minimums. It runs with the daemon down. `--hooks` lints a
   Claude Code `hooks.json`: FAIL on invalid JSON or an http SessionStart hook (P14-R2a),
@@ -104,7 +104,7 @@ Built in `internal/cli` (`cmds.go`, `doctor.go`, `doctor_hooks.go`) and `interna
   RewriteFrom, Parse; a duplicate top-level `from` must not survive), then sends one through
   the real `internal/router` with an in-memory registry to a throwaway unix socket and checks
   the delivered `from`, `from-name` and body. Those wire failures are FAIL. It also reports
-  `claude --version` against 2.1.332-2.1.356 (WARN outside, FAIL when claude is missing).
+  `claude --version` against 2.1.332-2.1.357 (WARN outside, FAIL when claude is missing).
   `--fix` (`doctor_fix.go`) applies only safe, reversible repairs, prints each one (or
   `--json` `fixed` and `fix_refused`), then re-runs the checks (`before` holds the first
   run): creates `RSAP_HOME` with 0700 or chmods it to 0700; chmod 0600 on top-level files in

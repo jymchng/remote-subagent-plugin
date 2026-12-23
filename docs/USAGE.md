@@ -194,7 +194,8 @@ session both check, each with its own settings.
 
 Every session has an address, `uds:…/<machine>-<id>.sock`, which the spawn's reply and `rsap ls` show. Claude passes it to
 `SendMessage`. In a shell, `rsap send` takes the address, the ID (`box2/6a6dc353`) or the alias (`@builder`). A message to a
-stopped session starts it again.
+stopped session starts it again. A shell has no address of its own, so a session answers it as text: `rsap send --wait 60`
+prints that answer.
 
 Claude Code drops messages that reach one session faster than about one a second. RSAP therefore writes to a session at most
 once per `delivery.interval` and merges what arrives in between into one message, in order, each part headed by its sender.

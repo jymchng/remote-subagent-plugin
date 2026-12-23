@@ -335,6 +335,10 @@ func (d *Daemon) list() ListReply {
 	return out
 }
 
+// shellNote ends every message of `rsap send`. A shell has no session: nothing listens at the address the message comes
+// from, and a session that answers there gets an error and reports that instead of its answer.
+const shellNote = "\n\n(Sent from a shell with `rsap send`, which reads what you answer as text. SendMessage cannot reach it.)"
+
 // send delivers a message from the operator (an ext sender) to addr, an entity ID, an
 // alias, "@alias", "uds:<peer path>" or a peer socket path.
 func (d *Daemon) send(ctx context.Context, addr, text string) SendReply {
@@ -343,7 +347,7 @@ func (d *Daemon) send(ctx context.Context, addr, text string) SendReply {
 		return SendReply{Result: "unknown_destination", Error: fmt.Sprintf("no session matches %q (see `rsap ls`)", addr)}
 	}
 	from := "uds:" + filepath.Join(d.cfg.Home, "cli.sock")
-	body := messageLine("", from, "rsap", text)
+	body := messageLine("", from, "rsap", text+shellNote)
 	t0 := time.Now()
 	res := d.Router.Handle(ctx, dest, body)
 	d.observeLine(t0, dest, body, res)

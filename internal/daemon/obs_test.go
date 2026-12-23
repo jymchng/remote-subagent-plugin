@@ -159,6 +159,8 @@ func TestTraceAcrossTwoMachines(t *testing.T) {
 	}
 	if got := sess.next(t); !strings.Contains(got, "SECRET-BODY-4f2a9e") {
 		t.Fatalf("delivered line: %s", got)
+	} else if !strings.Contains(got, "SendMessage cannot reach it") { // else the session answers an address nobody listens at
+		t.Fatalf("a message from a shell must say how to answer it: %s", got)
 	}
 
 	// the msg_id comes from alpha's own events; rsap trace takes it (or the trace ID)

@@ -5,6 +5,25 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.10.2] - 2026-12-23
+
+Fixes from runs with real Claude Code: five machines on two computers, then eight machines on four. Upgrade every machine of the mesh: the ones
+between two others are what passes messages on.
+
+### Fixed
+- Messages between a host reached by SSH (`rsap ssh add`) and a machine without a link to its sponsor were queued for ever,
+  although a session could be started there. A message now crosses two relays, as spawns do, and the sponsor of an SSH host.
+- An SSH host took machines its sponsor has no link to for dead, and the other machines suspected it every few seconds.
+- An SSH host could be asked to carry messages of other machines. It no longer is.
+- An SSH host that had not been used yet was unknown to machines without a link to its sponsor (`machine_unknown`).
+- `rsap send --wait` could print that the session could not deliver its answer: it had tried to message the shell. Messages of
+  `rsap send` now say that the answer is read as text.
+
+### Changed
+- `rsap mesh ls` shows the way to an SSH host two relays away.
+- `rsap doctor` and discovery treat Claude Code 2.1.357 as tested.
+- The website plays recordings of real terminals.
+
 ## [2.10.1] - 2026-12-23
 
 Files between machines, and sessions that move (PRD-25, PRD-28, and the peek of PRD-27). Upgrade every machine of the mesh

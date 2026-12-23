@@ -64,7 +64,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `scripts/install.sh` | downloads a signed GitHub release binary, joins or creates a mesh, installs plugin and service |
 | `tests/*.sh` | installer, launcher and README-command tests (run in CI); `w1_*`/`w2_*` are live runs against a gateway |
 | `tools/loadtest` | load test: real daemons, sessions as threads of stub hosts, network shaper, S3 to S12 report; `benchgate` for CI |
-| `tools/` | `termshot.py` (terminal capture to PNG), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends), `benchgate.sh` (the benchmark gate of CI and the release), `release-notes.sh` (a version's CHANGELOG section, the release notes) |
+| `tools/` | `termshot.py` (terminal capture to PNG), `termrec.py` (recorded screens to the data in `website/src/recordings/`), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends), `benchgate.sh` (the benchmark gate of CI and the release), `release-notes.sh` (a version's CHANGELOG section, the release notes) |
 | `spikes/` | Wave 0 experiments, own Go module |
 | `docs/` | `USAGE.md`, the user reference (its settings table is generated: `go test ./internal/cli -run TestUsageDoc -update`); `PERFORMANCE.md` |
 | `website/` | the marketing site: Next.js App Router, Tailwind v4, shadcn/ui and some CPNUI components; `src/lib/site-data.ts` holds the copy that must match the repository, and `src/lib/site.ts` the one place the domain is named |
@@ -178,7 +178,7 @@ exists only in the owner's main checkout (a new worktree does not have it: read 
 ## Facts about `claude --bg` that the code relies on
 
 Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-machine run) and with
-2.1.356 (moves between two machines; `rsap doctor` warns outside 2.1.332 to 2.1.356):
+2.1.356 (moves between two machines; `rsap doctor` warns outside 2.1.332 to 2.1.357):
 
 - Every session has a messaging socket: `messagingSocketPath` in `~/.claude/sessions/<pid>.json`, and
   `$CLAUDE_CODE_MESSAGING_SOCKET` in its tools. It takes NDJSON lines

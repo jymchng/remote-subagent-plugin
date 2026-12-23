@@ -69,11 +69,20 @@ func (m *Mesh) gossipBody() []byte {
 			g.Revoked = raw
 		}
 	}
+	linked := map[string]bool{}
+	for _, n := range m.Peers() {
+		linked[n] = true
+	}
 	m.kmu.Lock()
 	for n, k := range m.known {
 		if k.addr != "" || k.noListen {
 			st, inc := m.swimViewLocked(n, k.state)
-			g.Members = append(g.Members, meshproto.Member{Name: n, Addr: k.addr, State: st, Inc: inc, NoListen: k.noListen, ReachInc: k.inc, Sponsor: k.sponsor})
+			mb := meshproto.Member{Name: n, Addr: k.addr, State: st, Inc: inc, NoListen: k.noListen, ReachInc: k.inc, Sponsor: k.sponsor}
+			if h, ok := m.guests.hosts.Load(n); ok && linked[n] { // only what it told us itself
+				hosts := append([]string{}, h.([]string)...)
+				mb.Hosts = &hosts
+			}
+			g.Members = append(g.Members, mb)
 		}
 	}
 	m.kmu.Unlock()
@@ -120,16 +129,19 @@ func (m *Mesh) handleGossip(peer string, c *link.Conn) link.Handler {
 			m.invs[peer] = PeerInv{JSON: append([]byte(nil), g.Inv...), At: m.cfg.Now()}
 			m.kmu.Unlock()
 		}
-		m.guests.hosts.Store(peer, g.Hosts)
+		hostsChanged := m.noteHosts(peer, g.Hosts)
 		revChanged := m.acceptRevoked(g.Revoked)
 		addr := m.usableAddr(g.Self.Addr, c.Peer().Addr)
 		cannotDial := g.Self.NoListen || (g.Self.Addr != "" && addr == "")
 		changed := m.learnMember(meshproto.Member{Name: peer, Addr: addr, State: g.Self.State, ReachInc: g.Self.ReachInc, NoListen: cannotDial}, true)
 		changed = m.swimMerge(peer, g.Self.State, g.Self.Inc) || changed
-		changed = changed || revChanged
+		changed = changed || revChanged || hostsChanged
 		for _, mb := range g.Members {
 			if mb.Name == peer {
 				continue // the sender speaks for itself only through Self
+			}
+			if mb.Hosts != nil && mb.Name != m.cfg.Machine && m.connTo(mb.Name) == nil {
+				m.noteHosts(mb.Name, *mb.Hosts)
 			}
 			state := mb.State
 			if mb.State == "" || mb.State == meshproto.MemberAlive || mb.State == meshproto.MemberSuspect {

@@ -191,7 +191,8 @@ seen = []
 for f in glob.glob(projects + "/*/" + sid + ".jsonl"):
     for line in open(f):
         r = json.loads(line)
-        if r.get("type") == "queue-operation":   # one record per message Claude received
+        # one enqueue per message Claude received; since 2.1.357 the "remove" record repeats the text
+        if r.get("type") == "queue-operation" and r.get("operation") == "enqueue":
             seen += re.findall(r"BURST-(\d{4})", json.dumps(r))
 missing = [n for n in acked if n not in set(seen)]
 dups = sorted({n for n in seen if seen.count(n) > 1})
