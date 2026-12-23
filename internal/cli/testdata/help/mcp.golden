@@ -1,0 +1,10 @@
+usage: rsap mcp
+
+An MCP server on standard input and output, which the plugin starts in every Claude Code
+session: tools to list machines and sessions, read, wait for and stop sessions, and fetch
+their work. mcp.enabled = false (or RSAP_MCP=0) turns it off.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml

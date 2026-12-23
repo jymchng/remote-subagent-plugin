@@ -1,0 +1,203 @@
+[
+ {
+  "name": "mesh_machines",
+  "description": "Machines of the mesh: free RAM and disk, load, tags, number of sessions.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "openWorldHint": false,
+   "readOnlyHint": true
+  }
+ },
+ {
+  "name": "mesh_sessions",
+  "description": "Claude Code sessions on all machines, with alias, state, parent and the address for SendMessage.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "machine": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string",
+     "enum": [
+      "starting",
+      "busy",
+      "idle",
+      "stopped"
+     ]
+    },
+    "parent": {
+     "type": "string",
+     "description": "only sessions started by this one; \"me\" for yours"
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "openWorldHint": false,
+   "readOnlyHint": true
+  }
+ },
+ {
+  "name": "session_result",
+  "description": "Last answer of a background session, and whether it still works.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "description": "alias or ID"
+    },
+    "turn": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "an earlier turn"
+    }
+   },
+   "required": [
+    "session"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "openWorldHint": false,
+   "readOnlyHint": true
+  }
+ },
+ {
+  "name": "session_wait",
+  "description": "Wait until background sessions are done with their turn and return their answers. With timed_out, call it again.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "sessions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1,
+     "description": "aliases or IDs"
+    },
+    "any": {
+     "type": "boolean",
+     "description": "return when one is done"
+    },
+    "seconds": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 300,
+     "description": "default 60"
+    }
+   },
+   "required": [
+    "sessions"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "openWorldHint": false,
+   "readOnlyHint": true
+  }
+ },
+ {
+  "name": "session_peek",
+  "description": "What a background session is doing now: time in the turn, last tool calls, last text.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "description": "alias or ID"
+    }
+   },
+   "required": [
+    "session"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "openWorldHint": false,
+   "readOnlyHint": true
+  }
+ },
+ {
+  "name": "session_stop",
+  "description": "Stop a background session that you started. A message starts it again.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "description": "alias or ID"
+    },
+    "force": {
+     "type": "boolean",
+     "description": "also one you did not start; only when the user asked for it"
+    }
+   },
+   "required": [
+    "session"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "destructiveHint": true,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": false
+  }
+ },
+ {
+  "name": "message_status",
+  "description": "What became of messages you sent to sessions: queued, written, seen or dropped.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "msg_id": {
+     "type": "string",
+     "description": "default: your latest messages"
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "openWorldHint": false,
+   "readOnlyHint": true
+  }
+ },
+ {
+  "name": "workspace_fetch",
+  "description": "Bring a session's commits and uncommitted changes into your Git repository as a branch. Your checked-out branch and files stay as they are.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "description": "alias or ID"
+    },
+    "into": {
+     "type": "string",
+     "description": "repository, default the current one"
+    },
+    "branch": {
+     "type": "string",
+     "description": "default rsap/\u003calias\u003e"
+    }
+   },
+   "required": [
+    "session"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": false
+  }
+ }
+]

@@ -27,12 +27,15 @@
 //	FAKE_HANG=1         `--bg` hangs forever
 //	FAKE_BAD_MODEL      a model name `--bg` rejects with an error exit
 //	FAKE_API_ERROR=1    the first turn ends with an API-error reply and no turn_duration
+//	FAKE_LISTEN=1       sessions take messages on their socket and record them in the transcript
 //	FAKE_REPLY          the final assistant text (default "reply to: <prompt>")
 package main
 
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -349,6 +352,25 @@ func session(args []string) {
 		defer mu.Unlock()
 		b, _ := json.Marshal(v)
 		appendLine(tpath, b)
+	}
+
+	if os.Getenv("FAKE_LISTEN") == "1" {
+		ln, err := net.Listen("unix", filepath.Join(state, "sock-"+strconv.Itoa(pid)+".sock"))
+		if err != nil {
+			die(3, "fakeclaude: %v", err)
+		}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				b, _ := io.ReadAll(c)
+				c.Close()
+				write(map[string]any{"type": "user", "sessionId": uuid, "message": map[string]any{"role": "user", "content": string(b)}})
+				write(map[string]any{"type": "system", "subtype": "turn_duration", "sessionId": uuid})
+			}
+		}()
 	}
 
 	sfile := filepath.Join(home, "sessions", strconv.Itoa(pid)+".json")

@@ -161,10 +161,7 @@ func (d *Daemon) handleWorkspace(ctx context.Context, body []byte) ([]byte, erro
 	}
 	r, err := d.serveWorkspace(ctx, q)
 	if err != nil {
-		if errCode(err) == "" {
-			err = &codedErr{workspace.CodeFailed, err.Error()}
-		}
-		return nil, err
+		return nil, &codedErr{firstNonEmpty(errCode(err), workspace.CodeFailed), err.Error()}
 	}
 	return json.Marshal(r)
 }

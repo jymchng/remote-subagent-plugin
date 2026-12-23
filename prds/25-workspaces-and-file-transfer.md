@@ -1,6 +1,6 @@
 # PRD-25: Workspaces: repository hand-off and file transfer
 
-Status: proposed (2026-12-19). Builds on PRD-13 (P13-R14 remote work dir), PRD-06 (bulk class) and PRD-22.
+Status: built in 2.10.0 (2026-12-23), with `rsap move`; see "As built". Builds on PRD-13 (P13-R14 remote work dir), PRD-06 (bulk class) and PRD-22.
 
 ## Summary
 
@@ -81,3 +81,35 @@ It adds `rsap cp` for plain files.
 ## Open questions
 
 - Sparse hand-off (`--repo-path internal/`) for monorepos: proposed for a later revision, after measuring real use.
+
+## Moving a session (added 2026-12-23)
+
+- P25-R9. **`rsap move <addr> <machine>|auto [--cwd DIR]`** continues an idle background session on another machine with the
+  same conversation, model, permission mode, agent, place in the spawn tree, pending notices and alias, and with its files.
+- P25-R10. **Nothing is lost or doubled.** A message sent before, during or after the move reaches the session once. The
+  session never runs on both machines: the old one lets go only on the answer of the new one, and asks again (with the same
+  key) when the answer is lost. A failure leaves the session where it was.
+- P25-R11. **The old ID stays an address** for 90 days.
+- P25-R12. **Refusals.** Foreground sessions; a session in the middle of a turn or at a dialog; the home directory or a
+  directory above it as the files to send; machines reached over SSH, which have no right to act on others.
+
+## As built
+
+- `internal/workspace` holds the Git, archive and transfer code, `internal/daemon/workspace.go` both ends of it, and
+  `internal/daemon/move.go` with `internal/spawn/move.go` the move. All of it is one request kind, `workspace`, on the bulk class.
+- **Differences from the text above.** The work dir is `~/.rsap/work/<alias>/<repository>`. Uncommitted changes travel as a
+  commit in the same pack, not as a separate binary diff, and are uncommitted again on arrival. `--repo` takes a value in an
+  Agent call (`--repo .`), as all flags do there. `workspace.exclude` works on file names; a repository whose commits hold
+  such a file is refused; the repository's settings are never sent, so `.git/config` needs no pattern. R7 waits for PRD-26:
+  a copy stays until somebody deletes it.
+- **How a session moves.** Its machine sends the files while it is idle, holds messages, stops it, sends the transcript, and
+  asks the new machine to resume it: `claude --bg --resume <uuid>` finds a transcript in any project directory and keeps the
+  ID, unless a job of that ID exists there, in which case it starts a copy; hence `claude rm` first.
+- **What stays behind** is an ordinary stopped entity named `[MOVED] <new id>` (`Entity.MovedTo`): a new field would have
+  broken the signatures that older versions check. The alias is claimed on the new machine as one step older than the old
+  claim, so it wins whichever news arrives first.
+- **Messages** for the old ID are answered `moved` with the new ID; the machine of the sender sends them on, since only it may
+  speak for its sessions.
+- Known limit: if the old machine's daemon is restarted in the seconds between the stop and the answer, the next message may
+  start the session there as well.
+- Tests: `internal/workspace`, `internal/daemon/move_test.go`, `tests/workspace_e2e.sh` (two daemons, a fake claude, in CI).

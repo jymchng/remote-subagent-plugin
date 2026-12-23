@@ -31,6 +31,8 @@ The new session does not see your conversation, so put everything it needs into 
 | `--allow-spawn <n>` | let the session start sessions itself, `n` levels deep; default 0, it cannot |
 | `--notify <when>` | when the session that started it is told what became of the work: `auto` (default) once the first turn ends, unless the reply already had the answer; `every` after every turn; `off` |
 | `--worktree <base>` | give the session a Git worktree and branch of its own, made from `<base>` (`HEAD`, `main`, a commit) of the repository at `--cwd` |
+| `--repo <dir>` | give the session a copy of your Git repository, with your uncommitted changes, on whichever machine it runs; `.` is the directory you are in. See [Your repository on another machine](#your-repository-on-another-machine) |
+| `--repo-untracked <true\|false>` | with `--repo`: send untracked files too, except those Git ignores. On the command line it takes no value |
 
 Only for a remote session:
 
@@ -42,7 +44,9 @@ Only for a remote session:
 | `--exclude <machine>` | with `auto`: not this one |
 
 Some prompts of an Agent call start nothing: `/machines` lists the machines, `/list` the sessions, `@<alias> /kill` stops a
-session, and `@<alias> /result` and `/wait` read answers (next section).
+session, `@<alias> /peek` says what it is doing, and `@<alias> /result` and `/wait` read answers (next section).
+`@<alias> /fetch` and `@<alias> /move <machine>` are [further down](#your-repository-on-another-machine). Claude also has
+most of these as [tools](#tools-for-claude).
 
 ## Getting the answer
 
@@ -63,6 +67,8 @@ A spawn waits up to `--wait` seconds for the first answer. After that:
   rsap wait tests docs lint --timeout 30m
   ```
 
+- **See what it is doing:** `rsap peek builder` shows how long the turn has run, the last tool calls and the last text. What
+  looks like a password or token is hidden, as far as RSAP can tell.
 - **Ask and wait:** `rsap send --wait 120 builder "Did the tests pass?"` prints the answer to that message.
 
 In Claude, the prompts are `@builder /result` and `/wait [any] [SECONDS] tests docs lint` (default 600 seconds).
@@ -76,7 +82,7 @@ In Claude, the prompts are `@builder /result` and `/wait [any] [SECONDS] tests d
 | `ended` | the session stopped in the middle of a turn | 1 |
 
 What is said in a foreground session cannot be read this way. Results, notices and `--worktree` need 2.9.0 or later on the
-machine that runs the session.
+machine that runs the session; `rsap peek`, `--repo`, `rsap fetch`, `rsap cp` and `rsap move` need 2.10.0.
 
 ## Several sessions in one repository
 
@@ -86,12 +92,72 @@ rsap spawn local --name fix-login --cwd ~/src/app --worktree main "Fix the login
 
 `--worktree <base>` gives the session a checkout of its own, `.claude/worktrees/fix-login` in that repository, on a new branch
 `rsap/fix-login` made from `<base>`. Sessions then do not touch each other's files or yours. On another machine, `--cwd` must
-name the repository there; RSAP does not copy it. The directory needs the same trust as before: `rsap trust` marks a
+name the repository there; to send yours along, use `--repo` (next section). The directory needs the same trust as before: `rsap trust` marks a
 repository. The worktree and the branch stay when the session stops. Remove them when you have merged the work:
 
 ```
 git worktree remove .claude/worktrees/fix-login && git branch -d rsap/fix-login
 ```
+
+## Your repository on another machine
+
+```
+rsap spawn remote --machine box2 --name tests --repo . "Run the whole test suite and fix what fails. Commit."
+rsap fetch tests
+```
+
+`--repo` sends the commits of your repository and your uncommitted changes to the machine of the session, which works in
+`~/.rsap/work/<alias>/<repository>` on the branch `rsap/<alias>`. Your changes are uncommitted there too, so `git diff` shows
+them. The machine keeps the history, so the next hand-off of the same repository sends only what is new.
+
+`rsap fetch <address>` brings the work back: the commits of the session, and what it has not committed as one more commit
+marked `WIP`, as the branch `rsap/<alias>` of the repository you are in (`--into`, `--branch`). Your checked-out branch and
+your files are not touched. If your branch of that name has other commits, or is checked out, nothing is changed and you are
+told. It works for any background session in a Git repository, not only after `--repo`.
+
+`rsap cp` copies single files and directories, relative to the working directory of the session:
+
+```
+rsap cp tests:coverage/report.html .
+rsap cp fixtures/ tests:testdata
+```
+
+What does not travel:
+
+- files whose names match `workspace.exclude`, by default `.env`, `*.pem`, `*.key` and SSH keys. You are told which. If such
+  a file is part of a commit, `--repo` is refused, since the history would carry it. `rsap cp` sends one that you name yourself;
+- files that Git ignores, and untracked files unless you ask for them;
+- the contents of submodules and Git LFS files; the remotes and other settings of your repository;
+- anything over `workspace.max_bytes` (512 MiB). A shallow clone must be completed first (`git fetch --unshallow`).
+
+The copy stays when the session stops; delete the directory when you have fetched the work.
+
+## Moving a session to another machine
+
+```
+rsap move builder box3        # or: auto
+```
+
+The session goes on there with the same conversation, model, permission mode and alias, and its files go with it: of a Git
+repository the commits, the branch and all changes; any other directory as it is. `--cwd <dir>` sends no files and continues in
+a directory that exists on the new machine. The new copy is in `~/.rsap/work/<alias>`; the old directory is not deleted.
+
+- Only an idle or stopped background session can be moved. In the middle of a turn it is refused with `session_busy`:
+  `rsap wait` for it first.
+- Messages that arrive meanwhile wait and are delivered on the new machine. The ID changes with the machine
+  (`box2/6a6dc353` becomes `box3/6a6dc353`); the old one keeps working as an address.
+- If anything fails, the session stays where it was.
+- Files that Git ignores (installed packages, build output) are not sent, and commands it had running in the background end.
+  The session is told where it is now.
+- A session that works in your home directory needs `--cwd`. Machines reached over SSH cannot take part.
+- Every machine of the mesh needs 2.10.0: older ones do not follow a session that has moved.
+
+## Tools for Claude
+
+The plugin starts an MCP server, `rsap mcp`, with every Claude Code session, those that RSAP started included. Its tools answer
+like any other tool: `mesh_machines`, `mesh_sessions`, `session_result`, `session_wait`, `session_peek`, `session_stop`,
+`message_status` and `workspace_fetch`. `session_stop` stops only what the session has started itself, unless it is told to
+force it. Sessions are still started with the Agent tool. `mcp.enabled = false` turns the server off.
 
 ## Sessions that start sessions
 
@@ -172,6 +238,10 @@ overrides it. Keys marked "yes" apply with `rsap config reload`, the others afte
 | `spawn.max_depth` | `3` |  | how deep sessions may start sessions (1: only sessions you started yourself may) |
 | `spawn.max_tree` | `16` |  | live sessions started by spawned sessions, per tree |
 | `spawn.max_tree_total` | `64` |  | the same over a tree's life, ended sessions included |
+| `workspace.max_bytes` | `536870912` | yes | largest hand-off, fetch, copy or move of files; both machines check |
+| `workspace.cache_bytes` | `2147483648` | yes | repository history kept from earlier hand-offs, so that the next one is small |
+| `workspace.exclude` | `.env,*.pem,*.key,id_rsa*,id_dsa*,id_ecdsa*,id_ed25519*` | yes | file names (patterns) that never leave this machine in a hand-off, fetch, directory copy or move |
+| `mcp.enabled` | `true` |  | `rsap mcp` offers its tools to Claude Code sessions; read when a session starts |
 | `ssh.binary` | `ssh` |  | the ssh client |
 | `ssh.allow_adhoc` | `false` |  | Agent calls may name any ssh://[user@]host, not only registered hosts: a model can then reach every machine your keys open |
 | `ssh.connect_timeout` | `10s` |  | how long ssh may take to connect |
@@ -198,7 +268,13 @@ A refused Agent call answers `[RSAP ERROR <code>]`, `rsap spawn` prints `[<code>
 | `alias_taken` | another session of the mesh has this name: choose another |
 | `depth_exceeded` | the caller may not start sessions, or not this deep: see [above](#sessions-that-start-sessions) |
 | `tree_budget` | the tree is full: stop finished sessions, or let the caller do the rest itself |
+| `workspace_too_large`, `workspace_excluded`, `no_repository`, `git_missing` | the repository of `--repo` cannot be sent; the message says why |
+| `fetch_conflict`, `unrelated_repository` | `rsap fetch` would overwrite work, or this is another repository: use `--branch` or `--into` |
+| `bad_path` | `rsap cp` takes only paths inside the working directory of the session |
+| `session_busy` | only an idle session can be moved: `rsap wait` for it |
+| `move_ambiguous` | the link broke during the move. RSAP goes on asking; `rsap ls` shows where the session is |
+| `unsupported` | a machine runs an older RSAP: `rsap upgrade` there |
 | `caller_unknown` | the calling session is too new to be known here: try again in a few seconds |
 
 `rsap status` and `rsap doctor` check the daemon, the links and the installed Claude Code version; `rsap tail` shows messages
-and spawns as they happen, and `~/.rsap/audit.log` records every spawn, stop, join, revocation and alias change.
+and spawns as they happen, and `~/.rsap/audit.log` records every spawn, stop, move, hand-off, fetch, copy, join, revocation and alias change.

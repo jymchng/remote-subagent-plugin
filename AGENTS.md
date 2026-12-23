@@ -50,10 +50,12 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `sshconn` | a mesh link's bytes through the system's `ssh` (`ssh://` addresses, only ever from local configuration) |
 | `sshhost`, `guest` | sessions on SSH hosts that are not in the mesh (PRD-35): host table, probe script and binary delivery; the far end (`rsap guest serve\|attach`). The mesh side is `mesh/guest.go`, the daemon side `daemon/guests.go` (sponsor) and `daemon/guestmode.go` (guest) |
 | `obs`, `audit` | metrics, trace IDs and span events, the JSON log with rotation and redaction; the append-only audit trail (`~/.rsap/audit.log`) |
-| `daemon` | wires everything; `results.go` waits for sessions and tells the parent when one is done (PRD-24); the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
+| `daemon` | wires everything; `results.go` waits for sessions and tells the parent when one is done (PRD-24); `workspace.go` serves files and `move.go` moves sessions (PRD-25); the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
 | `config` | `RSAP_HOME/config.toml` (strict TOML subset), defaults, `RSAP_<SECTION>_<KEY>` overrides, what reloads |
 | `lazyre` | package-level regular expressions compiled on first use (start-up time, P16-R11) |
 | `cli` | every `rsap` command, each with `--help` (`help.go`, golden files); `MachineName()` is `machine.name` (`RSAP_MACHINE`), else the mesh identity's name, else the hostname |
+| `workspace` | files between machines (PRD-25): Git snapshots, packs and checkouts, confined file copies (`os.Root`), chunked transfers |
+| `mcp` | the MCP server of the plugin (PRD-28): JSON-RPC on stdio, tools over the admin socket |
 | `leakcheck` | standard-library goroutine-leak check, run after every link, router and spool test |
 | `sim`, `faults` | deterministic simulation of the real registry, spool and dedup (200 seeds per test run, 10,000 in `nightly-sim.yml`); fault injection on real `rsap serve` processes with fake sessions (`faults/testdata/sink`) |
 
@@ -197,6 +199,10 @@ warns outside 2.1.332 to 2.1.352):
   `~/.claude/sessions/<pid>.json`. One that ended its turn with a question is `"state":"blocked"` in `claude agents`.
 - `claude agents --json` takes seconds on a busy machine: cache it briefly and share one call between threads.
 - `claude stop` returns before the process has exited. `rsap down` likewise tolerates a daemon that is already gone.
+- `--resume <uuid>` finds the transcript in any project directory, and new turns are appended to that file. With no job of
+  that ID on the machine it takes other flags (`--name`, `--model`, `--settings`, …) and keeps the ID; with one, flags make a
+  copy. `claude rm <id>` removes the job and keeps the transcript. `~/.claude/jobs/<id>/state.json` has the flags
+  (`respawnFlags`). `rsap move` rests on this (checked with 2.1.356).
 - The gateway environment travels in `--settings ~/.rsap/claude-settings.json`, because the background service may
   have started without it.
 
@@ -215,6 +221,7 @@ warns outside 2.1.332 to 2.1.352):
 - `tests/nested_e2e.sh`: sessions that start sessions, on two daemons with a fake claude: rights, budgets, `stop --tree`.
 - `tests/results_e2e.sh`: results, waiting, notices to the parent and worktrees, on two daemons with a fake claude;
   `tests/w9_results_e2e.sh` is the same with real Claude Code.
+- `tests/workspace_e2e.sh`: `--repo`, fetch, cp, move and the MCP server, on two daemons with a fake claude.
 - `tests/ssh_e2e.sh`: sessions on SSH hosts without RSAP, from the first copy to purge and promotion (needs `sshd`).
 - `.github/workflows/nightly-sim.yml`: 10,000 simulation seeds and 10 minutes of fuzzing per target, nightly. A
   fuzz failure uploads its input: check it in under the package's `testdata/fuzz/` with the fix.

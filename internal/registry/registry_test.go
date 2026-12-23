@@ -348,3 +348,40 @@ func TestHybridClockOrdersAcrossSkew(t *testing.T) {
 		t.Fatalf("a claim made after seeing a remote claim must be stamped after it: %d <= %d", se.AliasAt, fe.AliasAt)
 	}
 }
+
+// The address of a session that has moved leads to it, also after a second move and one back.
+func TestFollow(t *testing.T) {
+	r := New("a")
+	put := func(e entity.Entity) {
+		if err := r.Put(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(id, want entity.ID) {
+		t.Helper()
+		if e, ok := r.Snapshot().Follow(id); !ok || e.ID != want {
+			t.Fatalf("%s leads to %+v, not %s", id, e, want)
+		}
+	}
+	e := entity.Entity{ID: "a/11111111", Machine: "a", Role: entity.RoleBG, Alias: "x", SessionID: "11111111-0"}
+	put(e.Moved("b/11111111"))
+	at("a/11111111", "a/11111111") // b has not told of it yet
+	now := e
+	now.ID, now.Machine = "b/11111111", "b"
+	put(now)
+	at("a/11111111", "b/11111111")
+	put(now.Moved("c/11111111"))
+	now.ID, now.Machine = "c/11111111", "c"
+	put(now)
+	at("a/11111111", "c/11111111")
+	put(now.Moved("a/11111111")) // back; a's own entity is still what it left behind
+	if _, ok := r.Snapshot().Follow("b/11111111"); !ok {
+		t.Fatal("lost")
+	}
+	put(e)
+	at("b/11111111", "a/11111111")
+	at("a/11111111", "a/11111111")
+	if e.MovedTo() != "" || e.Moved("nonsense").MovedTo() != "" {
+		t.Fatal("not a move")
+	}
+}
