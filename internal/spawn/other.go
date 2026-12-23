@@ -758,6 +758,11 @@ func (s *Spawner) loadOthers() {
 // ScanOthers registers the sessions of other agents that the user has open, so that they can be sent messages, and
 // removes those that are gone.
 func (s *Spawner) ScanOthers(ctx context.Context) {
+	for _, i := range agent.Infos {
+		if s.others.drivers[i.Name] == nil { // switched off
+			s.dropLost(i.Name)
+		}
+	}
 	for name, d := range s.others.drivers {
 		s.closeIdle(name)
 		l, ok := d.(agent.Lister)
@@ -765,14 +770,14 @@ func (s *Spawner) ScanOthers(ctx context.Context) {
 			continue
 		}
 		if _, err := s.agentVersion(ctx, name); err != nil {
+			s.dropLost(name)
 			continue
 		}
 		lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		fs, err := l.List(lctx)
 		cancel()
 		if err != nil {
-			s.logf("cannot list the sessions of %s: %v", name, err)
-			continue
+			s.logf("cannot list all sessions of %s: %v", name, err)
 		}
 		open := map[entity.ID]bool{}
 		for _, f := range fs {
@@ -792,12 +797,24 @@ func (s *Spawner) ScanOthers(ctx context.Context) {
 			}
 		}
 		for _, o := range s.others.live(name) {
-			if o.found && !open[o.id] {
+			if o.found && !open[o.id] && err == nil {
 				o.mu.Lock()
 				o.stopped = true
 				s.dropFound(o)
 				o.mu.Unlock()
 			}
+		}
+		if err == nil {
+			s.dropLost(name)
+		}
+	}
+}
+
+// dropLost removes the user's sessions that the registry still has from before the daemon restarted and that are not open now.
+func (s *Spawner) dropLost(name string) {
+	for _, e := range s.reg.Snapshot().All() {
+		if e.Machine == s.cfg.Machine && e.Role == entity.RoleFG && e.With() == name && s.other(e.ID) == nil {
+			_ = s.reg.Remove(e.ID)
 		}
 	}
 }

@@ -158,35 +158,85 @@ func TestStopOnAHungServer(t *testing.T) {
 
 // A session that its user opened can be written to, but RSAP does not end it.
 func TestSessionOfTheUserIsFound(t *testing.T) {
+	for name, args := range map[string][]string{
+		"onlybash": {"--bg", "--name", "mine", "--json", "SAY hello"},
+		"codex":    {"terminal"},
+		"opencode": {"--port", "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newOtherWorld(t, name)
+			cmd := exec.Command(filepath.Join(w.bin, name), args...)
+			cmd.Dir, cmd.Env = w.work, append(os.Environ(), w.cfg.AgentEnv...)
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			go func() { _ = cmd.Wait() }()
+			ctx := context.Background()
+			work, _ := filepath.EvalSymlinks(w.work)
+			sessions := func() (l []*entity.Entity) {
+				w.sp.ScanOthers(ctx)
+				for _, e := range w.reg.Snapshot().All() {
+					if d, _ := filepath.EvalSymlinks(e.Cwd); name == "onlybash" || d == work { // whoever runs this test may have an OpenCode open
+						l = append(l, e)
+					}
+				}
+				return l
+			}
+			var l []*entity.Entity
+			for i := 0; len(l) == 0 && i < 100; i++ {
+				time.Sleep(100 * time.Millisecond)
+				l = sessions()
+			}
+			if len(l) != 1 || l[0].Role != entity.RoleFG || l[0].With() != name || l[0].Name != "mine" && name != "onlybash" {
+				t.Fatalf("%+v", l)
+			}
+			id := l[0].ID
+			if err := w.sp.Stop(ctx, id); err == nil {
+				t.Error("the user's session was stopped")
+			}
+			for i := 0; ; i++ {
+				if res, err := w.sp.Result(ctx, id, 0, 0, time.Second); err == nil && res.Text == "hello" {
+					break
+				} else if i > 50 {
+					t.Fatalf("%+v %v", res, err)
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			if err := w.sp.Deliver(ctx, id, []byte("SAY got it")); err != nil {
+				t.Fatal(err)
+			}
+			if res, err := w.sp.Result(ctx, id, 0, 1, 10*time.Second); err != nil || res.Text != "got it" {
+				t.Errorf("%+v %v", res, err)
+			}
+			if err := w.sp.Wake(ctx, id, [][]byte{[]byte("SAY awake")}); err != nil {
+				t.Fatal(err)
+			}
+			if res, err := w.sp.Result(ctx, id, 0, 2, 10*time.Second); err != nil || res.Text != "awake" {
+				t.Errorf("%+v %v", res, err)
+			}
+			_ = exec.Command("pkill", "-KILL", "-f", w.bin+"/").Run()
+			for i := 0; len(sessions()) != 0; i++ {
+				if i > 50 {
+					t.Fatal("it stays in the list after its end")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// The registry outlives the daemon. A session that its user closed while no daemon ran must not stay in it.
+func TestSessionClosedWhileTheDaemonWasDown(t *testing.T) {
 	w := newOtherWorld(t, "onlybash")
-	cmd := exec.Command(filepath.Join(w.bin, "onlybash"), "--bg", "--name", "mine", "--json", "SAY hello")
-	cmd.Dir, cmd.Env = w.work, append(os.Environ(), w.cfg.AgentEnv...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
-	ctx := context.Background()
-	w.sp.ScanOthers(ctx)
-	l := w.reg.Snapshot().All()
-	if len(l) != 1 || l[0].Role != entity.RoleFG || l[0].With() != "onlybash" {
-		t.Fatalf("%+v", l)
-	}
-	id := l[0].ID
-	if err := w.sp.Stop(ctx, id); err == nil {
-		t.Error("the user's session was stopped")
-	}
-	if err := w.sp.Deliver(ctx, id, []byte("SAY got it")); err != nil {
-		t.Fatal(err)
-	}
-	if res, err := w.sp.Result(ctx, id, 0, 1, 10*time.Second); err != nil || res.Text != "got it" {
-		t.Errorf("%+v %v", res, err)
-	}
-	_ = exec.Command("pkill", "-KILL", "-f", w.bin+"/").Run()
-	for i := 0; w.reg.Snapshot().Len() != 0; i++ {
-		if i > 50 {
-			t.Fatal("it stays in the list after its end")
+	for _, a := range []string{"onlybash", "codex"} { // codex is switched off
+		id, _ := entity.MakeID(w.cfg.Machine, agent.Short(a, "gone"))
+		if err := w.reg.Put(entity.Entity{ID: id, Machine: w.cfg.Machine, Role: entity.RoleFG, SessionID: entity.OtherSession(a, "gone"), Status: entity.StatusIdle}); err != nil {
+			t.Fatal(err)
 		}
-		w.sp.ScanOthers(ctx)
-		time.Sleep(100 * time.Millisecond)
+	}
+	w.sp.ScanOthers(context.Background())
+	if l := w.reg.Snapshot().All(); len(l) != 0 {
+		t.Errorf("%+v", l)
 	}
 }
 

@@ -19,7 +19,7 @@ stopall() { for s in $(m "$1" ls --json 2>/dev/null | python3 -c 'import json,sy
 for e in json.load(sys.stdin)["entities"]:
     if e["id"].startswith(sys.argv[1]+"/") and e["status"] in ("busy","idle"): print(e["id"])' "$1" 2>/dev/null); do m "$1" stop "$s" --yes >/dev/null 2>&1 || true; done; }
 cleanup() { SID=""; [ -x "$E/bin/rsap" ] || return 0; for w in a b; do stopall $w; m $w down >/dev/null 2>&1 || true; done; }
-trap 'cleanup; rm -rf "$E"' EXIT
+trap 'cleanup; pkill -f "^$E/.*(codex|fdx|onlybash|opencode)" || true; rm -rf "$E"' EXIT # sessions of the fakes outlive the daemons
 rm -rf "$E"; mkdir -p "$E"/{a,b}/{state,.claude,bin,w} "$E/bin"
 (cd "$P" && CGO_ENABLED=0 go build -buildvcs=false -o "$E/bin/rsap" ./cmd/rsap && go build -o "$E/bin/claude" ./internal/spawn/testdata/fakeclaude &&
   go build -o "$E/bin/fakeagent" ./internal/agent/testdata/fakeagent) || fail "build"

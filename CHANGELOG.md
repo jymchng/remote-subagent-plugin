@@ -5,6 +5,18 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-23
+
+### Added
+- OpenCode sessions that you opened yourself appear in `rsap ls` and can be sent messages, when OpenCode was started with a port
+  (`opencode --port 0`). They keep the agent and model you chose.
+
+### Fixed
+- Waking a Codex session that you opened yourself could start a second Codex server instead of using Codex's own. (That such
+  sessions can be sent messages was already so in 2.11.0; its documentation said they cannot.)
+- A session of another agent that you opened yourself and closed while the daemon was not running stayed in `rsap ls`.
+- When one server of an agent does not answer, sessions found earlier are no longer dropped from the list.
+
 ## [2.11.0] - 2026-12-23
 
 Sessions of other coding agents: Codex, fdx, onlybash and OpenCode (PRD-37). Upgrade every machine of the mesh: older ones cannot
