@@ -509,7 +509,13 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		}
 	}
 	var parent entity.ID
-	if req.CallerSession != "" {
+	if strings.HasPrefix(req.CallerSession, keyPrefix) { // the shell of a session of another agent
+		r := d.callerOp(ctx, req)
+		if r.Code != "" {
+			return fail(r.Code, "%s. A session starts others with the tool session_spawn", r.Error)
+		}
+		parent = entity.ID(r.ID)
+	} else if req.CallerSession != "" {
 		if e, ok := d.sessionByClaudeID(req.CallerSession); ok {
 			parent = e.ID
 		}

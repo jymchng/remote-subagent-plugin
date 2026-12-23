@@ -136,7 +136,7 @@ func TestStopOnAHungServer(t *testing.T) {
 	if err := w.sp.Deliver(context.Background(), r.ID, []byte("HANG")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(500 * time.Millisecond)
 	begun := time.Now()
 	if err := w.sp.Stop(context.Background(), r.ID); err != nil {
 		t.Fatal(err)

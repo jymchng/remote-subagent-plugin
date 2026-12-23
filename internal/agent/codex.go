@@ -146,7 +146,7 @@ func (c *Codex) serve(ctx context.Context, s *Session) error {
 		}
 	}
 	log := filepath.Join(s.Dir, "log")
-	if s.PID, err = start(bin, s.Cwd, log, with(c.Env, "RSAP_AGENT_KEY="+s.Key), args); err != nil {
+	if s.PID, err = start(bin, s.Cwd, log, with(c.Env, "RSAP_AGENT_KEY="+s.Key, CallerEnv+"=key:"+s.Key), args); err != nil {
 		return err
 	}
 	s.Began = began(s.PID)

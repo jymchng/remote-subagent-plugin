@@ -66,6 +66,10 @@ until_ "l-codex hears nothing from r-onlybash: $(m a result r-onlybash 2>&1)" an
 
 say "who may start sessions"
 OUT=$(m a send --wait 30 r-codex 'CALL session_spawn {"prompt":"x","with":"codex"}'); has "$OUT" depth_exceeded || fail "a session without the right started one: $OUT"
+for n in codex fdx opencode; do
+  OUT=$(m a send --wait 30 "r-$n" "RUN RSAP_HOME=$E/b/.rsap $E/bin/rsap spawn local --with codex --wait 0 x" 2>/dev/null || true)
+  has "$OUT" depth_exceeded || has "$OUT" "with the tool session_spawn" || fail "the shell of r-$n may start a session: $OUT"
+done
 OUT=$(m a spawn local --with codex --name boss --allow-spawn 1 --cwd "$E/a/w" --wait 40 'CALL session_spawn {"prompt":"SAY I am the child","with":"onlybash","name":"kid","seconds":20}') || fail "boss: $OUT"
 has "$OUT" "I am the child" || fail "boss got no answer of its child: $OUT"
 m a ls --tree | grep -A1 ' boss' | grep -q kid || fail "kid is not under boss: $(m a ls --tree)"

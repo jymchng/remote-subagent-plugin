@@ -240,6 +240,10 @@ func oneLine(s string, n int) string {
 	return s
 }
 
+// CallerEnv names, in the shell of a session of another agent, that session to `rsap spawn`, which then holds it to the
+// limits of the session (PRD-29). It is not called a key, because Codex keeps variables with such names from its shell.
+const CallerEnv = "RSAP_CALLER"
+
 // QuietTools are the tools of RSAP's MCP server that a session which RSAP started may use without asking: they read,
 // or answer a message. Starting and stopping sessions and fetching files is up to the agent's own permission settings.
 var QuietTools = []string{"mesh_machines", "mesh_sessions", "session_result", "session_wait", "session_peek", "message_status", "session_send"}

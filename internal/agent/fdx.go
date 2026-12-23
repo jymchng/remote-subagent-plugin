@@ -133,7 +133,7 @@ func (f *Fdx) env(s *Session) ([]string, error) {
 	if err == nil {
 		err = os.WriteFile(path, b, 0o600)
 	}
-	env := []string{"FDX_SETTINGS=" + path}
+	env := []string{"FDX_SETTINGS=" + path, CallerEnv + "=key:" + s.Key}
 	if s.Model != "" {
 		env = append(env, "FDX_MODEL="+s.Model)
 	}

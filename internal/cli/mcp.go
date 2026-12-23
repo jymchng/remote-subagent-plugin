@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/mcp"
 )
 
@@ -46,6 +48,11 @@ func askDaemon(ctx context.Context, req map[string]any, out any, timeout time.Du
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// shellCaller is the session in whose shell this command runs, "" for a person's.
+func shellCaller() string {
+	return cmp.Or(os.Getenv(agent.CallerEnv), os.Getenv("CLAUDE_CODE_SESSION_ID"))
 }
 
 // callerSession is the session whose Claude Code started this process: named in the environment, or found by the

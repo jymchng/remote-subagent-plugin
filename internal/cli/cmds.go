@@ -135,7 +135,7 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		"repo": *repo, "repo_untracked": *untracked,
 		"op": "spawn", "prompt": prompt, "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "with": *with, "cwd": *cwd, "wait": *wait,
-		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": shellCaller(),
 	}
 	var r daemon.SpawnReply
 	if err := adminRPCTimeout(req, &r, time.Duration(*wait*float64(time.Second))+120*time.Second); err != nil {

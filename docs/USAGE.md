@@ -219,6 +219,8 @@ session that started them work as described here, between machines and on SSH ho
   allowed from the start, the rest is up to the agent's permission settings. onlybash uses its own `send_message`.
 - To give these tools to a session you open yourself, add `rsap mcp --all` as an MCP server to that agent's settings. Messages from
   such a session have no return address, because RSAP cannot know who sent them.
+- `rsap spawn` in the shell of such a session is held to the same limits as its tools. onlybash is the exception: RSAP cannot tell
+  its shell from yours.
 - `rsap move` moves only sessions of Claude Code. An SSH host uses the login that the agent has there: `--forward-settings`
   covers only Claude Code.
 - `agents.<name> = "off"` in the settings leaves an agent alone; a path there names the program to use.

@@ -86,7 +86,7 @@ func (o *OpenCode) serve(ctx context.Context) (sv openServer, err error) {
 	}
 	log := filepath.Join(o.Dir, "server.log")
 	sv = openServer{Password: Secret()}
-	env := with(o.Env, "OPENCODE_SERVER_PASSWORD="+sv.Password, "OPENCODE_SERVER_USERNAME=opencode", "OPENCODE_CONFIG_CONTENT="+o.config())
+	env := with(o.Env, CallerEnv+"=key:"+o.Key, "OPENCODE_SERVER_PASSWORD="+sv.Password, "OPENCODE_SERVER_USERNAME=opencode", "OPENCODE_CONFIG_CONTENT="+o.config())
 	if sv.PID, err = start(bin, o.Dir, log, env, []string{"serve", "--hostname", "127.0.0.1", "--port", "0"}); err != nil {
 		return sv, err
 	}

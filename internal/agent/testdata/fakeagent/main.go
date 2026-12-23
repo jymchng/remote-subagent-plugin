@@ -6,6 +6,7 @@
 //	SLEEP n [SAY x] waits n seconds first
 //	FAIL x          fails with x
 //	ASK             stops at a question for permission
+//	RUN cmd         runs cmd in a shell and answers RESULT with what it prints
 //	HANG            stops the whole program, which answers nothing any more
 //	CALL tool json  calls a tool of the MCP server it was given and answers RESULT with what it returns
 package main
@@ -175,7 +176,7 @@ func (c *conv) set(f func(t *turn)) (open bool) {
 	return true
 }
 
-var order = regexp.MustCompile(`(?m)^(?:SLEEP (\d+) ?)?(SAY|FAIL|ASK|CALL|HANG)? ?(.*)$`)
+var order = regexp.MustCompile(`(?m)^(?:SLEEP (\d+) ?)?(SAY|FAIL|ASK|CALL|RUN|HANG)? ?(.*)$`)
 
 func (c *conv) run(text string, stop chan struct{}) {
 	for {
@@ -198,7 +199,13 @@ func (c *conv) run(text string, stop chan struct{}) {
 				say = m[3]
 			case "FAIL":
 				say, state = m[3], "failed"
+			case "RUN":
+				cmd := exec.Command("/bin/sh", "-c", m[3])
+				cmd.Dir, cmd.Env = c.Cwd, append(os.Environ(), c.env...)
+				out, _ := cmd.CombinedOutput()
+				say = "RESULT " + strings.Join(strings.Fields(string(out)), " ")
 			case "HANG":
+				time.Sleep(200 * time.Millisecond) // the message is answered
 				_ = syscall.Kill(os.Getpid(), syscall.SIGSTOP)
 			case "ASK":
 				c.set(func(t *turn) { t.State = "asks" })

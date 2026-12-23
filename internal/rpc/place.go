@@ -71,7 +71,7 @@ func (e *PlaceError) Error() string     { return e.Code + ": " + e.Message }
 func (e *PlaceError) ErrorCode() string { return e.Code }
 
 // runs reports whether c has the coding agent that is asked for.
-func (c Candidate) runs(with string) bool {
+func (c *Candidate) runs(with string) bool {
 	if with == "" {
 		return c.HasClaude
 	}
@@ -95,9 +95,9 @@ func Place(cands []Candidate, req PlaceRequest) (Candidate, Reason, error) {
 		return placeExplicit(cands, req.Prefer, req.With)
 	}
 
-	var ok []Candidate
-	for _, c := range cands {
-		if len(lacks(c, req, now)) == 0 {
+	ok := make([]*Candidate, 0, len(cands)) // pointers: a Candidate is large, and sorting moves them about
+	for i := range cands {
+		if c := &cands[i]; len(lacks(c, req, now)) == 0 {
 			ok = append(ok, c)
 		}
 	}
@@ -122,7 +122,7 @@ func Place(cands []Candidate, req PlaceRequest) (Candidate, Reason, error) {
 			maxSess = c.Sessions
 		}
 	}
-	score := func(c Candidate) float64 {
+	score := func(c *Candidate) float64 {
 		s := 0.0
 		if maxRAM > 0 {
 			s += w.RAM * float64(c.FreeRAM) / float64(maxRAM)
@@ -161,7 +161,7 @@ func Place(cands []Candidate, req PlaceRequest) (Candidate, Reason, error) {
 	if len(ok) > 1 {
 		reason += fmt.Sprintf(" (score %.2f, best of %d)", scores[best.Machine], len(ok))
 	}
-	return best, Reason(reason), nil
+	return *best, Reason(reason), nil
 }
 
 func placeExplicit(cands []Candidate, name, with string) (Candidate, Reason, error) {
@@ -195,7 +195,7 @@ func placeExplicit(cands []Candidate, name, with string) (Candidate, Reason, err
 }
 
 // lacks lists why c cannot take the session; empty means it fits.
-func lacks(c Candidate, req PlaceRequest, now time.Time) []string {
+func lacks(c *Candidate, req PlaceRequest, now time.Time) []string {
 	var l []string
 	if contains(req.Exclude, c.Machine) {
 		l = append(l, "excluded")
@@ -233,7 +233,7 @@ func noFit(cands []Candidate, req PlaceRequest, now time.Time) error {
 	}
 	all := make([]scored, 0, len(cands))
 	for _, c := range cands {
-		all = append(all, scored{c, lacks(c, req, now)})
+		all = append(all, scored{c, lacks(&c, req, now)})
 	}
 	sort.SliceStable(all, func(i, j int) bool {
 		if len(all[i].l) != len(all[j].l) {

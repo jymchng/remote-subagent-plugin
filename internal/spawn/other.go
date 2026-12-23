@@ -96,7 +96,7 @@ func (s *Spawner) initOthers() error {
 	var env []string
 	for _, e := range buildEnv(os.Environ(), s.cfg.AgentEnv) {
 		// What belongs to the session the daemon was started from says nothing about a session of another agent.
-		if !strings.HasPrefix(e, "RSAP_DISABLE=") && !strings.HasPrefix(e, "CLAUDE_CODE_") && !strings.HasPrefix(e, "RSAP_AGENT_KEY=") {
+		if !strings.HasPrefix(e, "RSAP_DISABLE=") && !strings.HasPrefix(e, "CLAUDE_CODE_") && !strings.HasPrefix(e, "RSAP_AGENT_KEY=") && !strings.HasPrefix(e, agent.CallerEnv+"=") {
 			env = append(env, e)
 		}
 	}

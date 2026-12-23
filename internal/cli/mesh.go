@@ -344,7 +344,7 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		"repo": *repo, "repo_untracked": *untracked,
 		"op": "spawn", "remote": true, "machine": *machine, "agent_sock": os.Getenv("SSH_AUTH_SOCK"), "prompt": prompt, "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "with": *with, "cwd": *cwd, "wait": *wait, "min_ram": *minRAM, "min_disk": *minDisk,
-		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": shellCaller(),
 	}
 	if *tag != "" {
 		req["tags"] = []string{*tag}
