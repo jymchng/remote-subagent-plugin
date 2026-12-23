@@ -1,6 +1,8 @@
 package spawn
 
 import (
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+
 	"bufio"
 	"bytes"
 	"context"
@@ -186,6 +188,9 @@ func assistantText(raw json.RawMessage) string {
 func (s *Spawner) InTranscript(sessionID, text string) bool {
 	if sessionID == "" {
 		return false
+	}
+	if (entity.Entity{SessionID: sessionID}).With() != "" {
+		return true // its agent took the message into the conversation when it accepted it
 	}
 	paths, _ := filepath.Glob(filepath.Join(s.cfg.ClaudeHome, "projects", "*", sessionID+".jsonl"))
 	for _, p := range paths {

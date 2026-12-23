@@ -112,7 +112,15 @@ func (s *Spawner) Stop(ctx context.Context, id entity.ID) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := s.stopAndWait(ctx, e, short); err != nil {
+	if e.With() != "" {
+		o := s.other(id)
+		if o == nil {
+			return newErr(CodeUnknownSession, "%s has no record of the session %s", s.cfg.Machine, id)
+		}
+		if err := s.stopOther(ctx, o); err != nil {
+			return err
+		}
+	} else if err := s.stopAndWait(ctx, e, short); err != nil {
 		return err
 	}
 	s.cancelTrack(id)
@@ -315,6 +323,12 @@ func (s *Spawner) deliver(ctx context.Context, id entity.ID, lines [][]byte) err
 	if e.SessionID == "" {
 		return newErr(CodeResumeFailed, "session %s has no known session id", id)
 	}
+	if e.With() != "" {
+		if o := s.other(id); o != nil {
+			return s.wakeOther(ctx, o, lines)
+		}
+		return newErr(CodeResumeFailed, "%s has no record of the session %s", s.cfg.Machine, id)
+	}
 	if err := s.checkClaude(ctx); err != nil {
 		return err
 	}
@@ -428,6 +442,7 @@ type candidate struct {
 // re-adopted. Entities this machine already holds are refreshed. It never stops anything.
 func (s *Spawner) Reconcile(ctx context.Context) (Report, error) {
 	var rep Report
+	s.loadOthers()
 	cands := map[string]*candidate{} // by sessionId
 
 	for _, sf := range s.scanSessions() {
@@ -531,7 +546,7 @@ func (s *Spawner) Reconcile(ctx context.Context) (Report, error) {
 				_ = s.reg.Remove(e.ID)
 				continue
 			}
-			if e.Machine != s.cfg.Machine || e.Role != entity.RoleBG || e.Label == entity.LabelNone || seen[e.ID] {
+			if e.Machine != s.cfg.Machine || e.Role != entity.RoleBG || e.Label == entity.LabelNone || seen[e.ID] || e.With() != "" && s.other(e.ID) != nil {
 				continue
 			}
 			if e.Status != entity.StatusOrphaned {

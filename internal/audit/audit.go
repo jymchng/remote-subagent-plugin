@@ -84,6 +84,7 @@ type Event struct {
 	Mode         string    `json:"mode,omitempty"` // permission mode of a spawn
 	Model        string    `json:"model,omitempty"`
 	Agent        string    `json:"agent,omitempty"`
+	With         string    `json:"with,omitempty"`      // the coding agent, when it is not Claude Code
 	Transport    string    `json:"transport,omitempty"` // "ssh": a spawn on an SSH guest
 	Root         string    `json:"root,omitempty"`      // spawn: the session at the top of a nested tree (PRD-29)
 	Depth        int       `json:"depth,omitempty"`     // spawn: steps below it
