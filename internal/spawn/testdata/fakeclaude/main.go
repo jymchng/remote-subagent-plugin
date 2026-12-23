@@ -3,6 +3,7 @@
 //	claude --version
 //	claude --bg [--name N] [--permission-mode M] [--model M] [--agent A] [--settings F] [--] PROMPT
 //	claude --bg --resume UUID MSG
+//	claude --bg --resume UUID [flags] -- MSG   (a transcript without a job, as after a move)
 //	claude agents --json --all
 //	claude stop ID
 //	claude rm ID
@@ -26,12 +27,15 @@
 //	FAKE_HANG=1         `--bg` hangs forever
 //	FAKE_BAD_MODEL      a model name `--bg` rejects with an error exit
 //	FAKE_API_ERROR=1    the first turn ends with an API-error reply and no turn_duration
+//	FAKE_LISTEN=1       sessions take messages on their socket and record them in the transcript
 //	FAKE_REPLY          the final assistant text (default "reply to: <prompt>")
 package main
 
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -96,6 +100,16 @@ func main() {
 	case args[0] == "rm":
 		logArgv("rm", args)
 		event("rm " + strings.Join(args[1:], " "))
+		if r, ok := byShort(args[1]); ok && !alive(r.PID) { // the transcript stays
+			dir := filepath.Join(home, "jobs", r.Short)
+			if _, err := os.Stat(filepath.Join(dir, "dirty")); err == nil {
+				die(1, "kept %s: its worktree has uncommitted changes", r.Short)
+			}
+			_ = os.Remove(dbPath(r.UUID))
+			_ = os.RemoveAll(dir)
+		} else {
+			die(1, "no job %s that can be removed", args[1])
+		}
 	case args[0] == "--bg":
 		bg(args)
 	default:
@@ -192,7 +206,7 @@ func newUUID() string {
 // --- claude --bg ----------------------------------------------------------------------
 
 func bg(args []string) {
-	var name, model, agent, resume, prompt string
+	var name, model, agent, mode, resume, prompt string
 	rest := args[1:]
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -206,8 +220,10 @@ func bg(args []string) {
 		switch a {
 		case "--name":
 			name = next()
-		case "--permission-mode", "--settings":
+		case "--settings":
 			next()
+		case "--permission-mode":
+			mode = next()
 		case "--model":
 			model = next()
 		case "--agent":
@@ -237,9 +253,18 @@ func bg(args []string) {
 		logArgv("resume", args)
 		old, ok := load(resume)
 		if !ok {
-			die(1, "No conversation found with session ID: %s", resume)
+			m, _ := filepath.Glob(filepath.Join(home, "projects", "*", resume+".jsonl"))
+			if len(m) == 0 {
+				die(1, "No conversation found with session ID: %s", resume)
+			}
+			cwd, _ := os.Getwd()
+			old = rec{UUID: resume, Short: resume[:8], Name: name, Model: model, Agent: agent, Cwd: cwd,
+				Started: time.Now().UnixMilli(), Project: filepath.Base(filepath.Dir(m[0]))}
+			save(old)
+			saveJob(old.Short, name, mode, model, agent)
+			name = ""
 		}
-		if alive(old.PID) {
+		if alive(old.PID) || name != "" { // running, or flags for a job that exists
 			// AGENTS.md: a RUNNING session cannot take a resumed message; claude starts a COPY.
 			event("copy-created from " + old.Short)
 			cp := old
@@ -266,9 +291,24 @@ func bg(args []string) {
 		Started: time.Now().UnixMilli(), Project: "-fake-" + strconv.Itoa(os.Getpid())}
 	r.Short = r.UUID[:8]
 	save(r)
+	saveJob(r.Short, name, mode, model, agent)
 	launch(r, prompt, false)
 	event("spawn-end " + name)
 	fmt.Printf("backgrounded · %s\n", r.Short)
+}
+
+// saveJob writes what Claude Code remembers of a job's flags.
+func saveJob(short, name, mode, model, agent string) {
+	flags := []string{}
+	for _, f := range [][2]string{{"--name", name}, {"--permission-mode", mode}, {"--model", model}, {"--agent", agent}} {
+		if f[1] != "" {
+			flags = append(flags, f[0], f[1])
+		}
+	}
+	dir := filepath.Join(home, "jobs", short)
+	_ = os.MkdirAll(dir, 0o755)
+	b, _ := json.Marshal(map[string]any{"respawnFlags": flags})
+	_ = os.WriteFile(filepath.Join(dir, "state.json"), b, 0o644)
 }
 
 // launch starts the long-lived fake session process, detached from our stdio.
@@ -317,6 +357,25 @@ func session(args []string) {
 		defer mu.Unlock()
 		b, _ := json.Marshal(v)
 		appendLine(tpath, b)
+	}
+
+	if os.Getenv("FAKE_LISTEN") == "1" {
+		ln, err := net.Listen("unix", filepath.Join(state, "sock-"+strconv.Itoa(pid)+".sock"))
+		if err != nil {
+			die(3, "fakeclaude: %v", err)
+		}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				b, _ := io.ReadAll(c)
+				c.Close()
+				write(map[string]any{"type": "user", "sessionId": uuid, "message": map[string]any{"role": "user", "content": string(b)}})
+				write(map[string]any{"type": "system", "subtype": "turn_duration", "sessionId": uuid})
+			}
+		}()
 	}
 
 	sfile := filepath.Join(home, "sessions", strconv.Itoa(pid)+".json")

@@ -70,6 +70,7 @@ const (
 
 	// Extensions to the PRD list.
 	Waiting   Code = "waiting"   // Observe only: in the recipient's inbox (paced delivery, inbox.go)
+	Moved     Code = "moved"     // the session is on another machine now; Detail is its new ID
 	Malformed Code = "malformed" // the line is not a cross-session line with a from
 	Partial   Code = "partial"   // a broadcast where some but not all recipients delivered
 )
@@ -486,6 +487,16 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 		return
 	}
 	targets, bcast, code, detail := r.resolve(dest, sender)
+	if env.Sender != "" && !bcast && code == "" {
+		if e, ok := r.cfg.Registry.Get(entity.ID(dest)); ok && e.MovedTo() != "" { // see follow
+			to := targets[0].ID
+			if to == e.ID {
+				to = e.MovedTo()
+			}
+			r.reject(done, withTo(base, e.ID), Moved, string(to))
+			return
+		}
+	}
 	key := ""
 	var queued func(entity.ID) func()
 	if env.Sender != "" {
@@ -543,6 +554,9 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	out := append(sc.RewriteFrom("uds:"+peer, displayFrom(sender)), '\n')
 
 	if !bcast {
+		if r.cfg.Remote != nil && r.cfg.Waker != nil && env.Sender == "" {
+			done = r.follow(sender, append([]byte(nil), line...), !env.Control && env.As == "", done)
+		}
 		r.dispatch(ctx, targets[0], out, base, inline, key, env.Group, queued(targets[0].ID), done)
 		return
 	}
@@ -564,6 +578,27 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 			continue
 		}
 		r.dispatch(ctx, e, out, base, false, key, nil, queued(e.ID), child)
+	}
+}
+
+// follow sends a message that waited while its session moved (Moved) after it. A message from another machine is not
+// passed on here: its machine gets the new ID as the answer and sends it there, since only it speaks for its sessions.
+func (r *Router) follow(sender entity.Entity, line []byte, observed bool, done func(Result)) func(Result) {
+	return func(res Result) {
+		if res.Result != Moved {
+			done(res)
+			return
+		}
+		if observed && r.cfg.Observe != nil {
+			r.cfg.Observe(sender, line, res)
+		}
+		to := entity.Entity{ID: entity.ID(res.Detail)}
+		to.Machine, _, _ = to.ID.Split()
+		if e, ok := r.cfg.Registry.Snapshot().Follow(to.ID); ok {
+			to = *e
+		}
+		c, d := r.cfg.Remote(to, sender, line, res.Hops, res.MsgID)
+		r.reject(done, withTo(res, to.ID), c, d)
 	}
 }
 
@@ -691,7 +726,7 @@ func (r *Router) resolve(dest string, sender entity.Entity) (ts []entity.Entity,
 	case d == "@all" || strings.HasPrefix(d, "@machine:"):
 		machine := strings.TrimPrefix(d, "@machine:")
 		for _, e := range snap.All() {
-			if e.ID == sender.ID || e.Role == entity.RoleExt || !live(e.Status) {
+			if e.ID == sender.ID || e.Role == entity.RoleExt || !live(e.Status) || e.MovedTo() != "" {
 				continue
 			}
 			if d != "@all" && e.Machine != machine {
@@ -710,7 +745,7 @@ func (r *Router) resolve(dest string, sender entity.Entity) (ts []entity.Entity,
 	var e *entity.Entity
 	var ok bool
 	if strings.Contains(d, "/") {
-		e, ok = snap.Get(entity.ID(d))
+		e, ok = snap.Follow(entity.ID(d))
 	} else {
 		e, ok = snap.ByAlias(d)
 	}
@@ -1087,6 +1122,10 @@ func (s *shard) deliver(j *job) bool {
 		j.finish(UnknownDestination, "entity removed")
 		return true
 	}
+	if to := cur.MovedTo(); to != "" {
+		j.finish(Moved, string(to))
+		return true
+	}
 	if cur.Status == entity.StatusStopped {
 		return false
 	}
@@ -1191,6 +1230,12 @@ func (s *shard) wakeDone(ws *wakeState) {
 	ws.mu.Unlock()
 	delete(s.waking, ws.id)
 	if err != nil {
+		if cur, ok := s.r.cfg.Registry.Get(ws.id); ok && cur.MovedTo() != "" { // while Wake was held
+			for _, j := range jobs {
+				j.finish(Moved, string(cur.MovedTo()))
+			}
+			return
+		}
 		for _, j := range jobs {
 			j.finish(Unreachable, "wake failed: "+err.Error())
 		}

@@ -155,6 +155,7 @@ type Daemon struct {
 	guests   *guests         // SSH hosts this machine can start guests on (guests.go)
 	receipts *receipts       // what became of the messages sent here (receipts.go)
 	notify   *notifier       // sessions whose parent waits to hear from them (results.go)
+	ws       wsState         // files between machines (workspace.go)
 
 	settled chan struct{} // closed after the first reconcile and discovery scan (Start)
 
@@ -207,6 +208,8 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	d.initObs()
 	d.notify = newNotifier(d)
+	d.ws.cache.Dir = filepath.Join(cfg.Home, "workspaces")
+	d.ws.xfer.Dir = filepath.Join(d.ws.cache.Dir, "xfer")
 	d.Registry.OnAliasRenamed = func(e entity.Entity, old string) { d.aliasRenamed(e, old) }
 
 	sc := spawn.Config{
@@ -334,6 +337,9 @@ func (d *Daemon) Start(ctx context.Context) error {
 		mark = now
 	}
 	phase("listeners")
+	if err := d.ws.xfer.Reset(); err != nil {
+		d.log.Warn("cannot clear old transfers", "err", err)
+	}
 	if err := d.Peers.Start(ctx); err != nil {
 		return fmt.Errorf("daemon: peers: %w", err)
 	}
@@ -516,7 +522,7 @@ func (d *Daemon) liveEntities() []entity.Entity {
 	all := d.Registry.Snapshot().All()
 	out := make([]entity.Entity, 0, len(all))
 	for _, e := range all {
-		if e.Role == entity.RoleExt || e.Status == entity.StatusUnreachable {
+		if e.Role == entity.RoleExt || e.Status == entity.StatusUnreachable || e.MovedTo() != "" {
 			continue
 		}
 		out = append(out, *e)
@@ -576,6 +582,14 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	if st, err := os.Stat(cwd); cwd != "" && (err != nil || !st.IsDir()) {
 		cwd = "" // the caller's directory is gone or unreadable here: fall back to the work dir
 	}
+	var repo *handed
+	if r.Repo != "" {
+		var err error
+		if repo, err = a.d.handoff(ctx, a.d.cfg.Machine, r.Repo, r.Alias, r.Untracked); err != nil {
+			return hook.SpawnResult{}, handoffErr(err)
+		}
+		cwd = repo.Cwd
+	}
 	// PRD-18: every spawn gets a trace ID and is counted on the machine that runs it.
 	trace := obs.NewTraceID()
 	done := obs.SpawnStarted(string(entity.LabelLocal))
@@ -586,6 +600,9 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 		Parent: r.Parent, Wait: r.Wait, Tree: *r.Tree, Worktree: r.Worktree,
 	})
 	if err != nil {
+		if repo != nil {
+			repo.discard()
+		}
 		code := string(spawn.CodeOf(err))
 		if code == "" {
 			code = string(spawn.CodeSpawnFailed)
@@ -612,6 +629,7 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	if res.ReplyError {
 		out.Note = "the session's first turn ended with an API error, not an answer"
 	}
+	repo.describe(&out)
 	return out, nil
 }
 

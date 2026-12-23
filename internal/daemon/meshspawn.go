@@ -285,6 +285,13 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	if cwd != "" && !strings.HasPrefix(cwd, "/") {
 		cwd = ""
 	}
+	var repo *handed
+	if r.Repo != "" {
+		if repo, err = d.handoff(ctx, chosen.Machine, r.Repo, r.Alias, r.Untracked); err != nil {
+			return hook.SpawnResult{}, handoffErr(err)
+		}
+		cwd = repo.Cwd
+	}
 	// PRD-18: the spawn's trace ID travels with the request, so `rsap trace` shows both machines.
 	trace := obs.NewTraceID()
 	d.tracer.Emit(obs.Event{Name: obs.SpanSpawnStart, TraceID: trace, Peer: chosen.Machine, Bytes: len(r.Task)})
@@ -312,10 +319,15 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 			// the session may exist: give the registry a moment to catch up before saying so
 			time.Sleep(1500 * time.Millisecond)
 			if e, ok := d.Registry.ByAlias(r.Alias); ok && e.Machine == chosen.Machine {
-				return withVia(d.remoteResult(chosen.Machine, reason, meshproto.SpawnResponse{Entity: *e}, "the connection dropped during the call, but the session did start")), nil
+				res := withVia(d.remoteResult(chosen.Machine, reason, meshproto.SpawnResponse{Entity: *e}, "the connection dropped during the call, but the session did start"))
+				repo.describe(&res)
+				return res, nil
 			}
 			return hook.SpawnResult{}, &codedErr{"spawn_ambiguous", fmt.Sprintf(
 				"the connection to %s dropped during the call; the session %q may or may not exist. Check `rsap ls` before starting another one", chosen.Machine, r.Alias)}
+		}
+		if repo != nil {
+			repo.discard()
 		}
 		return hook.SpawnResult{}, err
 	}
@@ -327,7 +339,9 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	if r.AllowSpawn > 0 && resp.Entity.Grant == 0 {
 		note = "the session cannot start others: rsap on " + chosen.Machine + " is too old for --allow-spawn"
 	}
-	return withVia(d.remoteResult(chosen.Machine, reason, resp, note)), nil
+	res := withVia(d.remoteResult(chosen.Machine, reason, resp, note))
+	repo.describe(&res)
+	return res, nil
 }
 
 func (d *Daemon) remoteResult(machine string, reason rpc.Reason, resp meshproto.SpawnResponse, note string) hook.SpawnResult {

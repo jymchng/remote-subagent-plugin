@@ -25,6 +25,7 @@ const (
 	ResultUnknownDestination = "unknown_destination"
 	ResultQueueFull          = "queue_full"
 	ResultUnreachable        = "unreachable"
+	ResultMoved              = "moved"   // the session is on another machine now; Detail is its new ID
 	ResultExpired            = "expired" // OnOutcome only: it waited in the spool longer than its TTL
 )
 
@@ -48,7 +49,7 @@ func (m *Mesh) SendID(to, from entity.ID, line []byte, hops int, msgID string) (
 	if owner == "" || owner == m.cfg.Machine {
 		return ResultUnknownDestination, "not a remote entity: " + string(to)
 	}
-	if _, ok := m.cfg.Registry.Get(to); !ok {
+	if _, ok := m.cfg.Registry.Get(to); !ok && !m.movedThere(to) {
 		return ResultUnknownDestination, "no such entity: " + string(to)
 	}
 	if m.IsRevoked(owner) {
@@ -425,7 +426,37 @@ func (m *Mesh) deliverOne(ctx context.Context, c *link.Conn, msg spool.Message) 
 // finished reports whether the owner's answer ends msg's time in the spool: delivered, or gone
 // for good on the owner. Anything else is transient and the message is retried.
 func (m *Mesh) finished(msg spool.Message, dr meshproto.DeliverReply) bool {
-	return finishedResult(dr.Result)
+	return finishedResult(dr.Result) && (dr.Result != ResultMoved || m.redirect(msg, entity.ID(dr.Detail)))
+}
+
+// movedThere: a session of ours became to, on a machine that has not announced it since this daemon started.
+func (m *Mesh) movedThere(to entity.ID) bool {
+	for _, e := range m.cfg.Registry.Snapshot().All() {
+		if e.MovedTo() == to {
+			return true
+		}
+	}
+	return false
+}
+
+// redirect queues msg for the session's new ID. It keeps its message ID, so sending it twice is harmless.
+func (m *Mesh) redirect(msg spool.Message, to entity.ID) bool {
+	owner := machineOf(to)
+	if _, _, ok := to.Split(); !ok || to == msg.Dest || msg.Hops >= maxRelayHops {
+		m.log.Warn("message dropped: its session moved too often", "to", to, "msg_id", msg.MsgID)
+		return true
+	}
+	if owner == m.cfg.Machine { // it moved here
+		res, _ := m.cfg.Local.Deliver(context.Background(), to, msg.Line, DeliverEnv{Hops: msg.Hops + 1, From: msg.From, Origin: m.cfg.Machine, MsgID: msg.MsgID})
+		return finishedResult(res)
+	}
+	_, err := m.cfg.Spool.Append(spool.Message{MsgID: msg.MsgID, Dest: to, From: msg.From, Line: msg.Line, Hops: msg.Hops + 1})
+	if err != nil {
+		m.log.Warn("cannot send a message after its session", "to", to, "msg_id", msg.MsgID, "err", err)
+		return false
+	}
+	m.wake()
+	return true
 }
 
 // account records a finished message (already acked): counters, log and its acked span.
@@ -443,6 +474,12 @@ func (m *Mesh) account(msg spool.Message, ev obs.Event, dr meshproto.DeliverRepl
 		ev.Result = ResultUnknownDestination
 	}
 	m.traceAcked(ev)
+	if dr.Result == ResultMoved {
+		if m.cfg.OnMoved != nil {
+			m.cfg.OnMoved(msg, entity.ID(dr.Detail))
+		}
+		return
+	}
 	m.outcome(msg, dr.Result)
 }
 
@@ -739,7 +776,9 @@ func (m *Mesh) unknownHere(ready bool) meshproto.DeliverReply {
 	return meshproto.DeliverReply{Result: ResultUnknownDestination}
 }
 
-func finishedResult(r string) bool { return r == ResultDelivered || r == ResultUnknownDestination }
+func finishedResult(r string) bool {
+	return r == ResultDelivered || r == ResultUnknownDestination || r == ResultMoved
+}
 
 func (m *Mesh) traceDelivered(ev obs.Event, result string) {
 	if m.cfg.Tracer != nil {
@@ -771,7 +810,7 @@ func (m *Mesh) Call(ctx context.Context, machine, kind string, body []byte) (str
 	if c == nil {
 		return m.callViaRelay(ctx, machine, kind, body) // P06-R11: through a third machine, if one has a link
 	}
-	rk, reply, err := c.Call(ctx, meshproto.ClassRPC, kind, body)
+	rk, reply, err := c.Call(ctx, meshproto.ClassOf(kind), kind, body)
 	// link.Conn.Call returns an error FRAME as both a reply and a *link.RemoteError. rpc.Call's contract
 	// is that a KindError reply is a reply (the machine answered: the request was refused), and a Go error
 	// means the transport failed. Passing the RemoteError through made every refusal (alias_taken, no

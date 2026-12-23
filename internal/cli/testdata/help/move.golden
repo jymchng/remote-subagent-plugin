@@ -1,0 +1,17 @@
+usage: rsap move <addr> <machine>|auto [--cwd DIR] [--json]
+
+Move an idle background session to another machine of the mesh, with its conversation, its
+files and its alias. Of a Git repository the commits and all changes go along, but not files
+that Git ignores; any other directory goes as it is. --cwd DIR sends no files and continues
+in DIR, which exists there. Messages for the old address follow the session. If anything
+fails, it stays where it was. A session in the middle of a turn is refused: `rsap wait` for
+it first. Every machine of the mesh needs 2.10.0.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  5  this machine is not in a mesh
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

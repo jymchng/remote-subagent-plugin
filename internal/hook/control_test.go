@@ -20,6 +20,11 @@ func (f *fakeControl) Stop(_ context.Context, a string) string {
 }
 
 func (f *fakeControl) Result(_ context.Context, a string) string { return "result of " + a }
+func (f *fakeControl) Peek(_ context.Context, a string) string   { return "peek at " + a }
+func (f *fakeControl) Fetch(_ context.Context, a, cwd string) string {
+	return "fetch " + a + " into " + cwd
+}
+func (f *fakeControl) Move(_ context.Context, a, m string) string { return "move " + a + " to " + m }
 func (f *fakeControl) Wait(_ context.Context, a []string, anyOne bool, d time.Duration) string {
 	return fmt.Sprintf("wait %v any=%v %s", a, anyOne, d)
 }
@@ -85,5 +90,46 @@ func TestNoControlMeansTaskText(t *testing.T) {
 	h.PreToolUse(context.Background(), ctlPayload("/machines"))
 	if spawned != 1 {
 		t.Fatalf("without a Control, /machines is task text: %d", spawned)
+	}
+}
+
+func TestControlOfFiles(t *testing.T) {
+	fc := &fakeControl{}
+	h := &Handler{Machine: "alpha", RemoteEnabled: true, Control: fc,
+		Spawner: SpawnerFunc(func(context.Context, SpawnRequest) (SpawnResult, error) { return SpawnResult{}, nil })}
+	for prompt, want := range map[string]string{
+		"@w /peek": "peek at w", "@w /fetch": "fetch w into /repo", "@w /move box2": "move w to box2", "@[REMOTE]b/12345678 /move auto": "move [REMOTE]b/12345678 to auto",
+		"@w /move": "Started", "@w /fetch box2": "Started", // tasks like any other
+	} {
+		p := ctlPayload(prompt)
+		p.Cwd = "/repo"
+		if out := h.PreToolUse(context.Background(), p); !strings.Contains(out, want) {
+			t.Errorf("%s: %s", prompt, out)
+		}
+	}
+}
+
+func TestRepoFlags(t *testing.T) {
+	var got SpawnRequest
+	h := &Handler{Machine: "alpha", RemoteEnabled: true, Spawner: SpawnerFunc(func(_ context.Context, r SpawnRequest) (SpawnResult, error) {
+		got = r
+		return SpawnResult{Alias: "w", Copy: true, Cwd: "/w/w/repo", Branch: "rsap/w"}, nil
+	})}
+	call := func(prompt string) string {
+		got = SpawnRequest{}
+		p := ctlPayload(prompt)
+		p.Cwd = "/repo/sub"
+		return h.PreToolUse(context.Background(), p)
+	}
+	if out := call("--repo . --repo-untracked true\ngo"); got.Repo != "/repo/sub" || !got.Untracked || !strings.Contains(out, "`@w /fetch`") {
+		t.Fatalf("%+v %s", got, out)
+	}
+	if call("--repo /else\ngo"); got.Repo != "/else" || got.Untracked {
+		t.Fatalf("%+v", got)
+	}
+	for _, p := range []string{"--repo . --cwd /x\ngo", "--repo . --worktree HEAD\ngo", "--repo-untracked true\ngo", "--repo . --repo-untracked maybe\ngo"} {
+		if out := call(p); !strings.Contains(out, CodeBadValue) || got.Task != "" {
+			t.Errorf("%q: %s", p, out)
+		}
 	}
 }

@@ -134,6 +134,17 @@ func (s *receipts) drop(to entity.ID, reason string) {
 	}
 }
 
+// moved: the message now goes to the ID that its session has on another machine.
+func (s *receipts) moved(msgID, old, to string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.byID[msgID] {
+		if r.To == old {
+			r.To, r.State, r.Updated = to, MsgQueued, s.now()
+		}
+	}
+}
+
 func (s *receipts) find(msgID string) []Receipt {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,6 +187,8 @@ func (d *Daemon) observeOutcome(sender entity.Entity, line []byte, r router.Resu
 	switch r.Result {
 	case router.Waiting:
 		d.receipts.set(r.MsgID, sender.ID, r.To, MsgAccepted, "")
+	case router.Moved:
+		d.receipts.moved(r.MsgID, r.To, r.Detail)
 	case router.Queued:
 		d.receipts.set(r.MsgID, sender.ID, r.To, MsgQueued, "")
 	case router.Delivered:

@@ -93,6 +93,8 @@ type Config struct {
 	// OnOutcome, when set, is told how a message this machine spooled ended: ResultDelivered,
 	// ResultUnknownDestination (dropped) or ResultExpired (dropped). It must not block.
 	OnOutcome func(msg spool.Message, result string)
+	// OnMoved, when set, is told that a message is now on its way to the session's new ID.
+	OnMoved func(msg spool.Message, to entity.ID)
 
 	// Seen answers another machine's question whether a message shows in the transcript of a session here
 	// (seen.go). nil: not known.
@@ -506,6 +508,7 @@ func (m *Mesh) handleMember(peer string, c *link.Conn) {
 	c.Handle(meshproto.KindSpawn, m.handleRPC(peer, meshproto.KindSpawn))
 	c.Handle(meshproto.KindStop, m.handleRPC(peer, meshproto.KindStop))
 	c.Handle(meshproto.KindResult, m.handleRPC(peer, meshproto.KindResult))
+	c.Handle(meshproto.KindWorkspace, m.handleRPC(peer, meshproto.KindWorkspace))
 	c.Handle(meshproto.KindRelayRPC, m.handleRelayRPC(peer))
 	c.Handle(meshproto.KindCertRenew, m.handleCertRenew(peer))
 	c.Handle(meshproto.KindAliasReserve, m.handleAliasReserve(peer))

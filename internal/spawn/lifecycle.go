@@ -24,6 +24,10 @@ func (s *Spawner) track(id entity.ID, sessionID string, expected int) {
 		old()
 	}
 	s.trackers[id] = cancel
+	if s.expect == nil {
+		s.expect = map[entity.ID]int{}
+	}
+	s.expect[id] = expected
 	s.trMu.Unlock()
 
 	s.wg.Add(1)
@@ -52,8 +56,16 @@ func (s *Spawner) cancelTrack(id entity.ID) {
 	if c := s.trackers[id]; c != nil {
 		c()
 		delete(s.trackers, id)
+		delete(s.expect, id)
 	}
 	s.trMu.Unlock()
+}
+
+// expected is the number of turns the session has finished once it is done with what it was last started for.
+func (s *Spawner) expected(id entity.ID) int {
+	s.trMu.Lock()
+	defer s.trMu.Unlock()
+	return s.expect[id]
 }
 
 // markIdle reports a finished turn to the registry, unless the session was stopped meanwhile.
@@ -288,9 +300,17 @@ func (s *Spawner) coalescePause(ws *wakeState) {
 
 // deliver is one stop, wait, resume cycle.
 func (s *Spawner) deliver(ctx context.Context, id entity.ID, lines [][]byte) error {
+	unlock, err := s.lockSession(ctx, id)
+	if err != nil {
+		return wrapErr(CodeResumeFailed, err, "session %s is being moved", id)
+	}
+	defer unlock()
 	e, short, err := s.lookup(id)
 	if err != nil {
 		return err
+	}
+	if to := e.MovedTo(); to != "" {
+		return newErr(CodeMoved, "session %s has moved: it is %s now", id, to)
 	}
 	if e.SessionID == "" {
 		return newErr(CodeResumeFailed, "session %s has no known session id", id)
@@ -391,6 +411,9 @@ type Report struct {
 	Duplicates []Duplicate
 }
 
+// movedTTL is how long the old address of a session that has moved leads to the new one.
+const movedTTL = 90 * 24 * time.Hour
+
 type candidate struct {
 	short, sessionID, name, cwd string
 	label                       entity.Label
@@ -460,6 +483,9 @@ func (s *Spawner) Reconcile(ctx context.Context) (Report, error) {
 
 		st := statusOf(c)
 		if cur, ok := s.reg.Get(id); ok {
+			if cur.MovedTo() != "" {
+				continue // `claude rm` has not worked: the session lives elsewhere all the same
+			}
 			e := *cur
 			e.SessionID = c.sessionID
 			if c.sf != nil {
@@ -501,6 +527,10 @@ func (s *Spawner) Reconcile(ctx context.Context) (Report, error) {
 	// Entities of ours that claude no longer lists. Only judged when `claude agents` answered.
 	if aerr == nil {
 		for _, e := range s.reg.Snapshot().All() {
+			if e.Machine == s.cfg.Machine && e.MovedTo() != "" && time.Since(time.UnixMilli(e.UpdatedAt)) > movedTTL {
+				_ = s.reg.Remove(e.ID)
+				continue
+			}
 			if e.Machine != s.cfg.Machine || e.Role != entity.RoleBG || e.Label == entity.LabelNone || seen[e.ID] {
 				continue
 			}

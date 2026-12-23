@@ -27,7 +27,7 @@ import (
 // Claude Code keeps a native Agent field, that field is used as the fallback (R7a).
 
 // Flags is the list of valid flags, in the order the error and the context show them.
-var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude", "allow-spawn", "notify", "worktree"}
+var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude", "allow-spawn", "notify", "worktree", "repo", "repo-untracked"}
 
 // When the session that started another one is told what became of the work (PRD-24).
 const (
@@ -92,6 +92,8 @@ type Call struct {
 	AllowSpawn int    // levels the new session may start itself
 	Notify     string // NotifyAuto, NotifyEvery or NotifyOff
 	Worktree   string // the branch or commit to base a new Git worktree on; "" = none
+	Repo       string // the Git repository of the caller to give the session a copy of; "" = none
+	Untracked  bool   // with its untracked files
 }
 
 // ParseOptions carries what the parser needs from outside.
@@ -281,6 +283,17 @@ func ParseCall(kind Kind, in ToolInput, o ParseOptions) (Call, error) {
 	c.Worktree = flags["worktree"]
 	if c.Worktree != "" && kind == KindRemote && c.Cwd == "" {
 		return Call{}, errf(CodeBadValue, "--worktree needs --cwd on a RemoteClaudeSession: the absolute path of the Git repository on that machine")
+	}
+	c.Repo = flags["repo"]
+	if c.Repo != "" && (c.Cwd != "" || c.Worktree != "") {
+		return Call{}, errf(CodeBadValue, "--repo gives the session a directory of its own, so it cannot go with --cwd or --worktree")
+	}
+	if v, ok := flags["repo-untracked"]; ok {
+		b, err := strconv.ParseBool(v)
+		if err != nil || c.Repo == "" {
+			return Call{}, errf(CodeBadValue, "--repo-untracked %q: want true or false, together with --repo", v)
+		}
+		c.Untracked = b
 	}
 	if v, ok := flags["min-ram"]; ok {
 		n, err := parseSize(v)

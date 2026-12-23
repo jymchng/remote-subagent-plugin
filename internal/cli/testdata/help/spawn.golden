@@ -1,4 +1,4 @@
-usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off] [--worktree BASE] [--json] "<prompt>"|-
+usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off] [--worktree BASE | --repo DIR [--repo-untracked]] [--json] "<prompt>"|-
        rsap spawn remote --machine NAME|auto|ssh:NAME|ssh://[USER@]HOST[:PORT] [--min-ram N] [--min-disk N] [--tag T] [--exclude M] [same flags] "<prompt>"
 
 Start a [LOCAL] background session on this machine, or a [REMOTE] one on a machine of the
@@ -10,8 +10,10 @@ same limits hold when a session runs this command. --notify says when that sessi
 what became of the work: auto (default: at the end of the first turn, if the first reply was
 not there in time), every (turn) or off. --worktree BASE gives the new session a Git
 worktree of its own under .claude/worktrees of the repository at --cwd, on a new branch
-rsap/ALIAS made from BASE; both stay when it stops. A prompt of - is read from standard
-input.
+rsap/ALIAS made from BASE; both stay when it stops. --repo DIR gives it a copy of your
+repository instead, on any machine, with your uncommitted changes (and with --repo-untracked
+the untracked files), on a branch rsap/ALIAS; `rsap fetch ALIAS` brings its work back. A
+prompt of - is read from standard input.
 
 exit codes:
   0  ok

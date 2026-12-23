@@ -63,6 +63,8 @@ call, so Claude Code labels it an error. No local subagent runs.
 | `rsap spawn local\|remote "<prompt>"` | start a session (`--machine NAME\|auto`, `--model`, `--name`, …; `--allow-spawn N` lets it start sessions itself, N levels deep) |
 | `rsap send <address> "<text>"` · `rsap stop\|resume <address>` | message · stop or restart a session (`stop --tree`: and all below it) |
 | `rsap result <address>` · `rsap wait <address>...` · `rsap send --wait SECONDS …` | a session's last answer · wait until sessions are done · ask and print the answer |
+| `rsap fetch <address>` · `rsap cp <address>:<path> <local>` · `rsap peek <address>` | bring its work into your repository as a branch · copy files · see what it is doing |
+| `rsap move <address> <machine>` | move an idle session to another machine, with its files and its conversation |
 | `rsap machines --detail` · `rsap tail [<address>]` | each machine's resources · messages as they happen |
 | `rsap alias set\|rm\|ls` · `rsap resolve` · `rsap spool ls\|purge` | rename · look up an address · queued messages |
 | `rsap msg <msg_id>` · `rsap msg --from <address>` | what became of a message: queued, written, seen, dropped |
@@ -78,7 +80,10 @@ coordinator with workers of its own, within limits on depth and number.
 **Work you do not wait for.** Claude is told when a session it started is done, with the answer. `--worktree main` gives a
 session its own Git worktree and branch, so several can change one repository.
 
-**[docs/USAGE.md](docs/USAGE.md)** has the rest: every option of a spawn, results and waiting, worktrees, nesting and its limits, SSH hosts, all settings.
+**Your code on another machine.** `--repo .` gives a session a copy of your repository, uncommitted changes included, on any
+machine; `rsap fetch` brings its work back as a branch and leaves your own branch and files alone.
+
+**[docs/USAGE.md](docs/USAGE.md)** has the rest: every option of a spawn, results and waiting, worktrees, repositories on other machines, moving sessions, the MCP tools, nesting and its limits, SSH hosts, all settings.
 
 Plugin only, from a checkout: `claude --plugin-dir /path/to/remote-subagent-plugin` (needs `rsap` installed).
 
@@ -131,7 +136,7 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
   days; later versions renew after 60 while the founder (the machine that made the mesh) is reachable.
 - Claude Code drops cross-session messages sent faster than about one per second, so RSAP writes to a session at most
   every 1.2 s and merges what arrives in between into one message (`delivery.interval`).
-- Tested with Claude Code 2.1.332 to 2.1.352; `rsap doctor` warns outside that range. Nested spawning across two machines has
+- Tested with Claude Code 2.1.332 to 2.1.356; `rsap doctor` warns outside that range. Nested spawning across two machines has
   been tested only with a stand-in for Claude Code.
 - No independent security review yet; the threat review in [prds/WAVE4-security.md](prds/WAVE4-security.md) was done
   by the project's own agents.

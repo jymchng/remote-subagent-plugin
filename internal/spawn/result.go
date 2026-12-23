@@ -71,7 +71,8 @@ func (s *Spawner) Result(ctx context.Context, id entity.ID, turn, after int, wai
 		r.Text = clip(st.reply(r.Turn-1), maxResultText)
 		cur, ok := s.reg.Get(id)
 		noProc := !ok || cur.Status == entity.StatusStopped || cur.Status == entity.StatusOrphaned
-		if !tl.open && st.turns > after {
+		// A session that was just resumed looks done until its new turn shows in the transcript, some seconds later.
+		if !tl.open && st.turns > after && (noProc || st.turns >= s.expected(id)) {
 			r.State = TurnDone
 			if st.apiError(st.turns - 1) {
 				r.State = TurnFailed

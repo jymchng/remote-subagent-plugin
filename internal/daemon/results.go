@@ -267,6 +267,18 @@ func (n *notifier) stopped(id entity.ID) {
 	}
 }
 
+// take is forget for a session that moves: it returns what was to be told.
+func (n *notifier) take(id entity.ID) *watch {
+	n.mu.Lock()
+	w, ok := n.todo[id]
+	n.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	n.forget(id)
+	return &w
+}
+
 func (n *notifier) forget(id entity.ID) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

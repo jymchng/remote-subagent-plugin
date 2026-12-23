@@ -1,0 +1,14 @@
+usage: rsap cp <addr>:<path> <local path> [--json]
+       rsap cp <local path> <addr>:<path> [--json]
+
+Copy a file or directory from or to the working directory of a background session on any
+machine. The session's side is a path inside that directory; nothing outside it can be
+named. In a directory, files that match workspace.exclude are left out.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

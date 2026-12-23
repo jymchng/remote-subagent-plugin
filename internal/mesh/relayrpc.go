@@ -42,7 +42,7 @@ const maxRPCRelays = 2
 // relayable are the kinds a relay will forward.
 func relayable(kind string) bool {
 	switch kind {
-	case meshproto.KindSpawn, meshproto.KindStop, meshproto.KindInventory, meshproto.KindResult,
+	case meshproto.KindSpawn, meshproto.KindStop, meshproto.KindInventory, meshproto.KindResult, meshproto.KindWorkspace,
 		meshproto.KindJoinOpen, meshproto.KindJoinUp, meshproto.KindJoinDown:
 		return true
 	}
@@ -113,7 +113,7 @@ func (m *Mesh) handleRelayRPC(peer string) link.Handler {
 			if seen[c.Peer().Machine] {
 				continue
 			}
-			rk, rep, err := c.Call(ctx, meshproto.ClassRPC, meshproto.KindRelayRPC, wrapped)
+			rk, rep, err := c.Call(ctx, meshproto.ClassOf(r.Kind), meshproto.KindRelayRPC, wrapped)
 			var re *link.RemoteError
 			switch {
 			case err == nil:
@@ -134,7 +134,7 @@ func (m *Mesh) handleRelayRPC(peer string) link.Handler {
 
 // forwardRPC sends the request over a direct link and returns the target's answer unchanged.
 func (m *Mesh) forwardRPC(ctx context.Context, c *link.Conn, target, kind string, body []byte) ([]byte, error) {
-	_, rep, err := c.Call(ctx, meshproto.ClassRPC, kind, body)
+	_, rep, err := c.Call(ctx, meshproto.ClassOf(kind), kind, body)
 	var re *link.RemoteError
 	switch {
 	case err == nil:
@@ -167,6 +167,8 @@ func (m *Mesh) serveRPC(ctx context.Context, peer, kind string, body []byte) ([]
 		return srv.HandleStop(ctx, body)
 	case meshproto.KindResult:
 		return srv.HandleResult(ctx, body)
+	case meshproto.KindWorkspace:
+		return srv.HandleWorkspace(ctx, body)
 	default:
 		return srv.HandleInventory(ctx, body)
 	}
@@ -189,7 +191,7 @@ func (m *Mesh) callViaRelay(ctx context.Context, machine, kind string, body []by
 		if ctx.Err() != nil {
 			return "", nil, ctx.Err()
 		}
-		rk, reply, err := c.Call(ctx, meshproto.ClassRPC, meshproto.KindRelayRPC, wrapped)
+		rk, reply, err := c.Call(ctx, meshproto.ClassOf(kind), meshproto.KindRelayRPC, wrapped)
 		var re *link.RemoteError
 		switch {
 		case err == nil:

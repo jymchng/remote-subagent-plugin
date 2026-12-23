@@ -15,6 +15,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/workspace"
 )
 
 // Nested spawning (PRD-29): a session that RSAP started may start others only when its own start allowed it, and a tree
@@ -77,7 +78,7 @@ func (d *Daemon) admit(ctx context.Context, parent entity.ID, alias string, allo
 	if parent != "" {
 		var ok bool
 		for end := time.Now().Add(callerWait); ; time.Sleep(50 * time.Millisecond) {
-			if p, ok = d.Registry.Get(parent); ok || !nested || ctx.Err() != nil || time.Now().After(end) {
+			if p, ok = d.Registry.Snapshot().Follow(parent); ok || !nested || ctx.Err() != nil || time.Now().After(end) {
 				break
 			}
 		}
@@ -87,7 +88,7 @@ func (d *Daemon) admit(ctx context.Context, parent entity.ID, alias string, allo
 		case !ok:
 			t.Root, p = parent, nil // a foreground session that is newer than our copy of the registry
 		default:
-			t.Root, t.Depth = p.TreeRoot(), p.TreeDepth()+1
+			t.Root, t.Depth = d.nowID(p.TreeRoot()), p.TreeDepth()+1
 		}
 	}
 	if p != nil && p.Spawned() {
@@ -119,7 +120,7 @@ func (d *Daemon) admit(ctx context.Context, parent entity.ID, alias string, allo
 	registered := map[string]bool{}
 	for _, e := range d.Registry.Snapshot().All() {
 		registered[e.Alias] = true
-		if e.TreeRoot() != t.Root || !e.Spawned() {
+		if !e.Spawned() || d.nowID(e.TreeRoot()) != t.Root {
 			continue
 		}
 		total += max(e.Started, s.started[e.ID])
@@ -195,7 +196,9 @@ func treeDepth(t entity.Tree) int {
 // grantSettings writes the settings file of a session that may start `grant` further levels: the operator's own, plus
 // RSAP_SPAWN_DEPTH. --settings is the one way to a session's hooks that Claude Code keeps through a resume; the
 // environment of `claude --bg` is that of its background service.
-func (d *Daemon) grantSettings(grant int) string {
+// In a repository that was copied for it (--repo, or a move), a session works in place: Claude Code would otherwise have it
+// make a worktree of its own before the first edit, as every background session in a repository.
+func (d *Daemon) grantSettings(grant int, cwd string) string {
 	base := map[string]any{}
 	if d.cfg.SettingsFile != "" {
 		b, err := os.ReadFile(d.cfg.SettingsFile)
@@ -209,11 +212,21 @@ func (d *Daemon) grantSettings(grant int) string {
 	}
 	env[hook.SpawnDepthEnv] = strconv.Itoa(grant)
 	base["env"] = env
+	name := fmt.Sprintf("claude-settings.spawn-%d.json", grant)
+	if workspace.IsCopy(cwd) {
+		wt, _ := base["worktree"].(map[string]any)
+		if wt == nil {
+			wt = map[string]any{}
+		}
+		wt["bgIsolation"] = "none"
+		base["worktree"] = wt
+		name = fmt.Sprintf("claude-settings.spawn-%d-copy.json", grant)
+	}
 	b, err := json.Marshal(base)
 	if err != nil {
 		return ""
 	}
-	path := filepath.Join(d.cfg.Home, fmt.Sprintf("claude-settings.spawn-%d.json", grant))
+	path := filepath.Join(d.cfg.Home, name)
 	d.tree.mu.Lock()
 	defer d.tree.mu.Unlock()
 	if old, err := os.ReadFile(path); err == nil && string(old) == string(b) {
@@ -230,6 +243,14 @@ func (d *Daemon) grantSettings(grant int) string {
 	return path
 }
 
+// nowID is the ID a session has now, for one that may have moved to another machine since id was written down.
+func (d *Daemon) nowID(id entity.ID) entity.ID {
+	if e, ok := d.Registry.Snapshot().Follow(id); ok {
+		return e.ID
+	}
+	return id
+}
+
 // below lists the running sessions under top, the deepest first.
 func (d *Daemon) below(top entity.ID) []entity.Entity {
 	all := d.Registry.Snapshot().All()
@@ -238,7 +259,7 @@ func (d *Daemon) below(top entity.ID) []entity.Entity {
 		grown = false
 		for _, e := range all {
 			// The parent of a session may be gone; the root's ID is still in it.
-			if !in[e.ID] && e.Spawned() && (in[e.Parent] || e.TreeRoot() == top) {
+			if !in[e.ID] && e.Spawned() && (in[d.nowID(e.Parent)] || d.nowID(e.TreeRoot()) == top) {
 				in[e.ID], grown = true, true
 			}
 		}

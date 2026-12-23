@@ -5,6 +5,34 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-23
+
+Files between machines, and sessions that move (PRD-25, PRD-28, and the peek of PRD-27). Upgrade every machine of the mesh
+before you use `rsap move`: older ones do not follow a session that has moved.
+
+### Added
+- `--repo <dir>` on an Agent call or `rsap spawn` gives the session a copy of your Git repository, with your uncommitted
+  changes, on any machine, on the branch `rsap/<alias>`. `--repo-untracked` adds untracked files. A second hand-off of the
+  same repository sends only what is new.
+- `rsap fetch <addr> [--into REPO] [--branch NAME]` brings a session's commits and uncommitted changes into your repository as
+  a branch; your checked-out branch and files are not touched. In Claude: the prompt `@<alias> /fetch`.
+- `rsap cp <addr>:<path> <local>` and back copies files, only inside the working directory of the session.
+- `rsap move <addr> <machine>|auto [--cwd DIR]` moves an idle background session to another machine, with its conversation,
+  files, alias, model and permission mode. Messages sent meanwhile, and later ones to the old address, reach it there. In
+  Claude: `@<alias> /move <machine>`.
+- `rsap peek <addr>` and `@<alias> /peek`: how long the turn has run, the last tool calls and the last text of a session.
+- `rsap mcp`, an MCP server that the plugin starts in every session, spawned ones included: `mesh_machines`,
+  `mesh_sessions`, `session_result`, `session_wait`, `session_peek`, `session_stop`, `message_status`, `workspace_fetch`.
+- Settings `workspace.max_bytes`, `workspace.cache_bytes`, `workspace.exclude` and `mcp.enabled`. The audit log records
+  every hand-off, fetch, copy and move with its size.
+
+### Fixed
+- `rsap wait`, `rsap result`, `rsap send --wait` and the notice to the parent could give the answer of the turn before: right
+  after a session was resumed, and with Claude Code 2.1.356 whenever another session's message had started the turn.
+
+### Changed
+- `rsap doctor` and discovery treat Claude Code 2.1.332 to 2.1.356 as tested (was 2.1.352).
+
 ## [2.9.0] - 2026-12-22
 
 The loop around delegated work, after a comparison with T3 Code (PRD-36, PRD-24). Upgrade every machine of the mesh:

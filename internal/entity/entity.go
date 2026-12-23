@@ -74,6 +74,26 @@ type Tree struct {
 // Spawned reports whether RSAP started this session.
 func (e Entity) Spawned() bool { return e.Label != LabelNone }
 
+// movedPrefix starts the Name of what stays behind when a session moves to another machine: a stopped entity whose only
+// use is to lead messages for the old address to the new one. It is in Name, and not in a field of its own, because
+// older versions check the signature of a registry frame over the fields they know.
+const movedPrefix = "[MOVED] "
+
+// MovedTo is the session's new ID when it has moved away, else "".
+func (e Entity) MovedTo() ID {
+	if to, ok := strings.CutPrefix(e.Name, movedPrefix); ok && e.Label == LabelNone && e.SessionID == "" {
+		if _, _, ok := ID(to).Split(); ok {
+			return ID(to)
+		}
+	}
+	return ""
+}
+
+// Moved is what stays of e when it has become to.
+func (e Entity) Moved(to ID) Entity {
+	return Entity{ID: e.ID, Machine: e.Machine, Role: RoleBG, Status: StatusStopped, Name: movedPrefix + string(to)}
+}
+
 // TreeRoot is the session at the top of e's tree: e itself when RSAP did not start it.
 func (e Entity) TreeRoot() ID {
 	switch {
