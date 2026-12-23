@@ -56,10 +56,12 @@ type Host struct {
 	Identity        string `json:"identity,omitempty"`
 	Auto            string `json:"auto,omitempty"` // "" = AutoWarm
 	ForwardSettings bool   `json:"forward_settings,omitempty"`
-	Discover        bool   `json:"discover,omitempty"`
-	GuestDir        string `json:"guest_dir,omitempty"`
-	ClaudePath      string `json:"claude_path,omitempty"`
-	AdHoc           bool   `json:"adhoc,omitempty"` // named in a spawn, not registered
+	// ForwardLogins came with 2.13.0: a host registered before goes on getting the settings of Claude Code only.
+	ForwardLogins bool   `json:"forward_logins,omitempty"`
+	Discover      bool   `json:"discover,omitempty"`
+	GuestDir      string `json:"guest_dir,omitempty"`
+	ClaudePath    string `json:"claude_path,omitempty"`
+	AdHoc         bool   `json:"adhoc,omitempty"` // named in a spawn, not registered
 
 	// Pin is the fingerprint of the certificate of the guest that was started there ("" when there is none). A
 	// daemon that starts attaches to these guests again.

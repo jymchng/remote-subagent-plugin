@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
 	"github.com/jymchng/remote-subagent-plugin/internal/sshhost"
 )
@@ -40,7 +41,7 @@ func cmdSSH(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fs.IntVar(&h.Port, "port", 0, "the SSH port (default: what your ssh configuration says)")
 		fs.StringVar(&h.Identity, "identity", "", "private key file")
 		fs.StringVar(&h.Auto, "auto", "", "may --machine auto choose this host: true (while its guest runs), false, or cold (it may start one)")
-		fs.BoolVar(&h.ForwardSettings, "forward-settings", false, "give the sessions there this machine's claude-settings.json (it may hold a token)")
+		fs.BoolVar(&h.ForwardSettings, "forward-settings", false, "give the sessions there this machine's claude-settings.json (it may hold a token) and the logins of its other coding agents")
 		fs.BoolVar(&h.Discover, "discover", false, "also list sessions on the host that RSAP did not start")
 		fs.StringVar(&h.GuestDir, "guest-dir", "", "where the guest lives on the host (default ~/.rsap-guest)")
 		fs.StringVar(&h.ClaudePath, "claude-path", "", "the claude to run there (default: the login shell's)")
@@ -93,7 +94,7 @@ func cmdSSH(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		printHosts(stdout, ls.Hosts)
 		return ExitOK
 	case "add":
-		h.Name, h.Dest = pos[0], pos[1]
+		h.Name, h.Dest, h.ForwardLogins = pos[0], pos[1], h.ForwardSettings
 		if h.Identity, err = absPath(h.Identity); err == nil {
 			err = h.Validate()
 		}
@@ -257,6 +258,16 @@ func printProbe(w io.Writer, h sshhost.Host, p sshhost.Probe) {
 	fmt.Fprintf(w, "%s: %s/%s, %s%s disk free, %s, guest: %s\n", name, p.OS, p.Arch, ram, human(p.DiskFree), claude, p.Guest)
 	if p.Claude != "" && p.Login == "no" && !h.ForwardSettings {
 		fmt.Fprintf(w, "note: Claude Code seems not to be logged in on %s. Log in there, or register it with --forward-settings.\n", name)
+	}
+	if h.ForwardLogins {
+		have := agent.Logins(p.Agents, os.Environ())
+		for _, a := range p.Agents {
+			if _, ok := have[a]; ok {
+				fmt.Fprintf(w, "%s: this machine's login goes there with the first session, unless it has its own\n", agent.Title(a))
+			} else {
+				fmt.Fprintf(w, "note: no login of %s to give: there is no %s here\n", agent.Title(a), agent.LoginFile(a, os.Environ()))
+			}
+		}
 	}
 }
 

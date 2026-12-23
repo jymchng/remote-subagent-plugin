@@ -5,6 +5,13 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.13.0] - 2026-12-23
+
+### Added
+- `rsap ssh add --forward-settings` also gives the host the logins of Codex, fdx, onlybash and OpenCode, for those it has installed. It never
+  replaces a login of the host itself, and `rsap ssh rm --purge` removes what it put there. Hosts registered before get none until you add
+  them again with this option.
+
 ## [2.12.0] - 2026-12-23
 
 ### Added
