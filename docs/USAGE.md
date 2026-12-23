@@ -231,6 +231,10 @@ overrides it. Keys marked "yes" apply with `rsap config reload`, the others afte
 | `machine.tags` |  |  | tags this machine advertises (spawn --tag) |
 | `claude.bin` | `claude` |  | the claude binary sessions are started with (default: from PATH) |
 | `claude.home` |  |  | Claude Code's home: session files, transcripts (default: ~/.claude) |
+| `agents.codex` |  |  | the codex program for RemoteCodexSession and `rsap spawn --with codex` (default: from PATH; off: do not use it) |
+| `agents.fdx` |  |  | the same for fdx |
+| `agents.onlybash` |  |  | the same for onlybash |
+| `agents.opencode` |  |  | the same for OpenCode |
 | `hook.addr` | `127.0.0.1:47318` |  | loopback address of the PreToolUse http hook |
 | `limits.max_entities` | `20000` | yes | spawns are refused once the mesh holds this many sessions |
 | `spool.min_free` | `536870912` | yes | bytes of free disk below which the spool refuses messages |

@@ -6,6 +6,7 @@
 //	SLEEP n [SAY x] waits n seconds first
 //	FAIL x          fails with x
 //	ASK             stops at a question for permission
+//	HANG            stops the whole program, which answers nothing any more
 //	CALL tool json  calls a tool of the MCP server it was given and answers RESULT with what it returns
 package main
 
@@ -97,7 +98,7 @@ type tool struct {
 }
 
 type turn struct {
-	User, Text, State string // running, asks, done, failed or cut
+	User, Text, State string // running, asks, done, failed, cut or lost
 	Tools             []tool
 	At                time.Time
 }
@@ -118,6 +119,9 @@ func load(id string) *conv {
 	c := &conv{ID: id}
 	if b, err := os.ReadFile(filepath.Join(home(), id+".json")); err == nil {
 		must(json.Unmarshal(b, c))
+		if name() != "onlybash" && c.open() { // the program was killed during the turn
+			c.Turns[len(c.Turns)-1].State = "lost"
+		}
 	}
 	return c
 }
@@ -171,7 +175,7 @@ func (c *conv) set(f func(t *turn)) (open bool) {
 	return true
 }
 
-var order = regexp.MustCompile(`(?m)^(?:SLEEP (\d+) ?)?(SAY|FAIL|ASK|CALL)? ?(.*)$`)
+var order = regexp.MustCompile(`(?m)^(?:SLEEP (\d+) ?)?(SAY|FAIL|ASK|CALL|HANG)? ?(.*)$`)
 
 func (c *conv) run(text string, stop chan struct{}) {
 	for {
@@ -194,6 +198,8 @@ func (c *conv) run(text string, stop chan struct{}) {
 				say = m[3]
 			case "FAIL":
 				say, state = m[3], "failed"
+			case "HANG":
+				_ = syscall.Kill(os.Getpid(), syscall.SIGSTOP)
 			case "ASK":
 				c.set(func(t *turn) { t.State = "asks" })
 				<-stop
@@ -368,7 +374,7 @@ func (c *conv) codex() any {
 			items = append(items, map[string]any{"type": "agentMessage", "text": t.Text})
 		}
 		o := map[string]any{"id": fmt.Sprint("t", i), "items": items,
-			"status": map[string]string{"running": "inProgress", "asks": "inProgress", "done": "completed", "failed": "failed", "cut": "interrupted"}[t.State]}
+			"status": map[string]string{"running": "inProgress", "asks": "inProgress", "done": "completed", "failed": "failed", "cut": "interrupted", "lost": "interrupted"}[t.State]}
 		if t.State == "failed" {
 			o["error"] = map[string]any{"message": t.Text}
 		}
@@ -551,7 +557,7 @@ func (c *conv) fdxStatus() any {
 	defer c.mu.Unlock()
 	st, e := "Idle", ""
 	if n := len(c.Turns); n > 0 {
-		st = map[string]string{"running": "Working", "asks": "Awaiting approval", "done": "Completed", "failed": "Failed", "cut": "Stopped"}[c.Turns[n-1].State]
+		st = map[string]string{"running": "Working", "asks": "Awaiting approval", "done": "Completed", "failed": "Failed", "cut": "Stopped", "lost": "Idle"}[c.Turns[n-1].State]
 		if st == "Failed" {
 			e = c.Turns[n-1].Text
 		}

@@ -55,7 +55,7 @@ type savedOther struct {
 const (
 	keepTurns    = 50 // texts of older turns are not kept in session.json
 	otherStart   = 30 * time.Second
-	lookTimeout  = 8 * time.Second // of one who asks: the agent may hang
+	lookTimeout  = 8 * time.Second // the agent may hang, and others wait for o.mu
 	otherVersion = 10 * time.Minute
 )
 
@@ -296,7 +296,9 @@ func (s *Spawner) watchOther(o *other) {
 		defer s.wg.Done()
 		for {
 			o.mu.Lock()
-			err := s.look(s.ctx, o, false)
+			lctx, cancel := context.WithTimeout(s.ctx, lookTimeout)
+			err := s.look(lctx, o, false)
+			cancel()
 			stopped := o.stopped
 			wait := 5 * time.Second
 			if o.st.Busy || o.pending() {
@@ -569,9 +571,14 @@ func (s *Spawner) stopOther(ctx context.Context, o *other) error {
 	if o.stopped {
 		return nil
 	}
-	_ = s.look(ctx, o, true)
-	if err := o.d.Stop(ctx, &o.s); err != nil && (ctx.Err() != nil || !s.closeHung(ctx, o)) {
-		return otherErr(err, CodeSpawnFailed)
+	lctx, cancel := context.WithTimeout(ctx, lookTimeout)
+	err := s.look(lctx, o, true)
+	hung := errors.Is(err, context.DeadlineExceeded)
+	cancel()
+	if !hung || !s.closeHung(ctx, o) {
+		if err := o.d.Stop(ctx, &o.s); err != nil {
+			return otherErr(err, CodeSpawnFailed)
+		}
 	}
 	o.stopped, o.st = true, agent.Status{}
 	s.setOther(o)
