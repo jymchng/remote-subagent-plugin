@@ -116,6 +116,9 @@ A second run, 2.10.2 on two hosts linked by SSH alone (played as recordings on [
 | one prompt starts sessions on three machines | ![](evidences/13-one-prompt-three-machines.png) |
 | Claude asks two sessions with `SendMessage` and gets both answers | ![](evidences/14-ask-two-sessions-get-two-answers.png) |
 | a session moves to another machine and still knows the code word | ![](evidences/15-a-session-moves-and-remembers.png) |
+| eight machines on four computers, and the way to each | ![](evidences/16-eight-machines-on-four-computers.png) |
+| one prompt starts sessions on a cloud VM and two Codespaces | ![](evidences/17-one-prompt-three-computers.png) |
+| a session on each of the eight writes to the other seven: 56 of 56 arrive | ![](evidences/18-everyone-hears-everyone.png) |
 
 > Before the 2.3.0 fix, a session's reply to a message was sometimes refused by Claude Code's auto-mode check (the
 > request was carried out, the answer never sent); rows 9 to 11 show the fixed behaviour.

@@ -7,7 +7,7 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [2.10.2] - 2026-12-23
 
-Fixes from a run with real Claude Code as five machines on two hosts, linked by SSH alone. Upgrade every machine of the mesh: the ones
+Fixes from runs with real Claude Code: five machines on two computers, then eight machines on four. Upgrade every machine of the mesh: the ones
 between two others are what passes messages on.
 
 ### Fixed

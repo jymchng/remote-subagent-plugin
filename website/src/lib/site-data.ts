@@ -87,9 +87,16 @@ export const recordings = [
   {
     id: "spawn",
     terminal: "laptop · claude",
-    title: "One prompt, three machines",
+    title: "One prompt, three computers",
     caption:
-      "Claude starts a RemoteClaudeSession on desk, cloud and gpu1 in one turn. Each reports its own kernel and CPU count, and Claude puts them in one table.",
+      "Claude starts a RemoteClaudeSession on a cloud VM and on two Codespaces in one turn. Each reports its own kernel, CPU count and boot ID, and Claude puts them in one table.",
+  },
+  {
+    id: "everyone",
+    terminal: "laptop",
+    title: "Eight machines, everyone hears everyone",
+    caption:
+      "A Claude session on each of eight machines writes to the other seven. A tick means that the message was found in the receiver's own transcript, from the right sender. They run on four computers, two on each.",
   },
   {
     id: "message",
