@@ -88,6 +88,8 @@ type Session struct {
 	Addr  string `json:"addr,omitempty"`   // its socket
 	Owner string `json:"owner,omitempty"`  // onlybash: the agent record that the session's tasks belong to
 	RunIn string `json:"run_in,omitempty"` // fdx: its runtime directory
+
+	login [2]string // OpenCode opened by its user: the name and password of its server
 }
 
 // Message is one message for a session.
@@ -131,12 +133,12 @@ type Driver interface {
 	Attach(s *Session) (args, env []string)
 }
 
-// Lister is a Driver that can find sessions the user opened.
+// Lister is a Driver that can find sessions the user opened. What it returns with an error is not all there is.
 type Lister interface {
 	List(ctx context.Context) ([]Found, error)
 }
 
-// Found is a session that the user opened.
+// Found is a session that the user opened. It has no Dir.
 type Found struct {
 	Session
 	Busy bool

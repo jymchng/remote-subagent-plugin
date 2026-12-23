@@ -98,7 +98,7 @@ func contract(t *testing.T, name string, d Driver) {
 	}
 	settled("fourth")
 
-	if l, ok := d.(Lister); ok && name != "codex" { // Codex lists only its own shared server
+	if l, ok := d.(Lister); ok && name != "codex" && name != "opencode" { // these two list only what does not run on a server of RSAP
 		fs, err := l.List(ctx)
 		if err != nil {
 			t.Fatal(err)

@@ -81,6 +81,8 @@ func (k *codexConn) call(method string, params, out any) error {
 
 type codexThread struct {
 	ID     string `json:"id"`
+	Parent string `json:"parentThreadId"`
+	Hidden bool   `json:"ephemeral"`
 	Cwd    string `json:"cwd"`
 	Name   string `json:"name"`
 	Status struct {
@@ -205,7 +207,7 @@ func (k *codexConn) turn(thread, text string) error {
 func codexText(s string) []any { return []any{map[string]any{"type": "text", "text": s}} }
 
 func (c *Codex) Wake(ctx context.Context, s *Session) error {
-	if !alive(s.PID, s.Began) {
+	if s.Dir != "" && !alive(s.PID, s.Began) { // one that its user opened is on Codex's own server
 		if err := c.serve(ctx, s); err != nil {
 			return err
 		}
@@ -353,8 +355,8 @@ func (c *Codex) List(ctx context.Context) ([]Found, error) {
 		}
 		for _, id := range l.Data {
 			t, err := c.read(k, &Session{ID: id}, false)
-			if err != nil {
-				continue
+			if err != nil || t.Parent != "" || t.Hidden {
+				continue // not a session of its own
 			}
 			out = append(out, Found{Session{Agent: "codex", ID: id, Cwd: t.Cwd, Name: t.Name, Addr: s.Addr}, codexStatus(t).Busy})
 		}

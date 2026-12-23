@@ -106,6 +106,7 @@ type turn struct {
 
 type conv struct {
 	ID, Cwd, Name string
+	Parent        string `json:",omitempty"`
 	Turns         []turn
 
 	mu    sync.Mutex
@@ -284,7 +285,18 @@ func (c *conv) call(tn string, in json.RawMessage) (string, bool) {
 
 func codex(args []string) {
 	addr := strings.TrimPrefix(flagOf(args, "--listen"), "unix://")
-	if len(args) == 0 || args[0] != "app-server" || addr == "" {
+	live := map[string]*conv{}
+	if len(args) == 1 && args[0] == "terminal" { // Codex runs the sessions of its terminal on a server at this address
+		dir := filepath.Join(os.Getenv("HOME"), ".codex", "app-server-control")
+		must(os.MkdirAll(dir, 0o700))
+		addr = filepath.Join(dir, "app-server-control.sock")
+		cwd, _ := os.Getwd()
+		for _, x := range []string{"", "a parent"} {
+			c := &conv{ID: id(), Cwd: cwd, Name: "mine", Parent: x}
+			live[c.ID] = c
+			c.send("SAY hello")
+		}
+	} else if len(args) == 0 || args[0] != "app-server" || addr == "" {
 		die("fake codex: unsupported arguments %q", args)
 	}
 	var mcp []string
@@ -299,7 +311,6 @@ func codex(args []string) {
 			mcp = append(mcp, x...)
 		}
 	}
-	live := map[string]*conv{}
 	var mu sync.Mutex
 	ln, err := net.Listen("unix", addr)
 	must(err)
@@ -387,7 +398,7 @@ func (c *conv) codex() any {
 		}
 		ts = append(ts, o)
 	}
-	return map[string]any{"id": c.ID, "cwd": c.Cwd, "name": c.Name, "status": st, "turns": ts}
+	return map[string]any{"id": c.ID, "cwd": c.Cwd, "name": c.Name, "status": st, "turns": ts, "parentThreadId": c.Parent}
 }
 
 // codexConn is the server side of a WebSocket.
@@ -752,7 +763,8 @@ func onlybashSession(c *conv, prompt string) {
 // --- opencode ----------------------------------------------------------------------------
 
 func opencode() {
-	if len(os.Args) < 2 || os.Args[1] != "serve" {
+	port := flagOf(os.Args, "--port") // without "serve": the terminal, with a session
+	if len(os.Args) < 2 || os.Args[1] != "serve" && port == "" {
 		die("fake opencode: unsupported arguments %q", os.Args[1:])
 	}
 	var set struct {
@@ -791,6 +803,35 @@ func opencode() {
 		_ = json.NewEncoder(w).Encode(out)
 	}
 	m := http.NewServeMux()
+	cwd, _ := os.Getwd()
+	if os.Args[1] != "serve" {
+		c := get("ses_" + id())
+		c.Name, c.Cwd = "mine", cwd
+		c.save()
+		c.send("SAY hello")
+	}
+	info := func(c *conv) any {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return map[string]any{"id": c.ID, "directory": c.Cwd, "title": c.Name, "agent": "plan", "model": map[string]any{"id": "m", "providerID": "p"},
+			"time": map[string]any{"created": c.Turns[0].At.UnixMilli(), "updated": c.Turns[len(c.Turns)-1].At.UnixMilli()}}
+	}
+	m.HandleFunc("GET /path", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"directory": cwd})
+	})
+	m.HandleFunc("GET /session", func(w http.ResponseWriter, r *http.Request) {
+		out := []any{map[string]any{"id": "ses_old", "directory": cwd, "time": map[string]any{"updated": 1}},
+			map[string]any{"id": "ses_child", "parentID": "x", "directory": cwd, "time": map[string]any{"updated": time.Now().UnixMilli()}}}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range live {
+			out = append(out, info(c))
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	m.HandleFunc("GET /session/{id}", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(info(get(r.PathValue("id"))))
+	})
 	m.HandleFunc("POST /session", func(w http.ResponseWriter, r *http.Request) {
 		var q struct{ Title string }
 		_ = json.NewDecoder(r.Body).Decode(&q)
@@ -800,8 +841,16 @@ func opencode() {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": c.ID})
 	})
 	m.HandleFunc("POST /session/{id}/prompt_async", func(w http.ResponseWriter, r *http.Request) {
-		var q struct{ Parts []struct{ Text string } }
+		var q struct {
+			Agent string
+			Model struct{ ModelID string }
+			Parts []struct{ Text string }
+		}
 		_ = json.NewDecoder(r.Body).Decode(&q)
+		if os.Args[1] != "serve" && (q.Agent != "plan" || q.Model.ModelID != "m") {
+			http.Error(w, "the session's agent and model were changed", http.StatusBadRequest)
+			return
+		}
 		get(r.PathValue("id")).send(q.Parts[0].Text)
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -825,7 +874,7 @@ func opencode() {
 	})
 	m.HandleFunc("GET /permission", asking)
 	m.HandleFunc("GET /question", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "[]") })
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
 	must(err)
 	fmt.Printf("opencode server listening on http://%s\n", ln.Addr())
 	must(http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
