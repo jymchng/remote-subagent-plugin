@@ -183,12 +183,25 @@ func pathOf(c *link.Conn) string {
 }
 
 // relayPath names the linked peer that has a link to a machine we have none to, in the order relayCandidates tries them.
+// A guest may be one relay further away, behind its sponsor.
 func (m *Mesh) relayPath(name string) string {
+	if p := m.relayPeer(name); p != "" {
+		return "relayed via " + p
+	}
+	if s := m.sponsorOf(name); s != "" && s != m.cfg.Machine && m.connTo(s) == nil {
+		if p := m.relayPeer(s); p != "" {
+			return "relayed via " + p + " and " + s
+		}
+	}
+	return ""
+}
+
+func (m *Mesh) relayPeer(name string) string {
 	peers := m.Peers()
 	sort.Strings(peers)
 	for _, p := range peers {
 		if v, ok := m.reach.links.Load(p); ok && slices.Contains(v.([]string), name) {
-			return "relayed via " + p
+			return p
 		}
 	}
 	return ""

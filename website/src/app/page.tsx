@@ -3,6 +3,7 @@ import { Hero } from "@/components/sections/hero";
 import { HowItWorks } from "@/components/sections/how-it-works";
 import { Commands } from "@/components/sections/commands";
 import { Evidence } from "@/components/sections/evidence";
+import { Recordings } from "@/components/sections/recordings";
 import { Install } from "@/components/sections/install";
 import { Design } from "@/components/sections/design";
 import { Limits } from "@/components/sections/limits";
@@ -22,7 +23,8 @@ export default function Home() {
       <Hero />
       <HowItWorks />
       <Commands />
-      <Evidence />
+      <Recordings />
+        <Evidence />
       <Install />
       <Design />
       <Limits />

@@ -219,7 +219,11 @@ func (m *Mesh) handleProbe(peer string) link.Handler {
 	}
 }
 
-// handleProbeReq probes Target on behalf of the asker (indirect probe).
+// handleProbeReq probes Target on behalf of the asker (indirect probe). With no link to Target it can still answer in two
+// cases, both about guests, and neither lets two machines vouch for each other in a circle: it asks the sponsor of a
+// guest, and it tells its own guest, which can ask nobody else and is never believed about others, what it holds itself.
+// A sponsor also answers for its guest from what it holds: it probes the guest itself, and one more round trip over ssh
+// may not fit in the time the asker waits. A suspicion goes to the guest all the same: only the guest can refute it.
 func (m *Mesh) handleProbeReq(peer string) link.Handler {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
 		if m.swim.frozen.Load() {
@@ -232,13 +236,35 @@ func (m *Mesh) handleProbeReq(peer string) link.Handler {
 		if p.Target == m.cfg.Machine {
 			return reply(meshproto.ProbeReply{OK: true, Inc: m.selfIncarnation()})
 		}
+		if p.Target == peer {
+			return reply(meshproto.ProbeReply{OK: false})
+		}
 		c := m.connTo(p.Target)
-		if c == nil || p.Target == peer {
+		if (c == nil && m.isGuest(peer)) || (c != nil && m.isGuest(p.Target) && !p.Suspect) {
+			st, inc := m.memberState(p.Target)
+			return reply(meshproto.ProbeReply{OK: st == meshproto.MemberAlive, Inc: inc})
+		}
+		if c == nil {
+			if s := m.sponsorOf(p.Target); s != "" && s != peer && s != m.cfg.Machine {
+				if sc := m.connTo(s); sc != nil {
+					return m.askSponsor(ctx, sc, body)
+				}
+			}
 			return reply(meshproto.ProbeReply{OK: false})
 		}
 		r, ok := m.probeConn(ctx, c, meshproto.Probe{Suspect: p.Suspect, Inc: p.Inc})
 		return reply(meshproto.ProbeReply{OK: ok, Inc: r.Inc})
 	}
+}
+
+func (m *Mesh) askSponsor(ctx context.Context, c *link.Conn, body []byte) ([]byte, error) {
+	cctx, cancel := context.WithTimeout(ctx, 2*m.probeTimeout())
+	defer cancel()
+	kind, rep, err := c.Call(cctx, meshproto.ClassCtrl, meshproto.KindProbeReq, body)
+	if err != nil || kind == meshproto.KindError {
+		return reply(meshproto.ProbeReply{OK: false})
+	}
+	return rep, nil
 }
 
 // handleSync is anti-entropy: merge the caller's table, answer with ours.

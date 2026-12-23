@@ -145,9 +145,30 @@ func (m *Mesh) memberName(name string) bool {
 	return k != nil && k.sponsor == "" && k.state != meshproto.MemberLeft && k.state != meshproto.MemberDead
 }
 
-// HostSponsor names a linked member that can start a guest on host ("" if none).
+// noteHosts records the hosts member can start guests on and reports whether they changed.
+func (m *Mesh) noteHosts(member string, hosts []string) bool {
+	old, _ := m.guests.hosts.Swap(member, hosts)
+	was, _ := old.([]string)
+	return !slices.Equal(was, hosts)
+}
+
+// hostMembers are the members whose hosts can be used now: the linked ones, then those behind another machine.
+func (m *Mesh) hostMembers() []string {
+	out := m.sortedPeers()
+	var far []string
+	m.guests.hosts.Range(func(k, _ any) bool {
+		if n := k.(string); m.connTo(n) == nil && m.memberName(n) && m.relayPeer(n) != "" {
+			far = append(far, n)
+		}
+		return true
+	})
+	slices.Sort(far)
+	return append(out, far...)
+}
+
+// HostSponsor names a member that can start a guest on host ("" if none).
 func (m *Mesh) HostSponsor(host string) string {
-	for _, p := range m.sortedPeers() {
+	for _, p := range m.hostMembers() {
 		if v, ok := m.guests.hosts.Load(p); ok && slices.Contains(v.([]string), host) {
 			return p
 		}
@@ -155,10 +176,10 @@ func (m *Mesh) HostSponsor(host string) string {
 	return ""
 }
 
-// HostsOf lists the hosts the linked members can start guests on, with the member.
+// HostsOf lists the hosts members can start guests on, with the member.
 func (m *Mesh) HostsOf() map[string]string {
 	out := map[string]string{}
-	for _, p := range m.sortedPeers() {
+	for _, p := range m.hostMembers() {
 		if v, ok := m.guests.hosts.Load(p); ok {
 			for _, h := range v.([]string) {
 				if out[h] == "" {

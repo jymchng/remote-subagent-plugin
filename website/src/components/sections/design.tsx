@@ -23,7 +23,7 @@ const design = [
   {
     icon: GitBranch,
     title: "Relay when there is no direct link",
-    body: "A message can cross a linked third machine, up to two hops for spawn/stop. Frames from a relayed machine are signed at the origin, so a relay cannot forge another machine's sessions.",
+    body: "Messages, spawns and stops can cross up to two linked machines, and a message to an SSH host one more. Frames from a relayed machine are signed at the origin, so a relay cannot forge another machine's sessions.",
   },
   {
     icon: ShieldCheck,

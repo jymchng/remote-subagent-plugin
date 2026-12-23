@@ -75,6 +75,45 @@ export const commands = [
   },
 ];
 
+/** Recordings of real terminals, made with tools/termrec.py; the data is in src/recordings/. */
+export const recordings = [
+  {
+    id: "install",
+    terminal: "studio",
+    title: "A fifth machine joins over SSH",
+    caption:
+      "The README's command, on a machine that can reach the mesh only by SSH. Then its view of the mesh: one link of its own, to cloud, and a way to every other machine through it.",
+  },
+  {
+    id: "spawn",
+    terminal: "laptop · claude",
+    title: "One prompt, three computers",
+    caption:
+      "Claude starts a RemoteClaudeSession on a cloud VM and on two Codespaces in one turn. Each reports its own kernel, CPU count and boot ID, and Claude puts them in one table.",
+  },
+  {
+    id: "everyone",
+    terminal: "laptop",
+    title: "Eight machines, everyone hears everyone",
+    caption:
+      "A Claude session on each of eight machines writes to the other seven. A tick means that the message was found in the receiver's own transcript, from the right sender. They run on four computers, two on each.",
+  },
+  {
+    id: "message",
+    terminal: "laptop · claude",
+    title: "Ask two sessions, get two answers",
+    caption:
+      "Claude writes to two running sessions with its own SendMessage and ends its turn. Their answers arrive as messages, and it reports both.",
+  },
+  {
+    id: "move",
+    terminal: "desk",
+    title: "A session moves and remembers",
+    caption:
+      "A session on desk is given a code word, moved to cloud, and asked for it at its old name. It still knows the word, and uname now names the cloud VM's kernel.",
+  },
+] as const;
+
 export const evidence = [
   {
     id: "01",
@@ -184,7 +223,7 @@ export const limits = [
   },
   {
     title: "Every machine links to every other",
-    body: "Fine for a handful of machines. With no direct link, messages, registry updates and spawn/stop calls can travel through up to two other machines.",
+    body: "Fine for a handful of machines. With no direct link, messages, registry updates and spawn/stop calls travel through up to two other machines, and messages between hosts reached by SSH through up to three.",
   },
   {
     title: "Trust is flat by design",
@@ -196,7 +235,7 @@ export const limits = [
   },
   {
     title: "Shown on two machines, not on fifty",
-    body: "The recorded run used two Codespaces linked through tunnels. Larger meshes (up to 25 daemons) were measured with the load test on one host, not with real Claude Code sessions.",
+    body: "The recorded runs used two hosts each, one of them with five daemons in all. Larger meshes (up to 25 daemons) were measured with the load test on one host, not with real Claude Code sessions.",
   },
   {
     title: "A burst arrives merged",

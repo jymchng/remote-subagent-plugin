@@ -13,7 +13,7 @@ import (
 // Relay through a third machine (PRD-06 P06-R11, PRD-08).
 //
 // When there is no live link to the machine that owns a destination, the origin sends the same
-// Deliver frame to a linked peer. That peer forwards it, one hop at a time, to the owner and
+// Deliver frame to a linked peer. That peer forwards it to the owner, or to one more relay (nextHops), and
 // returns the owner's answer, so the origin still gets an end-to-end acknowledgement and keeps
 // the message in its spool until then (at-least-once; the owner's dedup, keyed by origin, makes
 // it once). The line is never touched on the way; only the owner rewrites `from`.
@@ -61,8 +61,8 @@ func (m *Mesh) relay(ctx context.Context, peer string, d deliverFrame) ([]byte, 
 	if d.Hops+1 > maxRelayHops {
 		return reply(meshproto.DeliverReply{Result: ResultUnknownDestination, Detail: "hop limit"})
 	}
-	c := m.connTo(owner)
-	if c == nil {
+	hops := m.nextHops(peer, owner, d.Origin)
+	if len(hops) == 0 {
 		return reply(meshproto.DeliverReply{Result: ResultUnreachable, Detail: "no link to " + owner})
 	}
 	d.Hops++
@@ -82,19 +82,45 @@ func (m *Mesh) relay(ctx context.Context, peer string, d deliverFrame) ([]byte, 
 	}
 	cctx, cancel := context.WithTimeout(ctx, m.cfg.DeliverWait)
 	defer cancel()
-	kind, rep, err := c.Call(cctx, meshproto.ClassMsg, meshproto.KindDeliver, body)
-	if err != nil || kind == meshproto.KindError {
-		return reply(meshproto.DeliverReply{Result: ResultUnreachable, Detail: "relay to " + owner + " failed"})
+	for _, c := range hops {
+		kind, rep, err := c.Call(cctx, meshproto.ClassMsg, meshproto.KindDeliver, body)
+		var dr meshproto.DeliverReply
+		if err != nil || kind == meshproto.KindError || json.Unmarshal(rep, &dr) != nil || dr.Result == ResultUnreachable {
+			continue // the owner's dedup makes a second path harmless
+		}
+		return rep, nil
 	}
-	return rep, nil
+	return reply(meshproto.DeliverReply{Result: ResultUnreachable, Detail: "relay to " + owner + " failed"})
+}
+
+// nextHops are the links on which a message from peer for owner goes on: our own link to the owner, else the owner's
+// sponsor, else, when no relay has had the message before us, every other relay. A relay that got it from a relay
+// passes it to the owner or its sponsor only, so it cannot go round in circles: there are at most three relays
+// (machine, relay, relay, sponsor, guest).
+func (m *Mesh) nextHops(peer, owner, origin string) []*link.Conn {
+	if c := m.connTo(owner); c != nil {
+		return []*link.Conn{c}
+	}
+	sponsor := firstOf(m.sponsorOf(owner), m.HostSponsor(owner))
+	if sponsor == m.cfg.Machine { // nobody else has a link to our guest
+		return nil
+	}
+	first := origin == "" || origin == peer
+	var out []*link.Conn
+	for _, c := range m.relayCandidates(owner) {
+		if n := c.Peer().Machine; n != peer && n != origin && (first || n == sponsor) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // relayCandidates are the live links through which an undeliverable machine might be reached,
-// in a stable order.
+// in a stable order. Our guests are not among them: their hosts may be anybody's, and they carry nothing for others.
 func (m *Mesh) relayCandidates(not string) []*link.Conn {
 	var names []string
 	for _, n := range m.Peers() {
-		if n != not {
+		if n != not && !m.isGuest(n) {
 			names = append(names, n)
 		}
 	}
