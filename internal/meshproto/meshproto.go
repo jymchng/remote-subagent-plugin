@@ -257,6 +257,9 @@ type Member struct {
 	ReachInc uint64 `json:"reach_inc,omitempty"`
 	// Sponsor, for an SSH guest, is the member that speaks and signs for it (PRD-35); "" for a member.
 	Sponsor string `json:"sponsor,omitempty"`
+	// Hosts are the SSH hosts the member can start a guest on, passed on by a machine linked to it (since 2.10.2). Nil:
+	// the sender has no link to the member, or does not know the field; an empty list says that there are none.
+	Hosts *[]string `json:"hosts,omitempty"`
 }
 
 // ReachProbe asks a peer to dial the sender's own advertised address (P32-R2). The answer says only whether the

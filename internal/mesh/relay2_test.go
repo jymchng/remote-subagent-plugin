@@ -1,11 +1,15 @@
 package mesh
 
 import (
+	"context"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 )
 
 // A message crosses two relays, as a spawn does: alpha <-> beta <-> gamma <-> delta.
@@ -95,4 +99,41 @@ func exchange(t *testing.T, x, y *node) {
 	if len(y.lines()) != ny+5 || len(x.lines()) != nx+5 {
 		t.Fatalf("not once each: %d and %d", len(y.lines())-ny, len(x.lines())-nx)
 	}
+}
+
+// A host nobody has used yet is known to, and started for, a machine that reaches its sponsor through another one, and
+// forgotten there when it is taken off the list. (Found on four computers: "unknown machine".)
+func TestColdHostBehindARelay(t *testing.T) {
+	w := newWorld(t, "cloud", "laptop", "desk")
+	c := w.start("cloud", nil, true, nil)
+	var gone atomic.Bool
+	ensured := make(chan string, 4)
+	w.cfgHook = func(n *node, c *Config) {
+		c.NoListen = true
+		if n.name == "desk" {
+			c.Hosts = func() []string {
+				if gone.Load() {
+					return nil
+				}
+				return []string{"box"}
+			}
+			c.EnsureGuest = func(_ context.Context, host string) error {
+				ensured <- host
+				return coded("ssh_auth_failed", "no")
+			}
+		}
+	}
+	l := w.start("laptop", []Peer{{Machine: "cloud", Addr: c.listenOn}}, false, nil)
+	k := w.start("desk", []Peer{{Machine: "cloud", Addr: c.listenOn}}, false, nil)
+	t.Cleanup(func() { c.stop(); l.stop(); k.stop() })
+	eventually(t, 15*time.Second, "laptop knows desk's host", func() bool { return l.m.HostSponsor("box") == "desk" })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	kind, body, err := l.m.Call(ctx, "box", meshproto.KindInventory, nil)
+	if err != nil || kind != meshproto.KindError || !strings.Contains(string(body), "ssh_auth_failed") || len(ensured) != 1 {
+		t.Fatalf("kind %s body %s err %v, ensured %d", kind, body, err, len(ensured))
+	}
+	gone.Store(true)
+	k.m.AnnounceHosts()
+	eventually(t, 15*time.Second, "laptop forgets it", func() bool { return l.m.HostSponsor("box") == "" })
 }

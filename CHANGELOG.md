@@ -15,6 +15,7 @@ between two others are what passes messages on.
   although a session could be started there. A message now crosses two relays, as spawns do, and the sponsor of an SSH host.
 - An SSH host took machines its sponsor has no link to for dead, and the other machines suspected it every few seconds.
 - An SSH host could be asked to carry messages of other machines. It no longer is.
+- An SSH host that had not been used yet was unknown to machines without a link to its sponsor (`machine_unknown`).
 - `rsap send --wait` could print that the session could not deliver its answer: it had tried to message the shell. Messages of
   `rsap send` now say that the answer is read as text.
 
