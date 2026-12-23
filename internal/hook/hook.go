@@ -34,6 +34,7 @@ type SpawnRequest struct {
 	Model      string
 	Mode       string
 	Agent      string
+	With       string // the coding agent, "" for Claude Code (PRD-37)
 	Cwd        string // "" = CallerCwd
 	Task       string
 	Title      string
@@ -68,6 +69,7 @@ type SpawnResult struct {
 	ID         entity.ID
 	Model      string
 	Agent      string
+	With       string // the coding agent, "" for Claude Code
 	Peer       string // peer socket path on the caller's machine; the reply shows "uds:"+Peer
 	Status     entity.Status
 	FirstReply string
@@ -99,8 +101,9 @@ type MachineInfo struct {
 	Load                float64
 	Tags                []string
 	RTT                 time.Duration
-	SSH                 string // reached over SSH (PRD-35): "warm", or "cold" when a guest must be started first
-	Via                 string // the machine whose SSH host it is
+	SSH                 string   // reached over SSH (PRD-35): "warm", or "cold" when a guest must be started first
+	Via                 string   // the machine whose SSH host it is
+	Agents              []string // other coding agents it can run (PRD-37)
 }
 
 // Handler holds everything the two hooks need. All fields are optional except Spawner for
@@ -128,6 +131,8 @@ type Handler struct {
 	RemoteEnabled bool
 	Machines      func() []MachineInfo
 	KnownMachine  func(string) bool
+	// Agents lists the other coding agents that this machine can start sessions of (PRD-37).
+	Agents func() []string
 
 	// Control answers the v1 prompt commands /machines, /list and "@machine/id /kill" (nil = they are
 	// treated as ordinary task text).
@@ -182,7 +187,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 	kind := MatchType(p.ToolInput.SubagentType)
 	if kind == KindRemote && !h.RemoteEnabled {
 		return deny(errorText(&Error{Code: "remote_unavailable",
-			Msg: "RemoteClaudeSession is not available in this RSAP version; use LocalClaudeSession to run a session on this machine"})), decError
+			Msg: fmt.Sprintf("%s is not available: this machine is not in a mesh; use %s to run a session on this machine", TypeName(KindRemote, AgentOf(p.ToolInput.SubagentType)), TypeName(KindLocal, AgentOf(p.ToolInput.SubagentType)))})), decError
 	}
 	self, known := h.caller(ctx, p)
 	if err := mayStart(self, known, p); err != nil {
@@ -202,7 +207,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 	}
 	req := SpawnRequest{
 		Kind: c.Kind, Machine: c.Machine, Alias: c.Alias, AliasGiven: c.AliasGiven,
-		Model: c.Model, Mode: c.Mode, Agent: c.Agent, Cwd: c.Cwd, Task: c.Task, Title: c.Title,
+		Model: c.Model, Mode: c.Mode, Agent: c.Agent, With: c.With, Cwd: c.Cwd, Task: c.Task, Title: c.Title,
 		Wait: c.Wait, MinRAM: c.MinRAM, MinDisk: c.MinDisk, Tags: c.Tags, Exclude: c.Exclude,
 		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd, AgentSock: agentSock(ctx),
 		AllowSpawn: c.AllowSpawn, Notify: c.Notify, Worktree: c.Worktree, Repo: c.Repo, Untracked: c.Untracked,
@@ -220,7 +225,11 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 			}
 		}
 	}
-	req.Task += ReplyNote(caller, req.Parent != "" && c.Notify != NotifyOff)
+	if told := req.Parent != "" && c.Notify != NotifyOff; c.With == "" {
+		req.Task += ReplyNote(caller, told)
+	} else {
+		req.Task += otherNote(caller, told)
+	}
 	res, err := h.Spawner.Spawn(ctx, req)
 	if err != nil {
 		return deny(errorText(err)), decError
@@ -266,17 +275,28 @@ func mayStart(self entity.Entity, known bool, p Payload) error {
 // socket on its own machine.
 // told: RSAP passes the answer of the first turn on, so the session need not send it itself.
 func ReplyNote(caller string, told bool) string {
-	who := "The session that started you"
-	if caller != "" {
-		who = "The session that started you, " + caller + ","
-	}
-	answer := ""
-	if told {
-		answer = "End this first turn with your complete answer: RSAP passes your last text of the turn on to that session, so do not also send it. "
-	}
+	answer, who := noteParts(caller, told)
 	return "\n\n[RSAP] You are a background session. " + answer + who + " may send you further requests on behalf of its user, " +
 		"as <cross-session-message from=\"uds:...\"> messages; other sessions of the mesh may message you too. " +
 		"Answer each message with SendMessage(to=\"<the from address of that message>\", message=\"...\")."
+}
+
+// otherNote is ReplyNote for a session of another agent. How messages arrive there, and how to answer them, the spawner
+// has told it already (agent.Intro).
+func otherNote(caller string, told bool) string {
+	answer, who := noteParts(caller, told)
+	return "\n\n[RSAP] " + answer + who + " may send you further requests on behalf of its user."
+}
+
+func noteParts(caller string, told bool) (answer, who string) {
+	who = "The session that started you"
+	if caller != "" {
+		who = "The session that started you, " + caller + ","
+	}
+	if told {
+		answer = "End this first turn with your complete answer: RSAP passes your last text of the turn on to that session, so do not also send it. "
+	}
+	return answer, who
 }
 
 // errorText renders a failure. It does not start with the notice: this one is a real
@@ -295,8 +315,8 @@ func errorText(err error) string {
 	return fmt.Sprintf("[RSAP ERROR %s] %s. No session was started.", code, strings.TrimRight(msg, ". "))
 }
 
-func notice(kind Kind) string {
-	return Notice + " This is not a failure: a " + kind.String() + " is a separate background session, so the RSAP plugin " +
+func notice(kind Kind, with string) string {
+	return Notice + " This is not a failure: a " + TypeName(kind, with) + " is a separate background session, so the RSAP plugin " +
 		"answers this Agent call from a hook instead of starting a local subagent. Claude Code can only return a hook's text " +
 		"by blocking the tool call, so it is labelled an error; everything below is the real reply."
 }
@@ -311,7 +331,7 @@ func orPending(s string) string {
 // resultText is the body of a successful spawn reply (P12-R5, P13-R10).
 func resultText(kind Kind, r SpawnResult) string {
 	var b strings.Builder
-	b.WriteString(notice(kind))
+	b.WriteString(notice(kind, r.With))
 	b.WriteString("\n\n")
 	label := entity.DisplayName(r.Label, r.Alias)
 	fmt.Fprintf(&b, "Started %s", label)

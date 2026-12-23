@@ -21,6 +21,20 @@ type SessionCounts struct {
 
 func (c SessionCounts) Total() int { return c.Busy + c.Idle + c.Other }
 
+// Agent is an installed coding agent.
+type Agent struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// AgentNames lists the other coding agents of the machine.
+func (r Record) AgentNames() (out []string) {
+	for _, a := range r.Agents {
+		out = append(out, a.Name)
+	}
+	return out
+}
+
 // Record is one immutable sample. Treat it as read-only once published.
 //
 // Fields that could not be measured on this platform are named in Unsupported (Darwin
@@ -49,6 +63,7 @@ type Record struct {
 	Sessions        SessionCounts `json:"sessions"`
 	ClaudeInstalled bool          `json:"claude_installed"`
 	ClaudeVersion   string        `json:"claude_version,omitempty"`
+	Agents          []Agent       `json:"agents,omitempty"` // other coding agents that RSAP can run here (PRD-37)
 
 	OS        string   `json:"os"`
 	Arch      string   `json:"arch"`

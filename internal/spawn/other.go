@@ -474,8 +474,10 @@ func message(line []byte) agent.Message {
 	if m.FromName == "" {
 		m.FromName = m.From
 	}
-	return agent.Message{From: m.From, Name: m.FromName, Text: strings.TrimSpace(m.Body)}
+	return agent.Message{From: m.From, Name: m.FromName, Text: strings.TrimSpace(unescape.Replace(m.Body))}
 }
+
+var unescape = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&") // of what escapes a message's text
 
 // Deliver hands a message line to a session of another agent. An error that is os.ErrNotExist: the session does not run,
 // and Wake brings it back.

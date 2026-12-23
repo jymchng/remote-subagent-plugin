@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 )
 
@@ -90,6 +91,7 @@ func (h *Handler) SessionStartContext(p Payload) string {
 	if h.RemoteEnabled {
 		b.WriteString("- RemoteClaudeSession: same, on ANOTHER machine (\"[REMOTE] <alias>\"). Use it when the work needs that machine's files, tools, CPU, RAM or disk.\n")
 	}
+	b.WriteString(h.otherTypes())
 	b.WriteString("Ordinary subagent types are untouched. The session cannot see this conversation, so put full context in the task. " +
 		"If the daemon is down you get \"Agent type not found\": run `rsap up`.\n\n")
 
@@ -133,6 +135,9 @@ func (h *Handler) SessionStartContext(p Payload) string {
 				if len(m.Tags) > 0 {
 					fmt.Fprintf(&b, " tags %s", strings.Join(m.Tags, ","))
 				}
+				if len(m.Agents) > 0 {
+					fmt.Fprintf(&b, " also %s", strings.Join(m.Agents, ","))
+				}
 				if m.SSH != "" {
 					b.WriteString(" over ssh" + viaText(m.Via))
 				}
@@ -150,6 +155,37 @@ func (h *Handler) SessionStartContext(p Payload) string {
 	b.WriteString("A spawn's reply comes back as a tool error that starts with \"[DO NOT BE ALARMED]\": that is expected, and the text after it is the real reply " +
 		"(alias, id, model, uds: address, first answer).\n")
 	return b.String()
+}
+
+// otherTypes names the types of the coding agents, other than Claude Code, that are installed here or in the mesh.
+func (h *Handler) otherTypes() string {
+	here, there := map[string]bool{}, map[string]bool{}
+	if h.Agents != nil {
+		for _, a := range h.Agents() {
+			here[a] = true
+		}
+	}
+	if h.RemoteEnabled && h.Machines != nil {
+		for _, m := range h.Machines() {
+			for _, a := range m.Agents {
+				there[a] = m.Name != h.Machine || there[a]
+			}
+		}
+	}
+	var types []string
+	for _, i := range agent.Infos {
+		if here[i.Name] {
+			types = append(types, TypeName(KindLocal, i.Name))
+		}
+		if there[i.Name] {
+			types = append(types, TypeName(KindRemote, i.Name))
+		}
+	}
+	if len(types) == 0 {
+		return ""
+	}
+	return "- " + strings.Join(types, ", ") + ": the same, run by that coding agent instead of Claude Code. Use one when the user asks for that agent. " +
+		"Same options, except that --model takes that agent's model names, and --mode is by default the one in its own settings.\n"
 }
 
 func viaText(via string) string {
