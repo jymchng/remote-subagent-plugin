@@ -495,7 +495,7 @@ func (p wsPeer) call(ctx context.Context, q wsRequest, timeout time.Duration) (r
 		_ = sleep(ctx, time.Second)
 	}
 	if tooOld(err) {
-		return r, &codedErr{"unsupported", fmt.Sprintf("rsap on %s (or on a machine between) is too old for this: upgrade it to 2.10.0 or later", p.machine)}
+		return r, &codedErr{"unsupported", fmt.Sprintf("rsap on %s (or on a machine between) is too old for this: upgrade it to 2.10.1 or later", p.machine)}
 	}
 	return r, err
 }

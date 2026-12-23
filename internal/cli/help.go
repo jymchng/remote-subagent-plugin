@@ -73,7 +73,7 @@ var helpTable = map[string]helpEntry{
 		"Copy a file or directory from or to the working directory of a background session on any machine. The session's side is a path inside that directory; nothing outside it can be named. In a directory, files that match workspace.exclude are left out.",
 		[]int{0, 1, 2, 4, 6, 7}},
 	"move": {"move <addr> <machine>|auto [--cwd DIR] [--json]",
-		"Move an idle background session to another machine of the mesh, with its conversation, its files and its alias. Of a Git repository the commits and all changes go along, but not files that Git ignores; any other directory goes as it is. --cwd DIR sends no files and continues in DIR, which exists there. Messages for the old address follow the session. If anything fails, it stays where it was. A session in the middle of a turn is refused: `rsap wait` for it first. Every machine of the mesh needs 2.10.0.",
+		"Move an idle background session to another machine of the mesh, with its conversation, its files and its alias. Of a Git repository the commits and all changes go along, but not files that Git ignores; any other directory goes as it is. --cwd DIR sends no files and continues in DIR, which exists there. Messages for the old address follow the session. If anything fails, it stays where it was. A session in the middle of a turn is refused: `rsap wait` for it first. Every machine of the mesh needs 2.10.1.",
 		[]int{0, 1, 2, 4, 5, 6, 7}},
 	"mcp": {"mcp",
 		"An MCP server on standard input and output, which the plugin starts in every Claude Code session: tools to list machines and sessions, read, wait for and stop sessions, and fetch their work. mcp.enabled = false (or RSAP_MCP=0) turns it off.",
