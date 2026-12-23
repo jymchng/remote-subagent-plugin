@@ -123,6 +123,12 @@ type adminRequest struct {
 	AllowSpawn    int    `json:"allow_spawn"`
 	Notify        string `json:"notify"`
 	Worktree      string `json:"worktree"`
+	Repo          string `json:"repo"`           // spawn: the repository to hand over; fetch: the one to fetch into
+	RepoUntracked bool   `json:"repo_untracked"` // spawn
+	Branch        string `json:"branch"`         // fetch
+	Path          string `json:"path"`           // cp: in the session's directory
+	Local         string `json:"local"`          // cp: on this machine, absolute
+	Upload        bool   `json:"upload"`         // cp: from Local to Path
 
 	// result, wait
 	Addrs []string `json:"addrs"`
@@ -206,6 +212,13 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.machines())
 	case "resolve":
 		reply(c, d.resolveOp(req.To))
+	case "whoami":
+		e, ok := d.sessionByClaudeID(req.CallerSession)
+		if !ok {
+			reply(c, ResolveReply{OpError: opErr("caller_unknown", "RSAP has no record of this session yet; try again in a few seconds")})
+			return
+		}
+		reply(c, d.resolveOp(string(e.ID)))
 	case "alias":
 		reply(c, d.aliasOp(ctx, req))
 	case "resume":
@@ -218,6 +231,14 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.resultOp(ctx, req.To, req.N, req.After, time.Duration(req.Wait*float64(time.Second))))
 	case "wait":
 		reply(c, d.waitOp(ctx, req.Addrs, req.Any, time.Duration(req.Wait*float64(time.Second))))
+	case "fetch":
+		reply(c, d.fetchOp(ctx, req.To, req.Repo, req.Branch))
+	case "cp":
+		reply(c, d.copyOp(ctx, req.To, req.Path, req.Local, req.Upload))
+	case "move":
+		reply(c, d.moveOp(ctx, req.To, req.Machine, req.Cwd))
+	case "peek":
+		reply(c, d.peekOp(ctx, req.To))
 	case "spool":
 		reply(c, d.spoolOp(req))
 	case "metrics":
@@ -294,14 +315,21 @@ func (d *Daemon) status() Status {
 
 func (d *Daemon) list() ListReply {
 	var out ListReply
-	for _, e := range d.Registry.Snapshot().All() {
-		if e.Role == entity.RoleExt {
+	snap := d.Registry.Snapshot()
+	now := func(id entity.ID) string { // of a session that may have moved
+		if e, ok := snap.Follow(id); ok {
+			return string(e.ID)
+		}
+		return string(id)
+	}
+	for _, e := range snap.All() {
+		if e.Role == entity.RoleExt || e.MovedTo() != "" {
 			continue
 		}
 		out.Entities = append(out.Entities, Listed{
 			ID: string(e.ID), Alias: e.Alias, Role: string(e.Role), Label: string(e.Label),
 			Status: string(e.Status), Address: "uds:" + d.Peers.SocketFor(*e),
-			Parent: string(e.Parent), Root: string(e.TreeRoot()), Depth: e.TreeDepth(),
+			Parent: now(e.Parent), Root: now(e.TreeRoot()), Depth: e.TreeDepth(),
 		})
 	}
 	return out
@@ -349,7 +377,7 @@ func (d *Daemon) resolve(addr string) (string, bool) {
 	if addr == "@all" || strings.HasPrefix(addr, "@machine:") {
 		return addr, true
 	}
-	if e, ok := d.Registry.Get(entity.ID(addr)); ok {
+	if e, ok := d.Registry.Snapshot().Follow(entity.ID(addr)); ok {
 		return string(e.ID), true
 	}
 	if e, ok := d.Registry.ByAlias(strings.TrimPrefix(addr, "@")); ok {
@@ -385,6 +413,7 @@ type SpawnReply struct {
 	Placement    string `json:"placement,omitempty"` // Remote: why this machine
 	Cwd          string `json:"cwd,omitempty"`       // with --worktree: the worktree
 	Branch       string `json:"branch,omitempty"`    // with --worktree: its branch
+	Copy         bool   `json:"copy,omitempty"`      // cwd is a copy of the repository given with --repo
 }
 
 const maxAdminWait = 10 * time.Minute
@@ -425,6 +454,9 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 	if req.Worktree != "" && req.Cwd == "" {
 		return fail(string(spawn.CodeBadRequest), "--worktree needs --cwd, a Git repository on the machine of the session")
 	}
+	if req.Repo != "" && (req.Cwd != "" || req.Worktree != "" || !filepath.IsAbs(req.Repo)) {
+		return fail(string(spawn.CodeBadRequest), "--repo is an absolute path and cannot go with --cwd or --worktree: it gives the session a directory of its own")
+	}
 	mode := req.Mode
 	if mode == "" {
 		mode = "auto"
@@ -443,7 +475,7 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		}
 	}
 	res, err := spawnerAdapter{d}.Spawn(ctx, hook.SpawnRequest{
-		Parent: parent, AllowSpawn: req.AllowSpawn, Notify: req.Notify, Worktree: req.Worktree,
+		Parent: parent, AllowSpawn: req.AllowSpawn, Notify: req.Notify, Worktree: req.Worktree, Repo: req.Repo, Untracked: req.RepoUntracked,
 		Kind: kind, Machine: machine, Alias: alias, AliasGiven: alias != "",
 		Model: req.Model, Mode: mode, Agent: req.Agent, Cwd: req.Cwd,
 		Task: req.Prompt, Wait: wait, AgentSock: req.AgentSock, FromCLI: true,
@@ -464,7 +496,7 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		OK: true, Alias: res.Alias, ID: string(res.ID), Label: string(res.Label), Machine: res.Machine,
 		Model: res.Model, Agent: res.Agent, Mode: mode, Status: string(res.Status),
 		AliasAddress: "@" + res.Alias, FirstReply: res.FirstReply, Note: res.Note, Placement: res.Placement,
-		Cwd: res.Cwd, Branch: res.Branch,
+		Cwd: res.Cwd, Branch: res.Branch, Copy: res.Copy,
 	}
 	if res.Peer != "" {
 		out.Address = "uds:" + res.Peer

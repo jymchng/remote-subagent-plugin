@@ -226,6 +226,7 @@ type Spawner struct {
 
 	wkMu  sync.Mutex
 	wakes map[entity.ID]*wakeState
+	busy  map[entity.ID]chan struct{} // held while a session is woken or moved (move.go)
 }
 
 // New builds a Spawner. It does not run claude; a missing claude shows up at the first Spawn.

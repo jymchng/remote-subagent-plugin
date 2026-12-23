@@ -250,7 +250,7 @@ func (in *inboxes) finish(s *inboxShard, ib *inbox, out []*letter, c Code, detai
 		cp := *l
 		who[i] = &cp
 	}
-	if c != Delivered && c != UnknownDestination {
+	if c != Delivered && c != UnknownDestination && c != Moved {
 		for _, l := range out {
 			for _, w := range l.who {
 				if w.group != nil {

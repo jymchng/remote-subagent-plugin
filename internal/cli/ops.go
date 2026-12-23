@@ -105,6 +105,7 @@ func WritePlugin(dir, rsapBin, version string) error {
 		"description": "RSAP v2: LocalClaudeSession and RemoteClaudeSession, and messaging between sessions on a mesh of machines.",
 		"license":     "MIT",
 		"author":      map[string]string{"name": "jymchng", "url": "https://github.com/jymchng"},
+		"mcpServers":  map[string]any{"rsap": map[string]any{"command": rsapBin, "args": []string{"mcp"}}},
 	}
 	if err := writeJSON(filepath.Join(dir, ".claude-plugin", "plugin.json"), manifest); err != nil {
 		return err

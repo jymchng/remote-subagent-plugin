@@ -191,6 +191,21 @@ func (c *Client) Result(ctx context.Context, machine string, req meshproto.Resul
 	return out, nil
 }
 
+// Workspace sends one workspace request. out may be nil.
+func (c *Client) Workspace(ctx context.Context, machine string, req, out any, timeout time.Duration) error {
+	rb, terr, err := c.do(ctx, machine, meshproto.KindWorkspace, req, timeout)
+	if terr != nil {
+		return terr
+	}
+	if err != nil || out == nil {
+		return err
+	}
+	if err := json.Unmarshal(rb, out); err != nil {
+		return fmt.Errorf("rpc: decoding workspace reply: %w", err)
+	}
+	return nil
+}
+
 // Inventory fetches machine's inventory.
 func (c *Client) Inventory(ctx context.Context, machine string) (meshproto.InventoryReply, error) {
 	rb, terr, err := c.do(ctx, machine, meshproto.KindInventory, struct{}{}, c.timeout())
@@ -221,6 +236,8 @@ func (s *Server) Dispatch(ctx context.Context, kind string, body []byte) (string
 		h = s.HandleInventory
 	case meshproto.KindResult:
 		h = s.HandleResult
+	case meshproto.KindWorkspace:
+		h = s.HandleWorkspace
 	default:
 		eb, _ := json.Marshal(meshproto.ErrorBody{Code: "unknown_kind", Message: kind})
 		return meshproto.KindError, eb, nil

@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -53,6 +54,8 @@ type SpawnRequest struct {
 	Tree          *entity.Tree // set by the daemon once it has admitted the spawn
 	Notify        string       // NotifyAuto, NotifyEvery or NotifyOff
 	Worktree      string       // base of a new Git worktree, "" = none (PRD-36)
+	Repo          string       // Git repository on this machine to hand to the session, absolute (PRD-25)
+	Untracked     bool         // Repo: with untracked files
 	FromCLI       bool         // typed by a person (`rsap spawn`), not called by a model
 }
 
@@ -70,7 +73,8 @@ type SpawnResult struct {
 	FirstReply string
 	Placement  string // Remote auto: why this machine
 	Cwd        string // where it works, when RSAP made the directory: a worktree
-	Branch     string // the worktree's branch
+	Branch     string // the worktree's branch, or that of the copy
+	Copy       bool   // Cwd is a copy of the caller's repository (--repo)
 	WillTell   bool   // the caller gets a message when the work is done
 	Note       string // anything else the spawner wants to tell the model (for example a late spawn)
 }
@@ -187,7 +191,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 	if h.Spawner == nil {
 		return deny(errorText(&Error{Code: CodeNotConfigured, Msg: "the RSAP daemon has no spawner"})), decError
 	}
-	if reply, ok := h.controlReply(ctx, kind, p.ToolInput.Prompt); ok {
+	if reply, ok := h.controlReply(ctx, kind, p.ToolInput.Prompt, p.Cwd); ok {
 		return reply, decDeny
 	}
 	c, err := ParseCall(kind, p.ToolInput, ParseOptions{
@@ -201,7 +205,10 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		Model: c.Model, Mode: c.Mode, Agent: c.Agent, Cwd: c.Cwd, Task: c.Task, Title: c.Title,
 		Wait: c.Wait, MinRAM: c.MinRAM, MinDisk: c.MinDisk, Tags: c.Tags, Exclude: c.Exclude,
 		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd, AgentSock: agentSock(ctx),
-		AllowSpawn: c.AllowSpawn, Notify: c.Notify, Worktree: c.Worktree,
+		AllowSpawn: c.AllowSpawn, Notify: c.Notify, Worktree: c.Worktree, Repo: c.Repo, Untracked: c.Untracked,
+	}
+	if c.Repo != "" && !filepath.IsAbs(c.Repo) {
+		req.Repo = filepath.Join(p.Cwd, c.Repo)
 	}
 	caller := ""
 	if known {
@@ -327,7 +334,10 @@ func resultText(kind Kind, r SpawnResult) string {
 	} else {
 		fmt.Fprintf(&b, "Message it: SendMessage(to=\"uds:~/.rsap/peers/@%s.sock\", message=\"...\"). It keeps running after this call.\n", r.Alias)
 	}
-	if r.Branch != "" {
+	if r.Copy {
+		fmt.Fprintf(&b, "It has its own copy of your repository, with your uncommitted changes: %s, on branch %s. Nothing it does there reaches yours until you fetch it: "+
+			"the prompt `@%s /fetch` brings its work here as the branch rsap/%s.\n", r.Cwd, r.Branch, r.Alias, r.Alias)
+	} else if r.Branch != "" {
 		fmt.Fprintf(&b, "It works on its own branch %s, in the worktree %s; both stay when it stops.\n", r.Branch, r.Cwd)
 	}
 	if r.Note != "" {

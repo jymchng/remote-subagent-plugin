@@ -1,0 +1,62 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/mcp"
+)
+
+// cmdMCP is `rsap mcp`, which the plugin starts with every Claude Code session (PRD-28).
+func cmdMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, "usage: rsap mcp")
+		return ExitUsage
+	}
+	if v := strings.ToLower(os.Getenv("RSAP_MCP")); v == "0" || v == "false" || setting("mcp.enabled") == "false" {
+		fmt.Fprintln(stderr, "rsap mcp: turned off (mcp.enabled)")
+		return ExitGeneric
+	}
+	cwd, _ := os.Getwd()
+	s := mcp.Server{Version: strings.TrimPrefix(versionString(), "v"), Tools: mcp.Tools(mcp.Env{Ask: askDaemon, Caller: callerSession, Cwd: cwd})}
+	if err := s.Serve(context.Background(), stdin, stdout); err != nil {
+		fmt.Fprintln(stderr, "rsap mcp:", err)
+		return ExitGeneric
+	}
+	return ExitOK
+}
+
+func askDaemon(ctx context.Context, req map[string]any, out any, timeout time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- adminRPCTimeout(req, out, timeout) }()
+	select {
+	case err := <-done:
+		if err != nil && !running() {
+			return mcp.ErrDown
+		}
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// callerSession is the session whose Claude Code started this process: named in the environment, or found by the
+// process ID in Claude's own record of its sessions, which follows the session through /clear and resume.
+func callerSession() string {
+	home, _ := claudeHomeDir()
+	b, err := os.ReadFile(filepath.Join(home, "sessions", strconv.Itoa(os.Getppid())+".json"))
+	var f struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err == nil && json.Unmarshal(b, &f) == nil && f.SessionID != "" {
+		return f.SessionID
+	}
+	return os.Getenv("CLAUDE_CODE_SESSION_ID")
+}

@@ -135,6 +135,7 @@ func (d *Daemon) buildMesh() error {
 		Trust:     d.trustDir,
 		Tracer:    d.tracer,
 		Admit:     d.admitRemote,
+		Workspace: d.handleWorkspace,
 		Watch: func(id entity.ID, r meshproto.SpawnRequest, replied bool) bool {
 			return d.watchSpawn(id, r.Parent, r.Notify, replied)
 		},
@@ -144,7 +145,7 @@ func (d *Daemon) buildMesh() error {
 		Registry: d.Registry, Spool: d.Spool, Dedup: d.Dedup, Logger: d.log, Tracer: d.tracer,
 		Peers: peers, ListenAddr: listen, GrantsFile: d.cfg.GrantsFile(), Ready: d.settled,
 		NoListen: noListen, ReachEvery: d.cfg.ReachEvery, JoinRPC: d.joinRPC,
-		OnOutcome: d.meshOutcome, Seen: d.seenHere,
+		OnOutcome: d.meshOutcome, OnMoved: func(m spool.Message, to entity.ID) { d.receipts.moved(m.MsgID, string(m.Dest), string(to)) }, Seen: d.seenHere,
 		Revocations: func() []byte {
 			l := d.Identity.LoadRevocations()
 			if l.Version == 0 {
@@ -416,7 +417,7 @@ func (c controlAdapter) List(ctx context.Context) string {
 	b.WriteString("\nSessions:\n")
 	n := 0
 	for _, e := range c.d.Registry.Snapshot().All() {
-		if e.Role == entity.RoleExt {
+		if e.Role == entity.RoleExt || e.MovedTo() != "" {
 			continue
 		}
 		n++

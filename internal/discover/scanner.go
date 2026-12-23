@@ -622,6 +622,9 @@ func (s *Scanner) register(id entity.ID, sf *sessionFile) {
 	// An entity already in the registry. If this scanner did not create it, or it carries
 	// an RSAP label, the spawner owns it (PRD-10 P10-R6): only Status, PID and Socket are
 	// merged, plus fields that are still empty. Alias, Parent, Label and the rest stay.
+	if cur.MovedTo() != "" {
+		return // the last trace of a session that lives on another machine
+	}
 	e := *cur
 	e.Status, e.PID, e.Socket = status, sf.PID, sf.MessagingSocketPath
 	if e.SessionID == "" {

@@ -62,6 +62,23 @@ func (s *Snapshot) aliasHolder(alias string) (entity.ID, bool) {
 	return id, ok
 }
 
+// Follow is Get for an address: when the session has moved, the entity it is now. A session whose new entity has not
+// arrived here yet is returned as what it left behind.
+func (s *Snapshot) Follow(id entity.ID) (*entity.Entity, bool) {
+	e, ok := s.Get(id)
+	for range 16 { // moves there and back leave no loop; this is for frames that arrive out of order
+		if !ok || e.MovedTo() == "" {
+			break
+		}
+		next, have := s.Get(e.MovedTo())
+		if !have {
+			break
+		}
+		e = next
+	}
+	return e, ok
+}
+
 func (s *Snapshot) ByAlias(alias string) (*entity.Entity, bool) {
 	id, ok := s.aliasHolder(alias)
 	if !ok {

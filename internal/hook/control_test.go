@@ -20,6 +20,11 @@ func (f *fakeControl) Stop(_ context.Context, a string) string {
 }
 
 func (f *fakeControl) Result(_ context.Context, a string) string { return "result of " + a }
+func (f *fakeControl) Peek(_ context.Context, a string) string   { return "peek at " + a }
+func (f *fakeControl) Fetch(_ context.Context, a, cwd string) string {
+	return "fetch " + a + " into " + cwd
+}
+func (f *fakeControl) Move(_ context.Context, a, m string) string { return "move " + a + " to " + m }
 func (f *fakeControl) Wait(_ context.Context, a []string, anyOne bool, d time.Duration) string {
 	return fmt.Sprintf("wait %v any=%v %s", a, anyOne, d)
 }
