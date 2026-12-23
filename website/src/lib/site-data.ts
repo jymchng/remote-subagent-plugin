@@ -270,6 +270,10 @@ export const faq = [
     a: "Only if you allow it. --allow-spawn N on a spawn gives the new session that right for N levels. A tree goes at most 3 levels deep, with 16 sessions running and 64 over its life started by spawned sessions; the limits are settings. rsap stop --tree ends a whole tree.",
   },
   {
+    q: "Does it work with other coding agents?",
+    a: "Yes. A session can be one of Codex, fdx, onlybash or OpenCode instead of Claude Code, if that program is installed on the machine that runs it: ask Claude for a Codex session on box2, or run rsap spawn remote --machine box2 --with codex. It takes and sends messages like the others. The real programs were tested on one machine, with canned model answers.",
+  },
+  {
     q: "Do I have to install RSAP on every machine?",
     a: "No. A machine you reach by SSH needs only sshd, an account and a signed-in Claude Code: rsap ssh add registers it, and every machine of the mesh can then start sessions there. A machine that accepts no connections can join with --no-listen.",
   },
