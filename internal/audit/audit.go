@@ -56,6 +56,10 @@ const (
 	OpGuestTakeover = "guest_takeover" // a guest of another member was taken over
 	OpGuestPromote  = "guest_promote"  // a guest became a member
 	OpGuestPurge    = "guest_purge"    // a guest was deleted from its host
+	OpHandoff       = "handoff"        // a repository was sent for a session (or received); Bytes, and Files left out in Detail
+	OpFetch         = "fetch"          // a session's work was brought back, or handed out
+	OpCopy          = "copy"           // files were copied from or to a session's directory
+	OpMove          = "move"           // a session was moved to another machine
 	OpSpoolPurge    = "spool_purge"    // an operator dropped queued messages (`rsap spool purge`)
 )
 
@@ -87,6 +91,7 @@ type Event struct {
 	Count        int       `json:"count,omitempty"`     // token uses, list sizes
 	Version      int64     `json:"version,omitempty"`   // revocation list version
 	Code         string    `json:"code,omitempty"`      // stable error code of a refusal
+	Bytes        int64     `json:"bytes,omitempty"`     // of files sent or received
 	Detail       string    `json:"detail,omitempty"`    // short reason, never payload
 }
 

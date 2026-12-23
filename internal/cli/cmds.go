@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -40,13 +41,13 @@ func parseInterspersed(fs *flag.FlagSet, args []string) (pos []string, err error
 // exitForCode maps a stable error code to an exit code (P16-R5).
 func exitForCode(code string) int {
 	switch code {
-	case "bad_alias", "bad_machine", "bad_request", "model_rejected", "agent_unknown":
+	case "bad_alias", "bad_machine", "bad_request", "unknown_machine", "model_rejected", "agent_unknown":
 		return ExitUsage
 	case "spawn_timeout", "resume_failed":
 		return ExitTimeout
 	case "not_found", "unknown_session":
 		return ExitNotFound
-	case "not_trusted", "depth_exceeded", "tree_budget", "foreground_session", "not_stoppable":
+	case "not_trusted", "depth_exceeded", "tree_budget", "foreground_session", "not_stoppable", "forbidden_role", "bad_path":
 		return ExitAuth
 	}
 	return ExitGeneric
@@ -90,6 +91,8 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	allow := fs.Int("allow-spawn", 0, "let the session start sessions itself, this many levels deep")
 	notify := fs.String("notify", "", "when a session runs this command: message it at the end of the first turn (auto), of every turn, or off")
 	worktree := fs.String("worktree", "", "make a Git worktree and branch for the session from this branch or commit")
+	repo := fs.String("repo", "", "give the session a copy of this Git repository of yours, uncommitted changes included")
+	untracked := fs.Bool("repo-untracked", false, "with --repo: send untracked files too")
 	machine := fs.String("machine", "", "not allowed for local sessions")
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	pos, err := parseInterspersed(fs, args)
@@ -123,7 +126,11 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *worktree != "" && *cwd == "" {
 		*cwd, _ = os.Getwd()
 	}
+	if *repo != "" {
+		*repo, _ = filepath.Abs(*repo)
+	}
 	req := map[string]any{
+		"repo": *repo, "repo_untracked": *untracked,
 		"op": "spawn", "prompt": prompt, "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait,
 		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),

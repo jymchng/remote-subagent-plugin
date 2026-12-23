@@ -73,6 +73,20 @@ func TestResultStates(t *testing.T) {
 	}
 }
 
+// A message from another session is a meta record in Claude Code 2.1.356, and starts a turn all the same.
+func TestResultOfAPeerMessage(t *testing.T) {
+	t.Parallel()
+	peer := `{"type":"user","isMeta":true,"origin":{"kind":"peer","from":"uds:/x"},"message":{"content":"Another Claude session sent a message"}}`
+	w, id := resultWorld(t, asked, said("1"), turnOver, peer)
+	if r, err := w.sp.Result(tctx(t), id, 0, 0, 0); err != nil || r.State != TurnWorking || r.Turns != 1 {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	writeTranscript(t, w.home, "aaaaaaaa-0000-4000-8000-000000000000", refused)
+	if r, err := w.sp.Result(tctx(t), id, 0, 0, 0); err != nil || r.State != TurnFailed || r.Turns != 2 {
+		t.Fatalf("%+v, %v", r, err)
+	}
+}
+
 // The wait ends with the turn after `after`, not with one that had finished before.
 func TestResultWaitsForTheNextTurn(t *testing.T) {
 	t.Parallel()
@@ -190,5 +204,20 @@ func TestWorktreeIsRemovedWhenTheSpawnFails(t *testing.T) {
 	}
 	if exists(filepath.Join(repo, ".claude", "worktrees", "a")) {
 		t.Error("left the worktree")
+	}
+}
+
+// Right after a resume the transcript still ends with a finished turn, but the session is not done.
+func TestResultAfterAResume(t *testing.T) {
+	t.Parallel()
+	w, id := resultWorld(t, asked, said("1"), turnOver)
+	const session = "aaaaaaaa-0000-4000-8000-000000000000"
+	w.sp.track(id, session, 2)
+	if r, err := w.sp.Result(tctx(t), id, 0, 0, 0); err != nil || r.State != TurnWorking {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	writeTranscript(t, w.home, session, asked, said("2"), turnOver)
+	if r, err := w.sp.Result(tctx(t), id, 0, 0, 5*time.Second); err != nil || r.State != TurnDone || r.Text != "2" {
+		t.Fatalf("%+v, %v", r, err)
 	}
 }

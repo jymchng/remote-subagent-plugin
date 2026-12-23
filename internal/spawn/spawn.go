@@ -112,9 +112,9 @@ type Config struct {
 	// Audit receives one record per spawn (started or refused) and per stop (PRD-22 P22-R3). nil
 	// records nothing. The actor is audit.ActorFrom(ctx) when the caller set it (the mesh RPC sets
 	// the machine the request came from), otherwise this machine and Request.Parent.
-	// GrantSettings returns the --settings file for a session that may start `grant` further levels (PRD-29). nil, or
+	// GrantSettings returns the --settings file for a session that may start `grant` further levels (PRD-29) and works in cwd. nil, or
 	// an answer of "": SettingsFile.
-	GrantSettings func(grant int) string
+	GrantSettings func(grant int, cwd string) string
 
 	// OnStop runs when a session has been stopped on request, not for the stop that is part of waking one.
 	OnStop func(id entity.ID)
@@ -223,9 +223,11 @@ type Spawner struct {
 
 	trMu     sync.Mutex
 	trackers map[entity.ID]context.CancelFunc
+	expect   map[entity.ID]int // see expected
 
 	wkMu  sync.Mutex
 	wakes map[entity.ID]*wakeState
+	busy  map[entity.ID]chan struct{} // held while a session is woken or moved (move.go)
 }
 
 // New builds a Spawner. It does not run claude; a missing claude shows up at the first Spawn.
@@ -347,7 +349,7 @@ func (s *Spawner) spawnArgs(req Request) []string {
 	}
 	settings := s.cfg.SettingsFile
 	if s.cfg.GrantSettings != nil {
-		if f := s.cfg.GrantSettings(req.Tree.Grant); f != "" {
+		if f := s.cfg.GrantSettings(req.Tree.Grant, req.Cwd); f != "" {
 			settings = f
 		}
 	}

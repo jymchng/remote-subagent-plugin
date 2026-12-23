@@ -1,6 +1,6 @@
 # PRD-28: MCP interface to the mesh
 
-Status: proposed (2026-12-19). Complements PRD-14; does not replace the Agent-hook path.
+Status: built in 2.10.1 (2026-12-23). Complements PRD-14; does not replace the Agent-hook path.
 
 ## Summary
 
@@ -69,3 +69,12 @@ operations as ordinary tools with ordinary results, and is usable by spawned ses
 
 - Whether to move `/list` and `/machines` from the Agent control path to MCP only. Proposed: keep both for one
   release, then measure which the model uses.
+
+## As built
+
+- `internal/mcp` (protocol and tools) and `internal/cli/mcp.go`. The entry is `mcpServers` in `.claude-plugin/plugin.json`, not
+  a `.mcp.json` file, which Claude Code would also read as the project's own in a checkout.
+- The caller is found by the parent pid first (it stays right after `/clear`), then by `CLAUDE_CODE_SESSION_ID`.
+- `session_wait` waits 60 seconds by default and 300 at most, then says `timed_out`. A cancelled call is not answered.
+- `/list` and `/machines` stay as they are (open question above).
+- Live: sessions started by RSAP called the tools with Claude Code 2.1.356, on one machine and from a Codespace.

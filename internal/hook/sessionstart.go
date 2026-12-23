@@ -103,6 +103,7 @@ func (h *Handler) SessionStartContext(p Payload) string {
 	b.WriteString("  --wait <secs>    wait for the first reply (default 20, 0 = return at once)\n")
 	b.WriteString("  --notify <when>  message you when its work is done: auto (default: after the first turn, if the reply here had no answer yet), every (turn), off\n")
 	b.WriteString("  --worktree <base> give it a Git worktree and branch of its own, made from <base> (HEAD, main), so sessions can edit one repository in parallel\n")
+	b.WriteString("  --repo <dir>     give it a copy of your Git repository, uncommitted changes included, on any machine (\".\" = this one; --repo-untracked true adds untracked files)\n")
 	if h.RemoteEnabled {
 		b.WriteString("  --machine <name|auto>  host (Remote only; or description \"<machine>: <title>\"); --min-ram 16g --min-disk 50g --tag gpu --exclude m1\n")
 		b.WriteString("Example: --machine auto --name builder --model claude-sonnet-5-5\\nBuild X.\n")
@@ -110,7 +111,9 @@ func (h *Handler) SessionStartContext(p Payload) string {
 		b.WriteString("Example: prompt=\"--name builder --model claude-sonnet-5-5 --mode auto\\nBuild X.\"; --machine is an error on a Local call.\n")
 	}
 
-	b.WriteString("Prompts that start nothing: `@<alias> /result` (its last answer), `/wait [any] [secs] <alias>...` (until they are done, with answers), `@<alias> /kill`, `/list`, `/machines`.\n")
+	b.WriteString("Prompts that start nothing: `@<alias> /result` (its last answer), `/wait [any] [secs] <alias>...` (until they are done, with answers), `@<alias> /peek` (what it is doing), " +
+		"`@<alias> /fetch` (its commits and changes, as branch rsap/<alias> of your repository), `@<alias> /move <machine|auto>`, `@<alias> /kill`, `/list`, `/machines`. " +
+		"The mesh_*, session_* and workspace_fetch tools of the rsap MCP server do the same.\n")
 
 	if h.RemoteEnabled && h.Machines != nil {
 		ms := h.Machines()

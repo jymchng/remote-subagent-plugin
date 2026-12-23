@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -78,6 +79,10 @@ var Defs = []Def{
 	{Section: "spawn", Key: "max_depth", Kind: Int, Default: "3", Meaning: "how deep sessions may start sessions (1: only sessions you started yourself may)", check: positive},
 	{Section: "spawn", Key: "max_tree", Kind: Int, Default: "16", Meaning: "live sessions started by spawned sessions, per tree", check: positive},
 	{Section: "spawn", Key: "max_tree_total", Kind: Int, Default: "64", Meaning: "the same over a tree's life, ended sessions included", check: positive},
+	{Section: "workspace", Key: "max_bytes", Kind: Int, Default: "536870912", Hot: true, Meaning: "largest hand-off, fetch, copy or move of files; both machines check", check: positive},
+	{Section: "workspace", Key: "cache_bytes", Kind: Int, Default: "2147483648", Hot: true, Meaning: "repository history kept from earlier hand-offs, so that the next one is small", check: positive},
+	{Section: "workspace", Key: "exclude", Kind: List, Default: ".env,*.pem,*.key,id_rsa*,id_dsa*,id_ecdsa*,id_ed25519*", Hot: true, Meaning: "file names (patterns) that never leave this machine in a hand-off, fetch, directory copy or move", check: patterns},
+	{Section: "mcp", Key: "enabled", Kind: Bool, Default: "true", Meaning: "`rsap mcp` offers its tools to Claude Code sessions; read when a session starts"},
 	{Section: "ssh", Key: "binary", Default: "ssh", Meaning: "the ssh client"},
 	{Section: "ssh", Key: "allow_adhoc", Kind: Bool, Default: "false", Meaning: "Agent calls may name any ssh://[user@]host, not only registered hosts: a model can then reach every machine your keys open"},
 	{Section: "ssh", Key: "connect_timeout", Default: "10s", Meaning: "how long ssh may take to connect", check: duration(time.Second)},
@@ -98,6 +103,15 @@ var Defs = []Def{
 func positive(s string) error {
 	if n, _ := strconv.ParseInt(s, 10, 64); n <= 0 {
 		return errors.New("must be greater than 0")
+	}
+	return nil
+}
+
+func patterns(s string) error {
+	for _, p := range splitList(s) {
+		if _, err := path.Match(p, ""); err != nil {
+			return fmt.Errorf("%q is not a file name pattern", p)
+		}
 	}
 	return nil
 }

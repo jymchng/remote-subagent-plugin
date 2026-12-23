@@ -26,6 +26,14 @@ export const commands = [
     purpose: "Read what a session on any machine answered last; wait until one or several are done.",
   },
   {
+    command: "rsap fetch <address> · rsap cp <address>:<path> <local>",
+    purpose: "With --repo a session gets a copy of your repository, uncommitted changes included. Fetch brings its work back as a branch; cp copies single files.",
+  },
+  {
+    command: "rsap move <address> <machine>",
+    purpose: "Move an idle session to another machine with its conversation, files and alias.",
+  },
+  {
     command: "rsap send <address> <text>",
     purpose: "Message a session by its uds: address or its @alias. --wait SECONDS prints its answer.",
   },

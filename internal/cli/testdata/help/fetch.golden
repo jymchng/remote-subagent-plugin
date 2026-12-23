@@ -1,0 +1,14 @@
+usage: rsap fetch <addr> [--into REPO] [--branch NAME] [--json]
+
+Bring the work of a background session, its commits and its uncommitted changes, into the
+Git repository REPO (default: the one you are in) as the branch NAME (default rsap/ALIAS).
+The branch that is checked out and your files are not touched. A branch of that name with
+other work on it is left alone and is an error.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

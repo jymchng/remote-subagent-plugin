@@ -38,13 +38,14 @@ func (t turnState) apiError(i int) bool {
 }
 
 type transcriptRecord struct {
-	Type              string `json:"type"`
-	Subtype           string `json:"subtype"`
-	IsMeta            bool   `json:"isMeta"`
-	IsSidechain       bool   `json:"isSidechain"`
-	IsAPIErrorMessage bool   `json:"isApiErrorMessage"`
-	RequestedModel    string `json:"requestedModel"`
-	AgentSetting      string `json:"agentSetting"`
+	Type              string          `json:"type"`
+	Subtype           string          `json:"subtype"`
+	IsMeta            bool            `json:"isMeta"`
+	Origin            json.RawMessage `json:"origin"`
+	IsSidechain       bool            `json:"isSidechain"`
+	IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
+	RequestedModel    string          `json:"requestedModel"`
+	AgentSetting      string          `json:"agentSetting"`
 	Message           struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -124,7 +125,7 @@ func (t *tailer) feed(line []byte) {
 		return
 	}
 	switch {
-	case r.Type == "user" && !r.IsMeta:
+	case r.Type == "user" && (!r.IsMeta || fromPeer(r.Origin)):
 		t.open = true
 		t.cur = ""
 	case r.Type == "assistant":
@@ -144,6 +145,14 @@ func (t *tailer) endTurn(apiErr bool) {
 	t.st.replies = append(t.st.replies, t.cur)
 	t.st.errs = append(t.st.errs, apiErr)
 	t.open, t.cur = false, ""
+}
+
+// fromPeer: a message of another session, which starts a turn although Claude Code (2.1.356) marks the record as meta.
+func fromPeer(origin json.RawMessage) bool {
+	var o struct {
+		Kind string `json:"kind"`
+	}
+	return len(origin) > 0 && json.Unmarshal(origin, &o) == nil && o.Kind == "peer"
 }
 
 // assistantText joins the text blocks of one assistant message.

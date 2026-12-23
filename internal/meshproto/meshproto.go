@@ -62,6 +62,7 @@ const (
 	KindStop          = "stop"           // ClassRPC,  request/reply
 	KindInventory     = "inventory"      // ClassRPC,  request/reply
 	KindResult        = "result"         // ClassRPC,  request/reply; since 2.9.0
+	KindWorkspace     = "workspace"      // ClassBulk, request/reply: files between machines, moving a session, a look at one; since 2.10.1
 	KindAliasReserve  = "alias_reserve"  // ClassReg,  request/reply: ask a member to hold an alias for an entity (PRD-07 P07-R4, D18)
 	KindRelayRPC      = "relay_rpc"      // ClassRPC,  request/reply: a spawn, stop or inventory request for a machine the sender has no link to
 	KindCertRenew     = "cert_renew"     // ClassRPC,  request/reply: a certificate renewal for the signer (PRD-04 P04-R5)
@@ -208,6 +209,14 @@ type StopResponse struct{}
 type CertRenew struct {
 	Req     []byte `json:"req"`
 	Relayed bool   `json:"relayed,omitempty"`
+}
+
+// ClassOf is the traffic class of an RPC request: files must not hold up spawns.
+func ClassOf(kind string) Class {
+	if kind == KindWorkspace {
+		return ClassBulk
+	}
+	return ClassRPC
 }
 
 // ErrorBody is the body of a KindError frame. Code is a stable string (the spawn error codes,

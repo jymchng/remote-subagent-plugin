@@ -42,13 +42,13 @@ choice the user made, and the PRDs follow it.
 
 Written after a review of the shipped 2.6.1 code, for what the plugin cannot do yet. Each is `proposed` until it
 is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12-22. 23, 24
-(most of it), 29, 32, 35 and 36 are built.
+(most of it), 25, 28, 29, 32, 35 and 36 are built, and of 27 the peek.
 
 | # | PRD | Subject | Depends on |
 |---|---|---|---|
 | 23 | [Paced delivery and receipts](23-paced-delivery-and-receipts.md) | Per-session inbox that paces and merges messages so Claude Code drops none; `rsap msg`, drop notices (P09-R8) | |
 | 24 | [Turn results and waiting](24-turn-results-and-waiting.md) | Turn watcher, `--notify`, `rsap result`, `rsap wait`, idle subscription spike | 23 |
-| 25 | [Workspaces and file transfer](25-workspaces-and-file-transfer.md) | `--repo` hands the caller's repository to a remote session, `rsap fetch` brings changes back, `rsap cp` | |
+| 25 | [Workspaces and file transfer](25-workspaces-and-file-transfer.md) | `--repo` hands the caller's repository to a remote session, `rsap fetch` brings changes back, `rsap cp`, `rsap move` | |
 | 26 | [Lifecycle policies](26-session-lifecycle-policies.md) | `--timeout`, `--idle-stop`, `--max-turns`, per-machine cap, `rsap gc` | 24 |
 | 27 | [Session inspection](27-session-inspection.md) | `rsap peek`, `rsap log -f`, `rsap attach`, stuck detection | 24 |
 | 28 | [MCP interface](28-mcp-interface.md) | `rsap mcp`: typed tools for listing, results, waiting, inspection; usable by spawned sessions | 23, 24, 27 |
@@ -61,8 +61,8 @@ is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12
 | 35 | [SSH spawn](35-ssh-spawn.md) | Spawn on any machine reachable by `ssh` with no install or join: a guest daemon started over SSH, sponsored by the caller's daemon; `rsap ssh add|test|promote|rm` (adds D32) | 32 (SSH carrier) |
 | 36 | [What to take from T3 Code](36-what-to-take-from-t3-code.md) | Comparison with T3 Code; `rsap send --wait`, needs-input state, `--worktree` | 24 |
 
-Suggested order of what is left: 25 and 26 (the
-largest gains in what remote sessions can do, and in what they cost), then 30, 27, 28, 31, 34 and 33.
+Suggested order of what is left: 26 (the
+largest gain in what remote sessions cost), then 30, the rest of 27, 31, 34 and 33.
 
 Also: [`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in
 `v2.0.0-rc2` and what is still open).

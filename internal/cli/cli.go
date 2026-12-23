@@ -107,10 +107,15 @@ func usage(w io.Writer) {
                    --wait prints its answer
   result <addr> [--turn N] [--json]       what a session answered last
   wait <addr>... [--any] [--timeout D] [--json]   wait until sessions are done, print their answers
+  peek <addr> [--json]   what a session is doing: last tool calls, last text
+  fetch <addr> [--into REPO] [--branch NAME] [--json]
+                   bring a session's work into your Git repository, as branch rsap/<alias>
+  cp <addr>:<path> <local> | <local> <addr>:<path>   copy files from or to a session's directory
+  move <addr> <machine>|auto [--cwd DIR] [--json]    move an idle session to another machine
   tail [<addr>] [-n N] [--json]  watch messages and spawns as they happen
   spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--cwd DIR]
               [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off]
-              [--worktree BASE] [--json] "<prompt>"|-
+              [--worktree BASE | --repo DIR [--repo-untracked]] [--json] "<prompt>"|-
                    start a [LOCAL] background session on this machine
   stop [--tree] <addr> [--yes] [--json]   stop a background session (asks on a terminal;
                    --tree: and every session below it)
@@ -142,6 +147,7 @@ func usage(w io.Writer) {
   ping             does every machine in the mesh answer?
   install-plugin   write and register the Claude Code plugin
   install-service  run the daemon at login (systemd user unit / launchd agent)
+  mcp              MCP server for Claude Code sessions, started by the plugin
   hook <event>     Claude Code command hook (sessionstart | pretooluse)
   version
 
@@ -198,6 +204,16 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdResult(rest, stdout, stderr)
 	case "wait":
 		return cmdWait(rest, stdout, stderr)
+	case "peek":
+		return cmdPeek(rest, stdout, stderr)
+	case "fetch":
+		return cmdFetch(rest, stdout, stderr)
+	case "cp":
+		return cmdCopy(rest, stdout, stderr)
+	case "move":
+		return cmdMove(rest, stdout, stderr)
+	case "mcp":
+		return cmdMCP(rest, stdin, stdout, stderr)
 	case "msg":
 		return cmdMsg(rest, stdout, stderr)
 	case "spool":

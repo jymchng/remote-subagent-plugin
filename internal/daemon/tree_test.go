@@ -178,7 +178,7 @@ func TestGrantSettingsKeepTheOperatorsOwn(t *testing.T) {
 	if err := os.WriteFile(d.cfg.SettingsFile, []byte(`{"env":{"A":"b"},"model":"m"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := d.grantSettings(2)
+	p := d.grantSettings(2, "")
 	b, _ := os.ReadFile(p)
 	var got struct {
 		Env   map[string]string
@@ -190,7 +190,7 @@ func TestGrantSettingsKeepTheOperatorsOwn(t *testing.T) {
 	if st, err := os.Stat(p); err != nil || st.Mode().Perm() != 0o600 {
 		t.Errorf("mode of a file that can hold a token: %v %v", st, err)
 	}
-	if d.grantSettings(0) == p {
+	if d.grantSettings(0, "") == p {
 		t.Error("one file for different rights")
 	}
 }

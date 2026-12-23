@@ -320,6 +320,8 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	allow := fs.Int("allow-spawn", 0, "let the session start sessions itself, this many levels deep")
 	notify := fs.String("notify", "", "when a session runs this command: message it at the end of the first turn (auto), of every turn, or off")
 	worktree := fs.String("worktree", "", "make a Git worktree and branch for the session from this branch or commit")
+	repo := fs.String("repo", "", "give the session a copy of this Git repository of yours, uncommitted changes included")
+	untracked := fs.Bool("repo-untracked", false, "with --repo: send untracked files too")
 	minRAM := fs.String("min-ram", "", "auto placement: at least this much free RAM, e.g. 16g")
 	minDisk := fs.String("min-disk", "", "auto placement: at least this much free disk")
 	tag := fs.String("tag", "", "auto placement: only machines with this tag")
@@ -334,7 +336,11 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, `usage: rsap spawn remote [--machine NAME|auto] [flags] "<prompt>"`)
 		return ExitUsage
 	}
+	if *repo != "" {
+		*repo, _ = filepath.Abs(*repo)
+	}
 	req := map[string]any{
+		"repo": *repo, "repo_untracked": *untracked,
 		"op": "spawn", "remote": true, "machine": *machine, "agent_sock": os.Getenv("SSH_AUTH_SOCK"), "prompt": prompt, "alias": *name, "model": *model,
 		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait, "min_ram": *minRAM, "min_disk": *minDisk,
 		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),

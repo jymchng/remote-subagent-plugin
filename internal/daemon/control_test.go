@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,9 @@ import (
 
 // twoDaemons starts a founder (alpha) and a joined member (beta), each a real daemon with its own
 // home, joined through the real join protocol, with the fake claude, and waits for the link.
+// testGuard, when set, is the resource guard of the daemons of twoDaemons.
+var testGuard atomic.Pointer[func(machine string) error]
+
 func twoDaemons(t *testing.T) (a, b *Daemon) {
 	t.Helper()
 	return twoDaemonsLogging(t, nil)
@@ -69,7 +73,12 @@ func twoDaemonsLogging(t *testing.T, logs io.Writer) (a, b *Daemon) {
 			Logger: logger, LogControl: ctl,
 			SpawnerConfig: func(c *spawn.Config) {
 				c.Env = append(c.Env, "FAKE_STATE="+filepath.Join(root, machine+"-state"), "FAKE_CLAUDE_HOME="+filepath.Join(root, machine+"-claude"))
-				c.Guard = func() error { return nil }
+				c.Guard = func() error {
+					if f := testGuard.Load(); f != nil {
+						return (*f)(machine)
+					}
+					return nil
+				}
 				c.PollInterval = 20 * time.Millisecond
 				c.StopTimeout = 5 * time.Second
 				c.FileGrace = 400 * time.Millisecond

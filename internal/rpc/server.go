@@ -98,6 +98,8 @@ type ServerConfig struct {
 	// Watch arranges for req.Parent to hear when the new session is done (PRD-24) and reports whether it will. replied:
 	// the answer to this spawn carries the first reply already. nil = never.
 	Watch func(id entity.ID, req meshproto.SpawnRequest, replied bool) bool
+	// Workspace serves KindWorkspace: files, moves (PRD-25). nil = not served.
+	Workspace func(ctx context.Context, body []byte) ([]byte, error)
 }
 
 // Server handles the RPC kinds on the machine that hosts the sessions.
@@ -310,6 +312,14 @@ func (s *Server) HandleResult(ctx context.Context, body []byte) ([]byte, error) 
 		return nil, &CodedError{Code: CodeInternal, Msg: err.Error()}
 	}
 	return out, nil
+}
+
+// HandleWorkspace carries files for sessions, and sessions themselves, between machines.
+func (s *Server) HandleWorkspace(ctx context.Context, body []byte) ([]byte, error) {
+	if s.cfg.Workspace == nil {
+		return nil, &CodedError{Code: "unsupported", Msg: s.cfg.Machine + " does not serve files"}
+	}
+	return s.cfg.Workspace(ctx, body)
 }
 
 // HandleInventory returns the machine's inventory line and JSON. The request body is ignored.
