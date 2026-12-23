@@ -95,6 +95,19 @@ main() {
 				done
 			fi
 			if [ -f "$home/guest.json" ]; then # only what a guest made
+				changed=
+				for f in "$home"/logins/*.path; do
+					[ -f "$f" ] || continue
+					p=$(cat "$f")
+					f=${f%.path}
+					if cmp -s "$f" "$p"; then
+						rm -f "${p:?}"
+						rmdir "$(dirname "$p")" 2>/dev/null
+					elif [ -f "$p" ]; then
+						changed="$changed ${f##*/}"
+					fi
+				done
+				[ -z "$changed" ] || say logins "$changed"
 				rm -rf "${base:?}/${ID:?}"
 				rm -f "${base:?}/${ID:?}.lock"
 			fi

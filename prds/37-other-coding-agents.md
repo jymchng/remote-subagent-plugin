@@ -98,8 +98,8 @@ Other findings:
 - Sessions opened in a terminal: Codex 0.180 runs them on a server of its own with a socket in its home, fdx and onlybash give each a socket.
   OpenCode listens only with a port; RSAP looks its process up (`/proc`, `lsof` on macOS), and takes the sessions used since it started, because
   OpenCode does not tell which one the terminal shows.
-- R10: no credentials of these agents are forwarded, not even with `--forward-settings`. That option was given for Claude Code's settings, and hosts
-  that have it must not start to receive other secrets with an upgrade; and a copy of a ChatGPT login may stop working when either side renews it.
+- R10: `--forward-settings` gives an SSH host the login files of the agents it has. Hosts registered before 2.13.0 get none until they are added
+  again, because the option meant less then. A login that RSAP did not write, or that changed since, is left alone.
 - Not built, on purpose: moving (see below) and OpenCode 2, which is not what npm installs.
 
 ## Work, in order

@@ -187,6 +187,18 @@ OUT=$(m a ssh rm $N2 --purge --yes 2>&1) || fail "purge: $OUT"
 for _ in $(seq 25); do OUT=$(m a ls); has "$OUT" guest3 && has "$OUT" idle || break; sleep 0.2; done
 snap box2 | grep -v '^./.claude.json$' | diff "$E/before2" - || fail "the purge left something"
 
+say "--forward-settings gives the host a login of Codex, and a purge takes it back"
+mkdir -p "$E/a/.codex" "$E/a/.fdx/auth"; echo '{"OPENAI_API_KEY":"KEY-OF-A"}' > "$E/a/.codex/auth.json"; echo '{"x":"FDX-OF-A"}' > "$E/a/.fdx/auth/credentials.json"
+OUT=$(m a ssh add box2 127.0.0.1 --port $((PA+102)) --forward-settings 2>&1) || fail "add box2 with logins: $OUT"
+has "$OUT" "Codex: this machine's login goes there" || fail "add does not say what is given: $OUT"
+! grep -rqs KEY-OF-A "$E/box2" || fail "the login went there before a session did"
+m a spawn remote --machine box2 --with codex --name keyed --wait 20 "SAY hi" >/dev/null || fail "codex with a login"
+cmp "$E/a/.codex/auth.json" "$E/box2/.codex/auth.json" || fail "the login did not arrive"
+! grep -rqs FDX-OF-A "$E/box2" || fail "a login went to a host without that agent"
+! grep -rqs KEY-OF-A "$E"/{a,b}/.rsap "$E"/box2/.rsap-guest/*/log || fail "the login is in a file of RSAP or a log"
+OUT=$(m a ssh rm box2 --purge --yes 2>&1) || fail "purge: $OUT"
+snap box2 | grep -v '^./.claude.json$' | diff "$E/before2" - || fail "the purge left something"
+
 say "the founder promotes box2"
 m a ssh add box2 127.0.0.1 --port $((PA+102)) >/dev/null || fail "add box2"
 m a ssh promote box2 >/dev/null || fail "promote box2"

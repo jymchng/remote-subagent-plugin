@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/guest"
@@ -196,9 +197,12 @@ func (g *guests) bootstrap(ctx context.Context, h sshhost.Host, st *hostState, s
 	if s := d.Mesh.SponsorOf(h.Name); s != d.cfg.Machine {
 		q.Elsewhere = s
 	}
+	if h.ForwardLogins {
+		q.Logins = agent.Logins(p.Agents, os.Environ())
+	}
 	if h.ForwardSettings {
 		b, err := os.ReadFile(filepath.Join(d.cfg.Home, "claude-settings.json"))
-		if err != nil {
+		if err != nil && !(h.ForwardLogins && errors.Is(err, os.ErrNotExist)) { // there may be only other agents to log in
 			return "", sshhost.Errorf(sshhost.CodeBootstrap, "forward_settings is on, but: %v", err)
 		}
 		q.Settings = string(b)
@@ -634,10 +638,7 @@ func (g *guests) purge(ctx context.Context, h sshhost.Host, sock string) (left [
 			return nil, err
 		}
 	}
-	work, err := s.Purge(ctx)
-	if work != "" {
-		left = append(left, work)
-	}
+	left, err = s.Purge(ctx)
 	return append(left, "the transcripts of its sessions, below ~/.claude/projects"), err
 }
 
