@@ -55,6 +55,7 @@ type savedOther struct {
 const (
 	keepTurns    = 50 // texts of older turns are not kept in session.json
 	otherStart   = 30 * time.Second
+	lookTimeout  = 8 * time.Second // of one who asks: the agent may hang
 	otherVersion = 10 * time.Minute
 )
 
@@ -185,6 +186,9 @@ func (s *Spawner) checkOther(ctx context.Context, req Request) error {
 		}
 		if req.Agent != "" && req.With != "opencode" {
 			return newErr(CodeNotSupported, "%s has no agent types (--agent)", agent.Title(req.With))
+		}
+		if req.Tree.Grant > 0 && req.With == "onlybash" {
+			return newErr(CodeNotSupported, "a session of onlybash cannot start sessions through RSAP (--allow-spawn)")
 		}
 	}
 	_, err := s.agentVersion(ctx, req.With)
@@ -383,7 +387,9 @@ func (s *Spawner) resultOther(ctx context.Context, o *other, turn, after int, wa
 	deadline := time.Now().Add(wait)
 	for {
 		o.mu.Lock()
-		err := s.look(ctx, o, true)
+		lctx, cancel := context.WithTimeout(ctx, lookTimeout)
+		err := s.look(lctx, o, true)
+		cancel()
 		r, rest, rerr := o.result(turn, after)
 		o.mu.Unlock()
 		if rerr != nil || rest {
@@ -564,7 +570,7 @@ func (s *Spawner) stopOther(ctx context.Context, o *other) error {
 		return nil
 	}
 	_ = s.look(ctx, o, true)
-	if err := o.d.Stop(ctx, &o.s); err != nil {
+	if err := o.d.Stop(ctx, &o.s); err != nil && (ctx.Err() != nil || !s.closeHung(ctx, o)) {
 		return otherErr(err, CodeSpawnFailed)
 	}
 	o.stopped, o.st = true, agent.Status{}
@@ -575,9 +581,32 @@ func (s *Spawner) stopOther(ctx context.Context, o *other) error {
 	return nil
 }
 
+// closeHung ends a shared server that does not answer when o is the only session on it. o.mu is held.
+func (s *Spawner) closeHung(ctx context.Context, o *other) bool {
+	c, ok := o.d.(closer)
+	if !ok || !s.others.gate.TryLock() {
+		return false
+	}
+	defer s.others.gate.Unlock()
+	for _, x := range s.others.all() {
+		if x == o || x.s.Agent != o.s.Agent {
+			continue
+		}
+		x.mu.Lock()
+		live := !x.stopped && !x.found
+		x.mu.Unlock()
+		if live {
+			return false
+		}
+	}
+	return c.Close(ctx) == nil
+}
+
+type closer interface{ Close(context.Context) error }
+
 // closeIdle ends the server that an agent's sessions share when none of them runs.
 func (s *Spawner) closeIdle(name string) {
-	c, ok := s.others.drivers[name].(interface{ Close(context.Context) error })
+	c, ok := s.others.drivers[name].(closer)
 	if !ok {
 		return
 	}
@@ -597,14 +626,18 @@ func (s *Spawner) closeIdle(name string) {
 	}
 }
 
-func (o *otherAgents) live(name string) (out []*other) {
+func (o *otherAgents) all() []*other {
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	all := make([]*other, 0, len(o.byID))
 	for _, x := range o.byID {
 		all = append(all, x)
 	}
-	o.mu.Unlock()
-	for _, x := range all {
+	return all
+}
+
+func (o *otherAgents) live(name string) (out []*other) {
+	for _, x := range o.all() {
 		x.mu.Lock()
 		if x.s.Agent == name && !x.stopped {
 			out = append(out, x)

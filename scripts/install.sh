@@ -88,7 +88,7 @@ write_hardening() {
     echo "# Sessions the daemon starts inherit this sandbox: add the directories they must write to."
     printf '%s\n' "[Service]" "NoNewPrivileges=true" "ProtectSystem=strict" "ReadWritePaths=-%h -/tmp -/var/tmp -%t"
     [ -z "$rw" ] || echo "ReadWritePaths=${rw# }"
-    printf '%s\n' "RestrictSUIDSGID=true" "LockPersonality=true" "RestrictRealtime=true"
+    printf '%s\n' "KillMode=process" "RestrictSUIDSGID=true" "LockPersonality=true" "RestrictRealtime=true"
   } > "$tmp" || { rm -f "$tmp"; return 1; }
   chmod 644 "$tmp" && mv -f "$tmp" "$dir/10-hardening.conf"
 }

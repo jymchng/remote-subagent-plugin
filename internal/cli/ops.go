@@ -236,6 +236,7 @@ Environment=%s
 ExecStart=%s serve
 Restart=on-failure
 RestartSec=2
+KillMode=process
 NoNewPrivileges=true
 
 [Install]

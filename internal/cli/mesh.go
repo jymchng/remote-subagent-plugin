@@ -313,8 +313,9 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	machine := fs.String("machine", "auto", "machine name, auto to let the daemon choose, or ssh://[user@]host[:port]")
 	name := fs.String("name", "", "alias for the session")
 	model := fs.String("model", "", "model, saved with the session")
-	mode := fs.String("mode", "", "permission mode (default auto)")
+	mode := fs.String("mode", "", "permission mode (default auto; for another agent than Claude Code, the one in its settings)")
 	agent := fs.String("agent", "", "agent type")
+	with := fs.String("with", "", "the coding agent: claude (default), codex, fdx, onlybash or opencode")
 	cwd := fs.String("cwd", "", "absolute working directory that already exists on the remote machine")
 	wait := fs.Float64("wait", 20, "seconds to wait for the first reply; 0 returns at once")
 	allow := fs.Int("allow-spawn", 0, "let the session start sessions itself, this many levels deep")
@@ -342,7 +343,7 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	req := map[string]any{
 		"repo": *repo, "repo_untracked": *untracked,
 		"op": "spawn", "remote": true, "machine": *machine, "agent_sock": os.Getenv("SSH_AUTH_SOCK"), "prompt": prompt, "alias": *name, "model": *model,
-		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait, "min_ram": *minRAM, "min_disk": *minDisk,
+		"mode": *mode, "agent": *agent, "with": *with, "cwd": *cwd, "wait": *wait, "min_ram": *minRAM, "min_disk": *minDisk,
 		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
 	}
 	if *tag != "" {

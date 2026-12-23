@@ -225,11 +225,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 			}
 		}
 	}
-	if told := req.Parent != "" && c.Notify != NotifyOff; c.With == "" {
-		req.Task += ReplyNote(caller, told)
-	} else {
-		req.Task += otherNote(caller, told)
-	}
+	req.Task += Note(caller, req.Parent != "" && c.Notify != NotifyOff, c.With)
 	res, err := h.Spawner.Spawn(ctx, req)
 	if err != nil {
 		return deny(errorText(err)), decError
@@ -279,6 +275,14 @@ func ReplyNote(caller string, told bool) string {
 	return "\n\n[RSAP] You are a background session. " + answer + who + " may send you further requests on behalf of its user, " +
 		"as <cross-session-message from=\"uds:...\"> messages; other sessions of the mesh may message you too. " +
 		"Answer each message with SendMessage(to=\"<the from address of that message>\", message=\"...\")."
+}
+
+// Note is what is added to the task of a session of the coding agent with ("": Claude Code) that another session starts.
+func Note(caller string, told bool, with string) string {
+	if with != "" {
+		return otherNote(caller, told)
+	}
+	return ReplyNote(caller, told)
 }
 
 // otherNote is ReplyNote for a session of another agent. How messages arrive there, and how to answer them, the spawner

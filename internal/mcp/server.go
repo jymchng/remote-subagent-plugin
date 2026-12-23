@@ -25,12 +25,14 @@ const (
 	maxParallel  = 16
 	serverName   = "rsap"
 	instructions = "Sessions of Claude Code on this mesh of machines. To start one, use the Agent tool (LocalClaudeSession or RemoteClaudeSession); to write to one, SendMessage."
+	forOthers    = "Sessions of coding agents on this mesh of machines. session_spawn starts one, session_send writes to one. Messages for you arrive as user messages that name the address of their sender."
 )
 
 // Server serves one client.
 type Server struct {
 	Version string
 	Tools   []Tool
+	All     bool // the client is another coding agent than Claude Code
 
 	mu   sync.Mutex // of out and live
 	out  io.Writer
@@ -175,6 +177,10 @@ func (s *Server) find(params json.RawMessage) (t Tool, args json.RawMessage, msg
 func (s *Server) answer(q request) {
 	switch q.Method {
 	case "initialize":
+		text := instructions
+		if s.All {
+			text = forOthers
+		}
 		var p struct {
 			Version string `json:"protocolVersion"`
 		}
@@ -189,7 +195,7 @@ func (s *Server) answer(q request) {
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": serverName, "version": s.Version},
-			"instructions":    instructions,
+			"instructions":    text,
 		})
 	case "ping":
 		s.reply(q.ID, map[string]any{})

@@ -84,8 +84,9 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "alias for the session (default <machine>-local-<4hex>)")
 	model := fs.String("model", "", "model, saved with the session")
-	mode := fs.String("mode", "", "permission mode (default auto)")
+	mode := fs.String("mode", "", "permission mode (default auto; for another agent than Claude Code, the one in its settings)")
 	agent := fs.String("agent", "", "agent type, saved with the session")
+	with := fs.String("with", "", "the coding agent: claude (default), codex, fdx, onlybash or opencode")
 	cwd := fs.String("cwd", "", "working directory (default the daemon's work dir)")
 	wait := fs.Float64("wait", 20, "seconds to wait for the first reply; 0 returns at once")
 	allow := fs.Int("allow-spawn", 0, "let the session start sessions itself, this many levels deep")
@@ -132,7 +133,7 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	req := map[string]any{
 		"repo": *repo, "repo_untracked": *untracked,
 		"op": "spawn", "prompt": prompt, "alias": *name, "model": *model,
-		"mode": *mode, "agent": *agent, "cwd": *cwd, "wait": *wait,
+		"mode": *mode, "agent": *agent, "with": *with, "cwd": *cwd, "wait": *wait,
 		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": os.Getenv("CLAUDE_CODE_SESSION_ID"),
 	}
 	var r daemon.SpawnReply
