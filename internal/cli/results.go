@@ -43,7 +43,7 @@ func stateText(r daemon.ResultReply) string {
 	if r.Dialog == "" {
 		return r.State
 	}
-	return r.State + " (" + r.Dialog + "; answer it with `claude attach` on its machine)"
+	return r.State + " (" + r.Dialog + "; answer it with `rsap attach` on its machine)"
 }
 
 func resultName(r daemon.ResultReply) string {
