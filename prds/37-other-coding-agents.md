@@ -1,6 +1,6 @@
 # PRD-37: Sessions of other coding agents
 
-Status: study (2026-12-23). Nothing is built. The findings come from the source and documentation of each agent and from
+Status: built (2026-12-23) for all four agents; see [As built](#as-built) for where it differs from the requirements. The findings come from the source and documentation of each agent and from
 live probes on one Linux machine with onlybash 0.8.137, Codex CLI 0.180.0, OpenCode 1.19.6 and fdx 4.0 (built from
 source), all with the model `gpt-6-luna`.
 
@@ -79,6 +79,24 @@ Other findings:
 - **P37-R10** RSAP uses only sockets of its own user, starts `opencode serve` on loopback with a random password, and forwards
   each agent's credentials only where `--forward-settings` was asked for.
 
+## As built
+
+- R1: Claude Code's code was left as it is, and `spawn` sends calls for other agents to a driver (`internal/agent`, one file per agent).
+  All drivers pass one contract test, against fakes in CI and against the real programs with `RSAP_LIVE_AGENTS`.
+- R2: no new field. The session's own ID is `codex:<id>`, so an old version still verifies the signature of the record. It
+  takes such a session for one without a socket.
+- R3: a machine says that it knows of other agents at all (`any_agent`). One asked for by name then decides itself, since a program may
+  have been installed a minute ago; `auto` goes by the list.
+- R6: the sender is known by a key that RSAP gives to the MCP server of each session. OpenCode has one server for all sessions:
+  there the caller is the session with a running call of that tool with the same input. No plugin was needed.
+- R7: the text is in the first prompt; Codex, fdx and OpenCode are told to answer with `session_send`, onlybash with `send_message`.
+- One Codex app-server per session, one OpenCode server per machine (it takes hundreds of MiB), onlybash's own daemon, one process per fdx session.
+  They outlive the RSAP daemon, which finds them again.
+- fdx since 4.0.121 offers MCP tools to its model. Its messages during a turn still wait for the end of the turn.
+- OpenCode 1.19.6 with a new home can use a full CPU and stop answering after its first turn, also without RSAP. Its sessions can
+  then still be stopped: RSAP ends the server. It did not happen with a home that had been used before.
+- Not built: sessions opened in Codex's or OpenCode's own terminal, moving, forwarding their credentials to SSH hosts, OpenCode 2.
+
 ## Work, in order
 
 1. **Seam** (R1 to R3). The largest step: `spawn` mixes the life of a session with Claude Code's files, and moving, results,
@@ -102,8 +120,8 @@ their own, not as the base.
 
 ## Not tested
 
-macOS; Codex and onlybash plugins with RSAP's hooks; OpenCode V2 and OpenCode sessions opened in a terminal; stopping and waking;
-long queues; any of this between two machines.
+macOS; OpenCode V2; long queues; the real programs between two machines (the fakes are tested there); the finished build with a real model
+(the gateway had no quota left: a canned model answered instead).
 
 For Codex the gateway needed a shim that drops three optional fields (`text`, `prompt_cache_key`, `service_tier`).
 

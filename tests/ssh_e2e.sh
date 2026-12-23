@@ -84,7 +84,7 @@ m b mesh join "$(m a mesh token --host 127.0.0.1:$PA 2>/dev/null | grep '^rsap1\
 m b spawn local --name bee --wait 15 "hello" >/dev/null || fail "a session on b"
 
 say "a host key nobody accepted is refused, then the host is registered and left as it was"
-snap() { (cd "$E/$1" && find . -path ./state -prune -o -path ./.claude -prune -o -print | sort); }
+snap() { (cd "$E/$1" && find . -path ./state -prune -o -path ./.claude -prune -o -path ./.fake-codex -prune -o -print | sort); }
 snap box1 > "$E/before1"
 OUT=$(m a ssh add box1 127.0.0.1 --port $((PA+101)) 2>&1 </dev/null) && fail "registered with an unknown host key"
 has "$OUT" ssh_host_key_unknown || fail "unknown host key: $OUT"

@@ -5,6 +5,29 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+Sessions of other coding agents: Codex, fdx, onlybash and OpenCode (PRD-37). Upgrade every machine of the mesh: older ones cannot
+start such sessions, and cannot check the record of one that reaches them through a third machine.
+
+### Added
+- `rsap spawn local|remote --with codex|fdx|onlybash|opencode` starts a session of that agent. In Claude Code the types are
+  `LocalCodexSession`, `RemoteCodexSession` and so on. Messages, results, waiting, notices, stop and resume, worktrees and
+  repository copies work as for Claude Code, on SSH hosts too.
+- `rsap mcp --all`: the MCP server for agents without the plugin, with two more tools, `session_send` and `session_spawn`.
+  Sessions that RSAP starts get it by themselves.
+- `rsap attach <address>` opens a background session of this machine in the terminal, whichever agent it is of.
+- onlybash and fdx sessions that you opened yourself appear in `rsap ls` and can be sent messages.
+- `rsap machines --detail`, `rsap doctor` and `rsap ssh test` name the other agents of a machine. `--machine auto` picks one that has the agent.
+- Settings `agents.codex`, `agents.fdx`, `agents.onlybash`, `agents.opencode`: the program, or `off`.
+- RSAP's peer sockets answer the control protocol of onlybash (`{"op":"send",...}`), so its `send_message` reaches any session.
+
+### Changed
+- A machine without Claude Code is fine when it has another agent: `rsap doctor` warns instead of failing, and
+  `rsap ssh add` accepts the host.
+- The systemd service stops only the daemon (`KillMode=process`), because sessions of other agents are its children.
+
+### Fixed
+- The MCP server could cancel a call without an answer when a client used the ID of the call before it again.
+
 ## [2.10.2] - 2026-12-23
 
 Fixes from runs with real Claude Code: five machines on two computers, then eight machines on four. Upgrade every machine of the mesh: the ones
