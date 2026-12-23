@@ -24,7 +24,7 @@ them into a worktree's commits. Citing them by name is fine. Older commits still
 ## What it is
 
 Every machine runs the same Go daemon (`rsap`). Any Claude Code session can spawn a `LocalClaudeSession` or a
-`RemoteClaudeSession` on any machine of the mesh and `SendMessage` any other session:
+`RemoteClaudeSession` (or one of Codex, fdx, onlybash or OpenCode) on any machine of the mesh and `SendMessage` any other session:
 
 ```
 claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ claude --bg
@@ -45,6 +45,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `wire` | Claude Code cross-session message lines (parse, rewrite `from`) |
 | `router`, `peers` | sharded delivery behind a paced inbox per session (`inbox.go`); one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
+| `agent` | sessions of other coding agents (PRD-37): one driver each for Codex, fdx, onlybash and OpenCode behind the interface `Driver`; no knowledge of the mesh. `spawn/other.go` keeps their sessions, `daemon/agents.go` detects them and answers onlybash's socket protocol |
 | `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `/wait`, `@x /kill`, `@x /result` |
 | `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA, one-time join tokens and the signed revocation list, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery, gossip membership and SWIM (`mesh/gossip.go`, `mesh/swim.go`), relay through other machines (`mesh/relay.go`, `regrelay.go`, `relayrpc.go`), digest anti-entropy (`mesh/regsync.go`), certificate renewal (`pki/renew.go`, `mesh/certrenew.go`), outbound-only machines and reach probes (`mesh/reach.go`) |
 | `sshconn` | a mesh link's bytes through the system's `ssh` (`ssh://` addresses, only ever from local configuration) |
@@ -86,7 +87,11 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 - A fix for a bug gets a test that fails when the fix is reverted (mutation check).
 - Tests run the real binary and need free disk (the spawn guard refuses under 512 MiB); `internal/cli` tests skip
   on a nearly full temp dir.
-- Peer sockets never write a reply line (Claude's SendMessage would report a timeout).
+- Peer sockets never write a reply line to Claude Code (its SendMessage would report a timeout). Only a line with an `op`, onlybash's
+  protocol, gets one (`daemon/agents.go`).
+- What a driver of `internal/agent` relies on is in its contract test, which runs against fakes (`internal/agent/testdata/fakeagent`). When you
+  change a driver, run it with the real programs too: `RSAP_LIVE_AGENTS="codex=/path/codex …" go test ./internal/agent -run Live` with
+  `tests/stubmodel.py` as the model and a throwaway home.
 - Claude Code drops cross-session messages sent faster than about 1/s (`prds/WAVE2.md`), so the router's inboxes
   pace and merge them (`router/inbox.go`, PRD-23). Only a daemon started from config paces: tests that count lines
   per message set `RSAP_DELIVERY_INTERVAL=0s`.
@@ -225,6 +230,7 @@ Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-ma
 - `tests/results_e2e.sh`: results, waiting, notices to the parent and worktrees, on two daemons with a fake claude;
   `tests/w9_results_e2e.sh` is the same with real Claude Code.
 - `tests/workspace_e2e.sh`: `--repo`, fetch, cp, move and the MCP server, on two daemons with a fake claude.
+- `tests/agents_e2e.sh`: sessions of the other coding agents on two daemons, with fakes of the four programs.
 - `tests/ssh_e2e.sh`: sessions on SSH hosts without RSAP, from the first copy to purge and promotion (needs `sshd`).
 - `.github/workflows/nightly-sim.yml`: 10,000 simulation seeds and 10 minutes of fuzzing per target, nightly. A
   fuzz failure uploads its input: check it in under the package's `testdata/fuzz/` with the fix.

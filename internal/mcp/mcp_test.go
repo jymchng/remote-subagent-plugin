@@ -159,6 +159,58 @@ func TestStopNeedsACaller(t *testing.T) {
 	}
 }
 
+// A client that uses an ID again as soon as it has the answer must get the next answer too.
+func TestReusedID(t *testing.T) {
+	var asked []map[string]any
+	c := start(t, fake(&asked), "me")
+	for range 2000 {
+		if got := c.call("mesh_sessions", `{}`); !strings.Contains(got, `"id":7`) {
+			t.Fatal(got)
+		}
+	}
+}
+
+// What another coding agent gets: Claude Code's tools and two more.
+func TestToolsForOthers(t *testing.T) {
+	var asked []map[string]any
+	ask := func(ctx context.Context, req map[string]any, out any, d time.Duration) error {
+		switch req["op"] {
+		case "send":
+			asked = append(asked, req)
+			return fill(out, daemon.SendReply{Result: "delivered", MsgID: "m1"})
+		case "spawn":
+			asked = append(asked, req)
+			return fill(out, daemon.SpawnReply{})
+		}
+		var no []map[string]any
+		return fake(&no)(ctx, req, out, d)
+	}
+	for _, caller := range []string{"key:k", ""} {
+		asked = nil
+		tools := Tools(Env{Ask: ask, Caller: func() string { return caller }, Cwd: "/here", All: true})
+		names := map[string]Tool{}
+		for _, x := range tools {
+			names[x.Name] = x
+		}
+		if len(tools) != len(Tools(Env{}))+2 {
+			t.Fatalf("%d tools", len(tools))
+		}
+		text, _, err := names["session_send"].Run(context.Background(), json.RawMessage(`{"to":"kid","message":"hi"}`))
+		if err != nil || len(asked) != 1 || asked[0]["text"] != "hi" {
+			t.Fatalf("%v %v", err, asked)
+		}
+		if from := asked[0]["caller_id"]; caller != "" && from != "a/11111111" || caller == "" && from != nil {
+			t.Errorf("caller %q: sent as %v", caller, from)
+		}
+		if strings.Contains(text, "cannot reach you") != (caller == "") {
+			t.Errorf("caller %q: %s", caller, text)
+		}
+		if _, _, err := names["session_send"].Run(context.Background(), json.RawMessage(`{"to":"kid","message":" "}`)); err == nil {
+			t.Error("an empty message is sent")
+		}
+	}
+}
+
 func TestToolsGolden(t *testing.T) {
 	tools := Tools(Env{})
 	b, err := json.MarshalIndent(tools, "", " ")

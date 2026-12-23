@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
 	"strings"
@@ -16,6 +17,8 @@ type Candidate struct {
 	Machine     string
 	Alive       bool
 	HasClaude   bool
+	Agents      []string // other coding agents it can run
+	AnyAgent    bool     // it knows of other agents: asked for by name, it says itself whether it has the one
 	FreeRAM     uint64
 	FreeDisk    uint64
 	Load1       float64
@@ -30,6 +33,7 @@ type Candidate struct {
 type PlaceRequest struct {
 	MinRAM, MinDisk uint64
 	Tags, Exclude   []string
+	With            string // the coding agent the session needs, "" for Claude Code
 	// Prefer is an explicit machine name; when set, scoring is skipped.
 	Prefer string
 	// Now is the clock used for staleness; zero means time.Now().
@@ -66,6 +70,16 @@ type PlaceError struct {
 func (e *PlaceError) Error() string     { return e.Code + ": " + e.Message }
 func (e *PlaceError) ErrorCode() string { return e.Code }
 
+// runs reports whether c has the coding agent that is asked for.
+func (c *Candidate) runs(with string) bool {
+	if with == "" {
+		return c.HasClaude
+	}
+	return contains(c.Agents, with)
+}
+
+func agentName(with string) string { return cmp.Or(with, "claude") }
+
 // Place picks the machine for a new session. It is a pure function.
 func Place(cands []Candidate, req PlaceRequest) (Candidate, Reason, error) {
 	now := req.Now
@@ -78,12 +92,12 @@ func Place(cands []Candidate, req PlaceRequest) (Candidate, Reason, error) {
 	}
 
 	if req.Prefer != "" {
-		return placeExplicit(cands, req.Prefer)
+		return placeExplicit(cands, req.Prefer, req.With)
 	}
 
-	var ok []Candidate
-	for _, c := range cands {
-		if len(lacks(c, req, now)) == 0 {
+	ok := make([]*Candidate, 0, len(cands)) // pointers: a Candidate is large, and sorting moves them about
+	for i := range cands {
+		if c := &cands[i]; len(lacks(c, req, now)) == 0 {
 			ok = append(ok, c)
 		}
 	}
@@ -108,7 +122,7 @@ func Place(cands []Candidate, req PlaceRequest) (Candidate, Reason, error) {
 			maxSess = c.Sessions
 		}
 	}
-	score := func(c Candidate) float64 {
+	score := func(c *Candidate) float64 {
 		s := 0.0
 		if maxRAM > 0 {
 			s += w.RAM * float64(c.FreeRAM) / float64(maxRAM)
@@ -147,10 +161,10 @@ func Place(cands []Candidate, req PlaceRequest) (Candidate, Reason, error) {
 	if len(ok) > 1 {
 		reason += fmt.Sprintf(" (score %.2f, best of %d)", scores[best.Machine], len(ok))
 	}
-	return best, Reason(reason), nil
+	return *best, Reason(reason), nil
 }
 
-func placeExplicit(cands []Candidate, name string) (Candidate, Reason, error) {
+func placeExplicit(cands []Candidate, name, with string) (Candidate, Reason, error) {
 	var live []string
 	for _, c := range cands {
 		if c.Alive {
@@ -170,9 +184,9 @@ func placeExplicit(cands []Candidate, name string) (Candidate, Reason, error) {
 			return Candidate{}, "", &PlaceError{CodeMachineUnreachable,
 				fmt.Sprintf("machine %q is not reachable; live machines: %s", name, liveList)}
 		}
-		if !c.HasClaude {
+		if !c.runs(with) && (with == "" || !c.AnyAgent) {
 			return Candidate{}, "", &PlaceError{CodeNoMachineFits,
-				fmt.Sprintf("machine %q has no claude installed; live machines: %s", name, liveList)}
+				fmt.Sprintf("machine %q has no %s installed%s; live machines: %s", name, agentName(with), older(with), liveList)}
 		}
 		return c, Reason(fmt.Sprintf("placed on %s: requested explicitly", name)), nil
 	}
@@ -181,7 +195,7 @@ func placeExplicit(cands []Candidate, name string) (Candidate, Reason, error) {
 }
 
 // lacks lists why c cannot take the session; empty means it fits.
-func lacks(c Candidate, req PlaceRequest, now time.Time) []string {
+func lacks(c *Candidate, req PlaceRequest, now time.Time) []string {
 	var l []string
 	if contains(req.Exclude, c.Machine) {
 		l = append(l, "excluded")
@@ -189,8 +203,8 @@ func lacks(c Candidate, req PlaceRequest, now time.Time) []string {
 	if !c.Alive {
 		l = append(l, "not alive")
 	}
-	if !c.HasClaude {
-		l = append(l, "no claude")
+	if !c.runs(req.With) {
+		l = append(l, "no "+agentName(req.With))
 	}
 	if c.Stale || (!c.InventoryAt.IsZero() && now.Sub(c.InventoryAt) > StaleAfter) {
 		l = append(l, "stale inventory")
@@ -219,7 +233,7 @@ func noFit(cands []Candidate, req PlaceRequest, now time.Time) error {
 	}
 	all := make([]scored, 0, len(cands))
 	for _, c := range cands {
-		all = append(all, scored{c, lacks(c, req, now)})
+		all = append(all, scored{c, lacks(&c, req, now)})
 	}
 	sort.SliceStable(all, func(i, j int) bool {
 		if len(all[i].l) != len(all[j].l) {
@@ -230,6 +244,13 @@ func noFit(cands []Candidate, req PlaceRequest, now time.Time) error {
 	b := all[0]
 	return &PlaceError{CodeNoMachineFits,
 		fmt.Sprintf("no machine fits; closest is %s, which lacks: %s", b.c.Machine, strings.Join(b.l, ", "))}
+}
+
+func older(with string) string {
+	if with == "" {
+		return ""
+	}
+	return " that rsap can use there (it needs rsap 2.11.0 or later; `rsap doctor` there says more)"
 }
 
 func contains(l []string, s string) bool {

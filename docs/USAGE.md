@@ -26,6 +26,7 @@ The new session does not see your conversation, so put everything it needs into 
 | `--model <id>` | the model: an alias or a full ID |
 | `--mode <mode>` | permission mode: `auto` (default), `acceptEdits`, `plan`, `default` |
 | `--agent <type>` | agent type of the session, such as `Explore` |
+| `--with <agent>` | only on the command line: a session of `codex`, `fdx`, `onlybash` or `opencode` instead of Claude Code. In an Agent call the `subagent_type` says it. See [Other coding agents](#other-coding-agents) |
 | `--cwd <dir>` | its working directory; it must exist on the machine that runs the session |
 | `--wait <secs>` | how long to wait for the first reply: default 20, 0 returns at once, at most 1,700 |
 | `--allow-spawn <n>` | let the session start sessions itself, `n` levels deep; default 0, it cannot |
@@ -77,7 +78,7 @@ In Claude, the prompts are `@builder /result` and `/wait [any] [SECONDS] tests d
 |---|---|---|
 | `working` | a turn is running, or the first has not started | 8, when the time is up |
 | `done` | the last turn ended with an answer | 0 |
-| `needs_input` | it has stopped to ask something. Answer a question with a message; a permission prompt only at the session itself: `claude attach <id>` on its machine | 9 |
+| `needs_input` | it has stopped to ask something. Answer a question with a message; a permission prompt only at the session itself: `rsap attach <address>` on its machine | 9 |
 | `failed` | the last turn ended with an API error | 1 |
 | `ended` | the session stopped in the middle of a turn | 1 |
 
@@ -190,6 +191,40 @@ session both check, each with its own settings.
 - Sessions on hosts reached by SSH cannot be given the right: the plugin is not there.
 - The limits guard against runaway trees. They are not a security boundary: a session can run any command its user can.
 
+## Other coding agents
+
+A session can be one of Codex, fdx, onlybash or OpenCode instead of Claude Code. The program must be installed and logged in
+on the machine that runs the session; `rsap machines --detail` lists what each machine has, and `rsap doctor` checks it.
+
+- In Claude: ask for it ("start a Codex session on box2 that ..."). The types are `LocalCodexSession`, `RemoteCodexSession`, and the same
+  with `Fdx`, `Onlybash` and `OpenCode`.
+- In a shell: `rsap spawn local --with codex "<prompt>"`, `rsap spawn remote --machine auto --with opencode "<prompt>"`.
+
+After that they are sessions like any other: `send`, `result`, `wait`, `peek`, `stop`, `resume`, `fetch`, `--repo`, `--worktree` and the notice to the
+session that started them work as described here, between machines and on SSH hosts too. What differs:
+
+| | Codex | fdx | onlybash | OpenCode |
+|---|---|---|---|---|
+| version | 0.180.0 or later | 4.0.121 or later | 0.8.137 or later | 1.19 or later, not 2 |
+| `--mode` (default: the one in its own settings) | `plan`, `auto` | `plan`, `auto`, `acceptEdits`, `default`, `dontAsk` | as fdx | `plan` |
+| `--allow-spawn` | yes | yes | no | yes |
+| `--agent` | no | no | no | yes: its own agents |
+| a session you opened yourself can be sent messages | no | yes | yes | no |
+
+- `--model` takes the names that agent uses.
+- RSAP never answers a question for permission, and starts no session with approvals switched off. `rsap ls` and `rsap result` show that
+  a session waits; `rsap attach <address>` opens it in your terminal so that you can answer.
+- They get RSAP's tools from the MCP server `rsap mcp --all`, which RSAP adds for its own sessions only; your configuration
+  files are not changed. It has `session_send` and `session_spawn` besides the tools below. Reading and `session_send` are
+  allowed from the start, the rest is up to the agent's permission settings. onlybash uses its own `send_message`.
+- To give these tools to a session you open yourself, add `rsap mcp --all` as an MCP server to that agent's settings. Messages from
+  such a session have no return address, because RSAP cannot know who sent them.
+- `rsap spawn` in the shell of such a session is held to the same limits as its tools. onlybash is the exception: RSAP cannot tell
+  its shell from yours.
+- `rsap move` moves only sessions of Claude Code. An SSH host uses the login that the agent has there: `--forward-settings`
+  covers only Claude Code.
+- `agents.<name> = "off"` in the settings leaves an agent alone; a path there names the program to use.
+
 ## Messages
 
 Every session has an address, `uds:…/<machine>-<id>.sock`, which the spawn's reply and `rsap ls` show. Claude passes it to
@@ -231,6 +266,10 @@ overrides it. Keys marked "yes" apply with `rsap config reload`, the others afte
 | `machine.tags` |  |  | tags this machine advertises (spawn --tag) |
 | `claude.bin` | `claude` |  | the claude binary sessions are started with (default: from PATH) |
 | `claude.home` |  |  | Claude Code's home: session files, transcripts (default: ~/.claude) |
+| `agents.codex` |  |  | the codex program for RemoteCodexSession and `rsap spawn --with codex` (default: from PATH; off: do not use it) |
+| `agents.fdx` |  |  | the same for fdx |
+| `agents.onlybash` |  |  | the same for onlybash |
+| `agents.opencode` |  |  | the same for OpenCode |
 | `hook.addr` | `127.0.0.1:47318` |  | loopback address of the PreToolUse http hook |
 | `limits.max_entities` | `20000` | yes | spawns are refused once the mesh holds this many sessions |
 | `spool.min_free` | `536870912` | yes | bytes of free disk below which the spool refuses messages |

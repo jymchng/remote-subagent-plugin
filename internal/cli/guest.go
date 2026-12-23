@@ -98,7 +98,7 @@ func serveGuest(home string, stderr io.Writer) int {
 	}
 	idle := make(chan struct{})
 	return serveDaemon(daemon.Config{
-		Machine: st.Machine, Home: home, ClaudeBin: st.Claude, SettingsFile: settingsFile(), WorkDir: guest.WorkDir(home),
+		Machine: st.Machine, Home: home, ClaudeBin: st.Claude, Agents: agentPrograms(s), AgentMCP: agentMCP(), SettingsFile: settingsFile(), WorkDir: guest.WorkDir(home),
 		MaxEntities: int(s.Int("limits.max_entities")), SpoolMinFree: uint64(s.Int("spool.min_free")),
 		Settings: s, NoDiscover: !st.Discover,
 		Guest: &daemon.GuestMode{MeshID: st.MeshID, Sponsor: st.Sponsor, Socket: guest.Socket(home), NoAuto: st.NoAuto,

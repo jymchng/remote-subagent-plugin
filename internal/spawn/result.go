@@ -49,6 +49,12 @@ func (s *Spawner) Result(ctx context.Context, id entity.ID, turn, after int, wai
 	}
 	ctx, cancel := context.WithTimeout(ctx, max(wait, 0)+time.Minute) // the minute bounds `claude agents` below
 	defer cancel()
+	if e.With() != "" {
+		if o := s.other(id); o != nil {
+			return s.resultOther(ctx, o, turn, after, wait)
+		}
+		return TurnResult{}, newErr(CodeUnknownSession, "%s has no record of the session %s", s.cfg.Machine, id)
+	}
 	deadline := time.Now().Add(wait)
 	tl := s.newTailer(e.SessionID)
 	var gone time.Time

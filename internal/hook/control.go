@@ -94,5 +94,5 @@ func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt, cwd strin
 // controlText is a control reply: the same [DO NOT BE ALARMED] notice as a spawn reply, since it
 // too arrives as a denied tool call.
 func controlText(kind Kind, body string) string {
-	return notice(kind) + "\n\n" + strings.TrimRight(body, "\n")
+	return notice(kind, "") + "\n\n" + strings.TrimRight(body, "\n")
 }

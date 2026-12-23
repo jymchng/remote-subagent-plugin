@@ -1,0 +1,13 @@
+usage: rsap attach <addr> [--json]
+
+Open a background session of this machine in this terminal, with the program of its coding
+agent (for Claude Code: `claude attach`). This is how a person answers a question for
+permission. --json prints the command instead.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

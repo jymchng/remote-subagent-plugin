@@ -247,12 +247,15 @@ func printProbe(w io.Writer, h sshhost.Host, p sshhost.Probe) {
 	if p.Claude != "" {
 		claude = strings.TrimSpace("claude " + p.ClaudeVersion + " at " + p.Claude)
 	}
+	if len(p.Agents) > 0 {
+		claude += ", also " + strings.Join(p.Agents, ", ")
+	}
 	ram := ""
 	if p.RAMFree > 0 {
 		ram = human(p.RAMFree) + " RAM and "
 	}
 	fmt.Fprintf(w, "%s: %s/%s, %s%s disk free, %s, guest: %s\n", name, p.OS, p.Arch, ram, human(p.DiskFree), claude, p.Guest)
-	if p.Login == "no" && !h.ForwardSettings {
+	if p.Claude != "" && p.Login == "no" && !h.ForwardSettings {
 		fmt.Fprintf(w, "note: Claude Code seems not to be logged in on %s. Log in there, or register it with --forward-settings.\n", name)
 	}
 }

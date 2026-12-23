@@ -142,7 +142,7 @@ func resultLine(r ResultReply) string {
 	}
 	head := fmt.Sprintf("%s (%s): %s", name, r.ID, stateText(r.State))
 	if r.Dialog != "" {
-		head += "; it is at a " + r.Dialog + ", which only a person can answer, with `claude attach` on its machine"
+		head += "; it is at a " + r.Dialog + ", which only a person can answer, with `rsap attach " + firstNonEmpty(r.Alias, r.ID) + "` on its machine"
 	}
 	if r.Text == "" {
 		return head
@@ -354,8 +354,7 @@ func (n *notifier) tell(ctx context.Context, id, parent entity.ID, r spawn.TurnR
 	name, from := firstNonEmpty(e.Alias, string(id)), "uds:"+n.d.Peers.SocketFor(*e)
 	text := fmt.Sprintf("[RSAP] %s (%s), a session you started, %s.", name, id, noticeState(r.State))
 	if r.Dialog != "" {
-		_, short, _ := id.Split()
-		text += fmt.Sprintf(" It has stopped at a %s, which a message cannot answer: tell your user to run `claude attach %s` on %s. You will still get its answer.", r.Dialog, short, e.Machine)
+		text += fmt.Sprintf(" It has stopped at a %s, which a message cannot answer: tell your user to run `%s` on %s. You will still get its answer.", r.Dialog, attachHint(e), e.Machine)
 	} else if r.State == spawn.TurnNeedsInput {
 		text += " Answer it with SendMessage to the from address of this message."
 	}

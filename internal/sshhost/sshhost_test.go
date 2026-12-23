@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,9 @@ func TestProbeUploadPurge(t *testing.T) {
 				os.WriteFile(filepath.Join(filepath.Dir(home), "ssh"), bytes.Replace(b, []byte("PATH="), []byte("PATH="+home+":"), 1), 0o755)
 			}
 			putClaude(t, home)
+			if err := os.WriteFile(filepath.Join(home, ".local/bin/opencode"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			file := filepath.Join(t.TempDir(), "rsap")
 			// newlines and text that would run if a shell read it
 			data := bytes.Repeat([]byte("purge\nexit\n\x00\xff$(touch pwned)\n"), 60000)
@@ -97,7 +101,8 @@ func TestProbeUploadPurge(t *testing.T) {
 			}
 			p := s.Probe
 			if !Supported(p.OS, p.Arch) || p.Base != home+"/.rsap-guest" || p.Claude != home+"/.local/bin/claude" ||
-				p.ClaudeVersion != "2.1.350 (Claude Code)" || p.DiskFree <= 0 || p.Guest != "none" || p.Exec != "ok" || p.Have || p.Login == "yes" {
+				p.ClaudeVersion != "2.1.350 (Claude Code)" || p.DiskFree <= 0 || p.Guest != "none" || p.Exec != "ok" || p.Have || p.Login == "yes" ||
+				!slices.Contains(p.Agents, "opencode") || slices.Contains(p.Agents, "no-such-agent") {
 				t.Fatalf("%+v", p)
 			}
 			if err := s.Check(); err != nil {
@@ -314,5 +319,18 @@ func TestHosts(t *testing.T) {
 		if _, err := AdHoc(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+// A host needs Claude Code or one of the other coding agents.
+func TestCheckWantsAnAgent(t *testing.T) {
+	s := &Session{Probe: Probe{OS: "linux", Arch: "amd64", Base: "/h/.rsap-guest", Exec: "ok"}, host: Host{Name: "box"}}
+	var e *Error
+	if err := s.Check(); !errors.As(err, &e) || e.Code != CodeClaude {
+		t.Errorf("a host without any: %v", err)
+	}
+	s.Probe.Agents = []string{"codex"}
+	if err := s.Check(); err != nil {
+		t.Errorf("a host with codex: %v", err)
 	}
 }

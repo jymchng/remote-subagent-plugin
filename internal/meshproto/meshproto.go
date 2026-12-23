@@ -171,6 +171,9 @@ type SpawnRequest struct {
 	// from before 2.9.0, and means auto.
 	Notify   string `json:"notify,omitempty"`
 	Worktree string `json:"worktree,omitempty"` // the base of a Git worktree to make for the session (PRD-36)
+	// With is the coding agent, "" for Claude Code (PRD-37). The caller asks only machines that list it in their inventory:
+	// an older rsap would start Claude Code instead.
+	With string `json:"with,omitempty"`
 }
 
 // SpawnResponse mirrors spawn.Result for a session on the receiver. Entity is the registered

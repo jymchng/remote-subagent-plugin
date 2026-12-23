@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
@@ -33,6 +34,7 @@ type Request struct {
 	Model  string        // empty = the machine default
 	Mode   string        // permission mode; empty = "auto" (D17)
 	Agent  string        // empty = none
+	With   string        // the coding agent, "" for Claude Code (PRD-37)
 	Cwd    string        // empty = Config.Cwd
 	Parent entity.ID     // spawning entity, may be empty
 	Tree   entity.Tree   // checked by the daemon (PRD-29)
@@ -48,6 +50,7 @@ type Result struct {
 	Name      string // the display name given to claude, "[LOCAL] alias"
 	Model     string // read back from the transcript (requestedModel); the request if not yet visible
 	Agent     string // read back from the transcript (agentSetting); the request if not yet visible
+	With      string // the coding agent, "" for Claude Code
 	Mode      string
 	Verified  bool // true when Model/Agent came from the transcript, not from the request
 	SessionID string
@@ -118,6 +121,16 @@ type Config struct {
 
 	// OnStop runs when a session has been stopped on request, not for the stop that is part of waking one.
 	OnStop func(id entity.ID)
+
+	// Other coding agents (PRD-37): their sessions' files are in AgentDir ("": none are run), Agents names their programs
+	// ("" or missing: the usual name, "off": not used), AgentEnv is added to their environment, AgentMCP is the command of
+	// RSAP's MCP server, and AgentIntro is what comes before a session's first prompt.
+	AgentDir   string
+	Agents     map[string]string
+	AgentEnv   []string
+	AgentMCP   []string
+	AgentIntro func(Request) string
+	Logf       func(format string, a ...any)
 
 	Audit     *audit.Log
 	Transport string // goes into those records
@@ -205,6 +218,7 @@ type Spawner struct {
 
 	slots  *fifoSem
 	agents *agentsCache
+	others otherAgents // sessions of other coding agents (other.go)
 
 	// aliasMu serialises "reserve alias" and "swap the reservation for the real entity".
 	// The registry cannot rebind a reservation to a new ID atomically, and the real ID is
@@ -251,6 +265,10 @@ func New(cfg Config) (*Spawner, error) {
 		wakes:    map[entity.ID]*wakeState{},
 	}
 	s.agents = newAgentsCache(cfg.AgentsTTL, s.fetchAgents)
+	if err := s.initOthers(); err != nil {
+		cancel()
+		return nil, wrapErr(CodeSpawnFailed, err, "spawn.New: %v", err)
+	}
 	return s, nil
 }
 
@@ -288,10 +306,13 @@ func (s *Spawner) normalize(req Request) (Request, error) {
 	if strings.ContainsRune(req.Prompt, 0) {
 		return req, newErr(CodeBadRequest, "prompt contains a NUL byte")
 	}
-	if req.Mode == "" {
+	if req.With == agent.Claude {
+		req.With = ""
+	}
+	if req.Mode == "" && req.With == "" { // another agent has a setting of its own
 		req.Mode = "auto"
 	}
-	if !modeRe.MatchString(req.Mode) {
+	if req.Mode != "" && !modeRe.MatchString(req.Mode) {
 		return req, newErr(CodeBadRequest, "invalid permission mode %q", req.Mode)
 	}
 	if req.Model != "" && !valueRe.MatchString(req.Model) {
@@ -378,7 +399,14 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 	if err != nil {
 		return res, err
 	}
-	if err := s.checkClaude(ctx); err != nil {
+	if req.With != "" {
+		s.others.gate.RLock()
+		defer s.others.gate.RUnlock()
+		err = s.checkOther(ctx, req)
+	} else {
+		err = s.checkClaude(ctx)
+	}
+	if err != nil {
 		return res, err
 	}
 
@@ -450,44 +478,33 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 
 	spawnCtx, cancelSpawn := context.WithTimeout(ctx, s.cfg.SpawnTimeout)
 	defer cancelSpawn()
-	timedOut := func() bool { return ctx.Err() == nil && spawnCtx.Err() == context.DeadlineExceeded }
-
-	out, runErr := s.run(spawnCtx, req.Cwd, s.spawnArgs(req)...)
-	execDone := time.Now()
-	short := parseBackgrounded(out)
-	if runErr != nil || short == "" {
-		if short != "" {
-			s.bestEffortStop(short)
-		}
+	var (
+		id      entity.ID
+		ref     sessionRef
+		o       *other
+		discard func()
+	)
+	if req.With != "" {
+		o, discard, err = s.startOther(spawnCtx, req)
+	} else {
+		id, ref, discard, err = s.startClaude(spawnCtx, req)
+	}
+	if err != nil {
 		switch {
-		case timedOut():
-			return res, newErr(CodeSpawnTimeout, "claude --bg did not finish within %s", s.cfg.SpawnTimeout)
 		case ctx.Err() != nil:
 			return res, ctx.Err()
-		case CodeOf(runErr) != "":
-			return res, runErr
+		case spawnCtx.Err() == context.DeadlineExceeded:
+			return res, newErr(CodeSpawnTimeout, "the session did not start within %s (%v)", s.cfg.SpawnTimeout, err)
 		}
-		return res, classifyFailure(out, runErr)
+		return res, err
 	}
-
-	id, merr := entity.MakeID(s.cfg.Machine, short)
-	if merr != nil {
-		s.bestEffortStop(short)
-		return res, wrapErr(CodeSpawnFailed, merr, "claude reported an unusable id %q", short)
+	var snap turnState
+	if o != nil {
+		id = o.id
+		ref = sessionRef{SessionID: entity.OtherSession(req.With, o.s.ID), PID: o.s.PID, Socket: o.socketOf()}
+	} else {
+		snap = s.snapshotTranscript(ref.SessionID)
 	}
-	ref, rerr2 := s.resolve(spawnCtx, short, execDone)
-	if rerr2 != nil {
-		s.bestEffortStop(short)
-		if timedOut() {
-			return res, newErr(CodeSpawnTimeout, "session %s did not appear within %s", short, s.cfg.SpawnTimeout)
-		}
-		if ctx.Err() != nil {
-			return res, ctx.Err()
-		}
-		return res, rerr2
-	}
-
-	snap := s.snapshotTranscript(ref.SessionID)
 	e := entity.Entity{
 		ID: id, Machine: s.cfg.Machine, Alias: req.Alias, Role: entity.RoleBG, Label: req.Label,
 		Parent: req.Parent, SessionID: ref.SessionID, PID: ref.PID, Socket: ref.Socket,
@@ -506,7 +523,7 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 	s.aliasMu.Unlock()
 	reserved = false
 	if perr != nil {
-		s.bestEffortStop(short)
+		discard()
 		if perr == registry.ErrAliasTaken {
 			return res, newErr(CodeAliasTaken, "alias %q was taken while the session started", req.Alias)
 		}
@@ -516,11 +533,25 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 	// A fresh session's first reply is turn 0, whatever the transcript already holds: the
 	// first turn may have finished before this point on a loaded machine.
 	const base = 0
-	s.track(id, ref.SessionID, base+1)
+	if o != nil {
+		s.addOther(o)
+	} else {
+		s.track(id, ref.SessionID, base+1)
+	}
 
 	res = Result{
 		ID: id, Alias: req.Alias, Name: e.Name, Model: req.Model, Agent: req.Agent, Mode: req.Mode,
-		SessionID: ref.SessionID, PID: ref.PID, Socket: ref.Socket, Cwd: req.Cwd, Label: req.Label, Branch: branch,
+		SessionID: ref.SessionID, PID: ref.PID, Socket: ref.Socket, Cwd: req.Cwd, Label: req.Label, Branch: branch, With: req.With,
+	}
+	if o != nil {
+		res.Model = o.s.Model
+		if req.Wait > 0 {
+			r, _ := s.resultOther(ctx, o, 0, 0, req.Wait)
+			if r.State != TurnWorking {
+				res.FirstReply, res.ReplyError = r.Text, r.State == TurnFailed
+			}
+		}
+		return res, nil
 	}
 	res.applyReadBack(snap)
 
@@ -534,7 +565,7 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 			res.ReplyError = st.apiError(base)
 			if res.ReplyError && looksLikeModelError(res.FirstReply) {
 				// The session can never answer: do not leave it behind.
-				s.bestEffortStop(short)
+				discard()
 				s.cancelTrack(id)
 				_ = s.reg.Remove(id)
 				return Result{}, newErr(CodeModelRejected, "%s", firstLine(res.FirstReply))
@@ -543,6 +574,45 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 		}
 	}
 	return res, nil
+}
+
+// startClaude is `claude --bg` and the search for the session it made. discard undoes it.
+func (s *Spawner) startClaude(ctx context.Context, req Request) (id entity.ID, ref sessionRef, discard func(), err error) {
+	out, runErr := s.run(ctx, req.Cwd, s.spawnArgs(req)...)
+	execDone := time.Now()
+	short := parseBackgrounded(out)
+	if runErr != nil || short == "" {
+		if short != "" {
+			s.bestEffortStop(short)
+		}
+		switch {
+		case ctx.Err() == context.DeadlineExceeded:
+			return id, ref, nil, newErr(CodeSpawnTimeout, "claude --bg did not finish within %s", s.cfg.SpawnTimeout)
+		case ctx.Err() != nil:
+			return id, ref, nil, ctx.Err()
+		case CodeOf(runErr) != "":
+			return id, ref, nil, runErr
+		}
+		return id, ref, nil, classifyFailure(out, runErr)
+	}
+
+	id, err = entity.MakeID(s.cfg.Machine, short)
+	if err != nil {
+		s.bestEffortStop(short)
+		return id, ref, nil, wrapErr(CodeSpawnFailed, err, "claude reported an unusable id %q", short)
+	}
+	ref, err = s.resolve(ctx, short, execDone)
+	if err != nil {
+		s.bestEffortStop(short)
+		if ctx.Err() == context.DeadlineExceeded {
+			return id, ref, nil, newErr(CodeSpawnTimeout, "session %s did not appear within %s", short, s.cfg.SpawnTimeout)
+		}
+		if ctx.Err() != nil {
+			return id, ref, nil, ctx.Err()
+		}
+		return id, ref, nil, err
+	}
+	return id, ref, func() { s.bestEffortStop(short) }, nil
 }
 
 // applyReadBack takes model and agent from the transcript when it has them.
@@ -596,7 +666,7 @@ func (s *Spawner) auditSpawn(ctx context.Context, req Request, res Result, err e
 	a := s.actor(ctx, req.Parent)
 	ev := audit.Event{
 		Op: audit.OpSpawn, Machine: s.cfg.Machine, ActorMachine: a.Machine, ActorEntity: a.Entity,
-		Target: string(res.ID), Alias: entity.StripLabel(req.Alias), Mode: req.Mode, Model: req.Model, Agent: req.Agent,
+		Target: string(res.ID), Alias: entity.StripLabel(req.Alias), Mode: req.Mode, Model: req.Model, Agent: req.Agent, With: req.With,
 	}
 	ev.Transport = s.cfg.Transport
 	if t := req.Tree; t.Depth > 1 || t.Grant > 0 {

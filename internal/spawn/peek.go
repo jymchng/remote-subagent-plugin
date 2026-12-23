@@ -49,6 +49,9 @@ func (s *Spawner) Peek(id entity.ID) (p PeekInfo, err error) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 	defer cancel()
+	if o := s.other(id); o != nil {
+		return s.peekOther(ctx, o)
+	}
 	r, err := s.Result(ctx, id, 0, 0, 0)
 	if err != nil {
 		return p, err

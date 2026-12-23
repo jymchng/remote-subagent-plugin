@@ -45,7 +45,7 @@ type Entity struct {
 	Role        Role
 	Label       Label
 	Parent      ID     // spawning entity, may be empty
-	SessionID   string // full Claude session UUID
+	SessionID   string // full Claude session UUID; see OtherSession
 	PID         int
 	Socket      string // the session's own messaging socket on its machine
 	Cwd         string
@@ -73,6 +73,19 @@ type Tree struct {
 
 // Spawned reports whether RSAP started this session.
 func (e Entity) Spawned() bool { return e.Label != LabelNone }
+
+// OtherSession is the SessionID of a session of another coding agent than Claude Code: "codex:<the agent's own ID>". It
+// is not a field of its own for the reason given at movedPrefix.
+func OtherSession(agent, own string) string { return agent + ":" + own }
+
+// With is the coding agent that runs the session, "" for Claude Code (PRD-37).
+func (e Entity) With() string {
+	a, _, ok := strings.Cut(e.SessionID, ":")
+	if !ok {
+		return ""
+	}
+	return a
+}
 
 // movedPrefix starts the Name of what stays behind when a session moves to another machine: a stopped entity whose only
 // use is to lead messages for the old address to the new one. It is in Name, and not in a field of its own, because

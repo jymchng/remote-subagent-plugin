@@ -489,9 +489,25 @@ func TestDoctorClaudeVersionRange(t *testing.T) {
 		t.Fatalf("version outside the range must warn: %+v", d)
 	}
 	e = newEnv(t)
-	e.vars = append(e.vars, "RSAP_CLAUDE="+filepath.Join(e.root, "no-such-claude"))
+	e.vars = append(e.vars, "RSAP_CLAUDE="+filepath.Join(e.root, "no-such-claude"),
+		"RSAP_AGENTS_CODEX=off", "RSAP_AGENTS_FDX=off", "RSAP_AGENTS_ONLYBASH=off", "RSAP_AGENTS_OPENCODE=off")
 	if d, _, _ := e.doctor(); d.level("claude") != "fail" {
 		t.Fatalf("missing claude must fail: %+v", d)
+	}
+	// With another coding agent the machine is of use without Claude Code.
+	prog := func(name, version string) string {
+		p := filepath.Join(e.root, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\necho "+version+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	e.vars = append(e.vars, "RSAP_AGENTS_CODEX="+prog("codex", "codex-cli 0.180.0"), "RSAP_AGENTS_OPENCODE="+prog("opencode", "1.2.3"), "RSAP_AGENTS_FDX="+filepath.Join(e.root, "no-such-fdx"))
+	d, _, _ = e.doctor()
+	for name, want := range map[string]string{"claude": "warn", "codex": "ok", "opencode": "warn", "fdx": "warn", "onlybash": "missing"} {
+		if got := d.level(name); got != want {
+			t.Errorf("%s: %q, want %q: %+v", name, got, want, d)
+		}
 	}
 }
 

@@ -47,10 +47,30 @@ func cmdTrust(args []string, stdout, stderr io.Writer) int {
 
 // cmdRestart is `rsap restart`: down, then up (parity with v1 `rsap restart`).
 func cmdRestart(args []string, stdout, stderr io.Writer) int {
+	serviceKeepsSessions()
 	if rc := cmdDown(stdout, stderr); rc != ExitOK {
 		return rc
 	}
 	return cmdUp(args, stdout, stderr)
+}
+
+// serviceKeepsSessions adds KillMode=process to a systemd unit that an rsap from before 2.11.0 wrote. Without it, systemd ends
+// the sessions of other coding agents, which are children of the daemon, whenever the daemon stops. `rsap upgrade` comes
+// through here too: it runs `rsap restart` of the new version.
+func serviceKeepsSessions() {
+	home, err := os.UserHomeDir()
+	if err != nil || runtime.GOOS != "linux" {
+		return
+	}
+	path := filepath.Join(home, ".config", "systemd", "user", "rsap.service")
+	b, err := os.ReadFile(path)
+	const after = "\nRestartSec=2\n"
+	if err != nil || strings.Contains(string(b), "KillMode=") || !strings.Contains(string(b), after) {
+		return
+	}
+	if os.WriteFile(path, []byte(strings.Replace(string(b), after, after+"KillMode=process\n", 1)), 0o644) == nil {
+		_ = exec.Command("systemctl", "--user", "daemon-reload").Run() // no systemd here: nothing to tell
+	}
 }
 
 // cmdPing is `rsap ping`: does every machine in the mesh answer? Exit 0 only if all are up, like
@@ -236,6 +256,7 @@ Environment=%s
 ExecStart=%s serve
 Restart=on-failure
 RestartSec=2
+KillMode=process
 NoNewPrivileges=true
 
 [Install]

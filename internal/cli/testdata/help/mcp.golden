@@ -1,8 +1,10 @@
-usage: rsap mcp
+usage: rsap mcp [--all]
 
 An MCP server on standard input and output, which the plugin starts in every Claude Code
 session: tools to list machines and sessions, read, wait for and stop sessions, and fetch
-their work. mcp.enabled = false (or RSAP_MCP=0) turns it off.
+their work. --all adds tools to start sessions and send messages, for coding agents that
+have no RSAP plugin: `rsap mcp --all` is what to enter in their settings. mcp.enabled =
+false (or RSAP_MCP=0) turns it off.
 
 exit codes:
   0  ok

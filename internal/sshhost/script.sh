@@ -33,6 +33,13 @@ main() {
 		done
 	fi
 	say claude "$claude"
+	agents=
+	for a in codex fdx onlybash opencode; do
+		if (PATH=$path:$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.npm-global/bin:$HOME/.bun/bin:$HOME/bin:/usr/local/bin:/opt/homebrew/bin; command -v $a) >/dev/null 2>&1; then
+			agents="$agents $a"
+		fi
+	done
+	say agents "${agents# }"
 	say path "$path"
 	[ -z "$claude" ] || say version "$(PATH=$path "$claude" --version </dev/null 2>/dev/null | head -n 1)"
 	if [ -n "$key" ] || [ -e "$HOME/.claude/.credentials.json" ] || grep -qs 'ANTHROPIC_\|apiKeyHelper' "$HOME/.claude/settings.json"; then

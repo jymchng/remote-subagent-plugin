@@ -4,9 +4,11 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
 	"log/slog"
 	"net"
@@ -40,7 +42,11 @@ type Config struct {
 	Machine string // this machine's name (entity.ValidMachine)
 	Home    string // RSAP_HOME, e.g. ~/.rsap; sockets, token and port live under it
 
-	ClaudeBin    string // default "claude"
+	ClaudeBin string // default "claude"
+	// Agents are the programs of the other coding agents by name ("": the usual one, "off": not used); nil: none are
+	// used. AgentMCP is the command of RSAP's MCP server for them (PRD-37).
+	Agents       map[string]string
+	AgentMCP     []string
 	ClaudeHome   string // default ~/.claude
 	SettingsFile string // passed to `claude --bg --settings`
 	WorkDir      string // default Home/work
@@ -107,9 +113,10 @@ func (c Config) RegistryFile() string { return filepath.Join(c.Home, "registry.d
 
 // Daemon is a running instance. Create with New, start with Start, stop with Close.
 type Daemon struct {
-	tree treeState
-	cfg  Config
-	log  *slog.Logger
+	agents atomic.Pointer[[]inventory.Agent] // see agentLoop
+	tree   treeState
+	cfg    Config
+	log    *slog.Logger
 
 	Registry  *registry.Registry
 	Spawner   *spawn.Spawner
@@ -227,6 +234,12 @@ func New(cfg Config) (*Daemon, error) {
 			d.Mesh.ReleaseAliasGrants(alias, id)
 		}
 	}
+	if cfg.Agents != nil {
+		sc.AgentDir, sc.Agents, sc.AgentMCP = filepath.Join(cfg.Home, "agents"), cfg.Agents, cfg.AgentMCP
+		sc.AgentEnv = []string{"RSAP_HOME=" + cfg.Home}
+		sc.AgentIntro = func(r spawn.Request) string { return agent.Intro(r.With, cfg.Machine, r.Alias, r.Tree.Grant) }
+		sc.Logf = func(f string, a ...any) { d.log.Warn(fmt.Sprintf(f, a...), "component", "agents") }
+	}
 	sc.GrantSettings = d.grantSettings
 	sc.OnStop = d.notify.stopped
 	if cfg.Guest != nil {
@@ -245,6 +258,7 @@ func New(cfg Config) (*Daemon, error) {
 		Name: cfg.Machine, WorkDir: cfg.WorkDir, Tags: cfg.Tags, NoAuto: cfg.Guest != nil && cfg.Guest.NoAuto,
 		Sessions: d.sessionCounts,
 		Claude:   claudeVersion(cfg.ClaudeBin),
+		Agents:   d.agentList,
 	})
 
 	// Peers needs the router as its handler and the router needs Peers.SocketFor. SocketFor
@@ -259,6 +273,7 @@ func New(cfg Config) (*Daemon, error) {
 		Registry: d.Registry, Machine: cfg.Machine,
 		PeerSocketFor: d.Peers.SocketFor,
 		Waker:         d.Spawner,
+		Other:         d.Spawner.Deliver,
 		// @rsap: a session that sends to it gets the live machine table back (PRD-14 P14-R10)
 		Control:       func(ctx context.Context) string { return controlAdapter{d}.Machines(ctx) },
 		ControlSocket: d.controlSocket(),
@@ -294,6 +309,7 @@ func New(cfg Config) (*Daemon, error) {
 		Live:     d.liveEntities,
 		PeerPath: d.Peers.SocketFor,
 		Session:  d.sessionByClaudeID,
+		Agents:   func() []string { return d.Inventory.Current().AgentNames() },
 	}
 	d.Hook.Control = controlAdapter{d}
 	if d.Mesh != nil { // RemoteClaudeSession exists only on a machine that is in a mesh
@@ -395,6 +411,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 			d.goRun(func() { d.serveJoin(ctx, jl, jm) })
 		}
 	}
+	d.goRun(func() { d.agentLoop(ctx) })
 	d.goRun(func() { d.Inventory.Run(ctx) })
 	d.goRun(func() { d.sampleLookups(ctx) })
 	d.goRun(func() { d.auditLoop(ctx) })
@@ -596,7 +613,7 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	a.d.tracer.Emit(obs.Event{Name: obs.SpanSpawnStart, TraceID: trace, Bytes: len(r.Task)})
 	res, err := a.d.Spawner.Spawn(ctx, spawn.Request{
 		Label: entity.LabelLocal, Alias: r.Alias, Prompt: r.Task,
-		Model: r.Model, Mode: r.Mode, Agent: r.Agent, Cwd: cwd,
+		Model: r.Model, Mode: r.Mode, Agent: r.Agent, With: r.With, Cwd: cwd,
 		Parent: r.Parent, Wait: r.Wait, Tree: *r.Tree, Worktree: r.Worktree,
 	})
 	if err != nil {
@@ -616,7 +633,7 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	out := hook.SpawnResult{
 		Label: res.Label, Machine: a.d.cfg.Machine, Alias: res.Alias, ID: res.ID,
 		Model: res.Model, Agent: res.Agent, FirstReply: res.FirstReply, Status: entity.StatusIdle,
-		WillTell: a.d.watchSpawn(res.ID, r.Parent, r.Notify, res.FirstReply != ""), Branch: res.Branch,
+		With: res.With, WillTell: a.d.watchSpawn(res.ID, r.Parent, r.Notify, res.FirstReply != ""), Branch: res.Branch,
 	}
 	if res.Branch != "" {
 		out.Cwd = res.Cwd
@@ -677,12 +694,20 @@ type forwardHandler struct {
 
 func (f *forwardHandler) set(h peers.Handler) { f.mu.Lock(); f.h = h; f.mu.Unlock() }
 
-func (f *forwardHandler) Handle(ctx context.Context, dest string, line []byte) []byte {
+func (f *forwardHandler) Handle(ctx context.Context, dest string, line []byte) (out []byte) {
 	f.mu.RLock()
 	h := f.h
 	f.mu.RUnlock()
 	if h == nil {
 		return nil
+	}
+	if bytes.Contains(line, []byte(`"op"`)) {
+		var answer []byte
+		if line, answer = f.d.socketOp(dest, line); line == nil {
+			return answer
+		} else if answer != nil {
+			defer func() { out = answer }()
+		}
 	}
 	t0 := time.Now()
 	if f.d != nil && f.d.Router.Paced() {

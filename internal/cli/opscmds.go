@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"sort"
@@ -131,6 +132,9 @@ func cmdMachines(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "%-16s %-11s %-11s %5.1f %5s %-14s %-12s %-9s %-11s %s\n", name, human(m.FreeRAM), human(m.FreeDisk),
 				m.CPUs, cpu, fmt.Sprintf("%.1f/%.1f/%.1f", m.Load1, m.Load5, m.Load15), m.OS+"/"+m.Arch,
 				orDash(m.ClaudeVersion), sess, rtt)
+			for _, a := range m.Agents {
+				fmt.Fprintf(stdout, "  also %s %s\n", a.Name, a.Version)
+			}
 			continue
 		}
 		fmt.Fprintf(stdout, "%-16s %-15s %-15s %5.1f %-10s %s\n", name, human(m.FreeRAM)+"/"+human(m.TotalRAM),
@@ -281,6 +285,37 @@ func cmdResume(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "resumed %s (%s)\n", r.ID, r.Alias)
 	}
 	return ExitOK
+}
+
+// cmdAttach is `rsap attach`: it becomes the program of the session's coding agent.
+func cmdAttach(args []string, stdout, stderr io.Writer) int {
+	fs, asJSON := newFlags("attach", stderr)
+	pos, err := parseInterspersed(fs, args)
+	if err != nil || len(pos) != 1 {
+		fmt.Fprintln(stderr, "usage: rsap attach <addr> [--json]   (a background session of this machine)")
+		return ExitUsage
+	}
+	var r daemon.AttachReply
+	if err := adminRPC(map[string]any{"op": "attach", "to": pos[0]}, &r); err != nil {
+		return notRunning("attach", stderr)
+	}
+	if r.Code != "" {
+		return opFail("attach", *asJSON, stdout, stderr, r, r.OpError)
+	}
+	if *asJSON {
+		r.Env = nil // it can hold a password
+		printJSON(stdout, r)
+		return ExitOK
+	}
+	bin, err := exec.LookPath(r.Args[0])
+	if err == nil {
+		if r.Cwd != "" {
+			_ = os.Chdir(r.Cwd)
+		}
+		err = syscall.Exec(bin, r.Args, append(os.Environ(), r.Env...))
+	}
+	fmt.Fprintln(stderr, "rsap attach:", err)
+	return ExitGeneric
 }
 
 // --- tail -----------------------------------------------------------------------------------

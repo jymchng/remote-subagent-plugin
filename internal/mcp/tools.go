@@ -24,7 +24,17 @@ type Env struct {
 	Ask    Daemon
 	Caller func() string // Claude's session ID, "" when unknown
 	Cwd    string
+	All    bool // with session_spawn and session_send, for agents that have no RSAP plugin (PRD-37)
 }
+
+// call is the call that a tool is running for. It tells the daemon which session it comes from, when several share
+// this server.
+type call struct {
+	tool string
+	args json.RawMessage
+}
+
+type callKey struct{}
 
 const (
 	defaultWait = 60
@@ -78,12 +88,26 @@ type bySession struct {
 
 // Tools are the tools of the server.
 func Tools(e Env) []Tool {
+	ts := e.tools()
+	if e.All {
+		ts = append(ts, e.more()...)
+	}
+	for i := range ts {
+		name, run := ts[i].Name, ts[i].Run
+		ts[i].Run = func(ctx context.Context, args json.RawMessage) (string, any, error) {
+			return run(context.WithValue(ctx, callKey{}, call{name, args}), args)
+		}
+	}
+	return ts
+}
+
+func (e Env) tools() []Tool {
 	return []Tool{
 		{Name: "mesh_machines", Annotations: readOnly, Schema: schema(""),
 			Description: "Machines of the mesh: free RAM and disk, load, tags, number of sessions.",
 			Run:         run(e.machines)},
 		{Name: "mesh_sessions", Annotations: readOnly,
-			Description: "Claude Code sessions on all machines, with alias, state, parent and the address for SendMessage.",
+			Description: "Coding agent sessions on all machines, with alias, state, parent and the address for messages.",
 			Schema: schema("", `"machine":{"type":"string"}`, `"status":{"type":"string","enum":["starting","busy","idle","stopped"]}`,
 				`"parent":{"type":"string","description":"only sessions started by this one; \"me\" for yours"}`),
 			Run: run(e.sessions)},
@@ -137,6 +161,9 @@ func (e Env) machines(ctx context.Context, _ struct{}) (string, any, error) {
 			if len(m.Tags) > 0 {
 				b.WriteString(", tags " + strings.Join(m.Tags, ","))
 			}
+			for _, a := range m.Agents {
+				b.WriteString(", " + a.Name + " " + a.Version)
+			}
 			b.WriteString("\n")
 		}
 	}
@@ -157,11 +184,16 @@ func (e Env) me(ctx context.Context) (string, error) {
 	if id == "" {
 		return "", errors.New("[caller_unknown] RSAP cannot tell which session this is")
 	}
-	var r daemon.ResolveReply
-	if err := e.Ask(ctx, map[string]any{"op": "whoami", "caller_session": id}, &r, quick); err != nil {
-		return "", err
+	r, err := e.who(ctx, id)
+	return r.ID, err
+}
+
+func (e Env) who(ctx context.Context, caller string) (r daemon.ResolveReply, err error) {
+	c, _ := ctx.Value(callKey{}).(call)
+	if err := e.Ask(ctx, map[string]any{"op": "whoami", "caller_session": caller, "tool": c.tool, "input": c.args}, &r, quick); err != nil {
+		return r, err
 	}
-	return r.ID, opError(r.OpError)
+	return r, opError(r.OpError)
 }
 
 func (e Env) sessions(ctx context.Context, a struct {
@@ -201,6 +233,9 @@ func (e Env) sessions(ctx context.Context, a struct {
 		kind := "background"
 		if x.Role != "bg" {
 			kind = "a user's own"
+		}
+		if x.With != "" {
+			kind += " " + x.With
 		}
 		fmt.Fprintf(&b, " (%s) %s %s", kind, x.Status, x.Address)
 		if x.Parent != "" {
@@ -367,7 +402,15 @@ func (e Env) fetch(ctx context.Context, a struct {
 	Branch string `json:"branch"`
 }) (string, any, error) {
 	if !filepath.IsAbs(a.Into) {
-		a.Into = filepath.Join(e.Cwd, a.Into)
+		cwd := e.Cwd
+		if id := e.Caller(); strings.HasPrefix(id, "key:") { // this server may run elsewhere
+			r, err := e.who(ctx, id)
+			if err != nil {
+				return "", nil, err
+			}
+			cwd = r.Cwd
+		}
+		a.Into = filepath.Join(cwd, a.Into)
 	}
 	var r daemon.FetchReply
 	if err := e.Ask(ctx, map[string]any{"op": "fetch", "to": a.Session, "repo": a.Into, "branch": a.Branch}, &r, long); err != nil {

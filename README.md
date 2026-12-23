@@ -64,6 +64,7 @@ call, so Claude Code labels it an error. No local subagent runs.
 | `rsap send <address> "<text>"` · `rsap stop\|resume <address>` | message · stop or restart a session (`stop --tree`: and all below it) |
 | `rsap result <address>` · `rsap wait <address>...` · `rsap send --wait SECONDS …` | a session's last answer · wait until sessions are done · ask and print the answer |
 | `rsap fetch <address>` · `rsap cp <address>:<path> <local>` · `rsap peek <address>` | bring its work into your repository as a branch · copy files · see what it is doing |
+| `rsap attach <address>` | open a background session of this machine in your terminal, to answer a question for permission |
 | `rsap move <address> <machine>` | move an idle session to another machine, with its files and its conversation |
 | `rsap machines --detail` · `rsap tail [<address>]` | each machine's resources · messages as they happen |
 | `rsap alias set\|rm\|ls` · `rsap resolve` · `rsap spool ls\|purge` | rename · look up an address · queued messages |
@@ -82,6 +83,10 @@ session its own Git worktree and branch, so several can change one repository.
 
 **Your code on another machine.** `--repo .` gives a session a copy of your repository, uncommitted changes included, on any
 machine; `rsap fetch` brings its work back as a branch and leaves your own branch and files alone.
+
+**Other coding agents.** A session can be one of Codex, fdx, onlybash or OpenCode: `rsap spawn remote --machine box2 --with codex "<prompt>"`, or
+ask Claude for "a Codex session on box2". They take and send messages like the others. See
+[Other coding agents](docs/USAGE.md#other-coding-agents) for what each can do.
 
 **[docs/USAGE.md](docs/USAGE.md)** has the rest: every option of a spawn, results and waiting, worktrees, repositories on other machines, moving sessions, the MCP tools, nesting and its limits, SSH hosts, all settings.
 
@@ -137,6 +142,8 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
 
 ## Known limits
 
+- Sessions of Codex, fdx, onlybash and OpenCode were tested with the real programs, but between two daemons on one Linux machine and with
+  canned model answers, not on separate machines or with a real model.
 - Linux (amd64, arm64). On macOS the install, daemon and uninstall are tested in CI, sessions across machines
   are not; Windows is not supported.
 - Every machine links to every other, which suits a handful of machines. Messages, registry updates and spawn/stop

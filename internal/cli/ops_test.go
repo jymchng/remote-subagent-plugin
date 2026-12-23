@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -137,5 +138,39 @@ func TestRestartAndPing(t *testing.T) {
 	json.Unmarshal([]byte(second), &b)
 	if a.PID == 0 || b.PID == 0 || a.PID == b.PID {
 		t.Fatalf("restart must replace the daemon process: %d -> %d", a.PID, b.PID)
+	}
+}
+
+// A unit from before 2.11.0 let systemd end the sessions of other coding agents together with the daemon.
+func TestRestartUpdatesAnOldUnit(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd")
+	}
+	e := newEnv(t)
+	home, bin := filepath.Join(e.root, "home"), filepath.Join(e.root, "sbin")
+	unit := filepath.Join(home, ".config/systemd/user/rsap.service")
+	for _, d := range []string{filepath.Dir(unit), bin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := "[Service]\nExecStart=/x/rsap serve\nRestart=on-failure\nRestartSec=2\nNoNewPrivileges=true\n"
+	for p, text := range map[string]string{unit: old, filepath.Join(bin, "systemctl"): "#!/bin/sh\necho \"$*\" >> " + bin + "/calls\n"} {
+		if err := os.WriteFile(p, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.vars = append(e.vars, "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	for range 2 { // the second time there is nothing to do
+		if _, se, code := e.run(nil, "restart"); code != 0 {
+			t.Fatalf("%d %s", code, se)
+		}
+	}
+	want := strings.Replace(old, "RestartSec=2\n", "RestartSec=2\nKillMode=process\n", 1)
+	if b, _ := os.ReadFile(unit); string(b) != want {
+		t.Errorf("%s", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(bin, "calls")); string(b) != "--user daemon-reload\n" {
+		t.Errorf("systemctl: %q", b)
 	}
 }
