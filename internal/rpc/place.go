@@ -18,6 +18,7 @@ type Candidate struct {
 	Alive       bool
 	HasClaude   bool
 	Agents      []string // other coding agents it can run
+	AnyAgent    bool     // it knows of other agents: asked for by name, it says itself whether it has the one
 	FreeRAM     uint64
 	FreeDisk    uint64
 	Load1       float64
@@ -183,7 +184,7 @@ func placeExplicit(cands []Candidate, name, with string) (Candidate, Reason, err
 			return Candidate{}, "", &PlaceError{CodeMachineUnreachable,
 				fmt.Sprintf("machine %q is not reachable; live machines: %s", name, liveList)}
 		}
-		if !c.runs(with) {
+		if !c.runs(with) && (with == "" || !c.AnyAgent) {
 			return Candidate{}, "", &PlaceError{CodeNoMachineFits,
 				fmt.Sprintf("machine %q has no %s installed%s; live machines: %s", name, agentName(with), older(with), liveList)}
 		}
@@ -249,7 +250,7 @@ func older(with string) string {
 	if with == "" {
 		return ""
 	}
-	return " (or an rsap from before 2.11.0, or a version of it that rsap cannot use: see `rsap doctor` there)"
+	return " that rsap can use there (it needs rsap 2.11.0 or later; `rsap doctor` there says more)"
 }
 
 func contains(l []string, s string) bool {

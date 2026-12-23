@@ -41,6 +41,7 @@ type other struct {
 	want    int       // turns there will be when it is done with the last message, until wantBy
 	wantBy  time.Time
 	stopped bool
+	hung    bool // it did not answer the last look in time
 	found   bool // its user opened it: RSAP keeps no file for it and never stops it
 }
 
@@ -308,13 +309,15 @@ func (s *Spawner) watchOther(o *other) {
 			if stopped {
 				return
 			}
+			poke := o.poke
 			if err != nil && s.ctx.Err() == nil {
 				s.logf("cannot see what session %s does: %v", o.id, err)
+				poke = nil // others that wait for o.mu go first
 			}
 			select {
 			case <-s.ctx.Done():
 				return
-			case <-o.poke:
+			case <-poke:
 			case <-time.After(wait):
 			}
 		}
@@ -335,10 +338,11 @@ func (o *other) pending() bool { return finished(o.turns) < o.want && time.Now()
 
 // look asks the agent what the session does and tells the registry. all: also when only its turns can have changed.
 // o.mu is held.
-func (s *Spawner) look(ctx context.Context, o *other, all bool) error {
+func (s *Spawner) look(ctx context.Context, o *other, all bool) (err error) {
 	if o.stopped || all && time.Since(o.read) < s.cfg.PollInterval*3 {
 		return nil
 	}
+	defer func() { o.hung = errors.Is(err, context.DeadlineExceeded) }()
 	st, err := o.d.Status(ctx, &o.s)
 	if errors.Is(err, agent.ErrGone) { // it ended by itself, or somebody ended it
 		o.stopped, o.st = true, agent.Status{}
@@ -571,11 +575,12 @@ func (s *Spawner) stopOther(ctx context.Context, o *other) error {
 	if o.stopped {
 		return nil
 	}
-	lctx, cancel := context.WithTimeout(ctx, lookTimeout)
-	err := s.look(lctx, o, true)
-	hung := errors.Is(err, context.DeadlineExceeded)
-	cancel()
-	if !hung || !s.closeHung(ctx, o) {
+	if !o.hung {
+		lctx, cancel := context.WithTimeout(ctx, lookTimeout)
+		_ = s.look(lctx, o, true)
+		cancel()
+	}
+	if !o.hung || !s.closeHung(ctx, o) {
 		if err := o.d.Stop(ctx, &o.s); err != nil {
 			return otherErr(err, CodeSpawnFailed)
 		}

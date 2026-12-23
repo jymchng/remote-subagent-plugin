@@ -38,7 +38,7 @@ type Config struct {
 	// runs claude itself and never calls `claude agents`.
 	Claude func() (version string, err error)
 
-	Agents func() []Agent // see Record.Agents; it must not take time
+	Agents func() (list []Agent, any bool) // see Record.Agents and AnyAgent; it must not take time
 
 	Interval  time.Duration // sample period, default 2s
 	Heartbeat time.Duration // publish at least this often, default 30s
@@ -298,7 +298,7 @@ func (s *Sampler) sample(now time.Time) Record {
 		r.ClaudeInstalled, r.ClaudeVersion = s.claudeOK, s.claudeVer
 	}
 	if s.cfg.Agents != nil {
-		r.Agents = s.cfg.Agents()
+		r.Agents, r.AnyAgent = s.cfg.Agents()
 	}
 	return r
 }

@@ -28,7 +28,8 @@ sessions() { [ -x "$E/$1/tools/claude" ] && on "$1" claude agents --json --all 2
 for a in json.load(sys.stdin): print(a.get("id") or a.get("sessionId","")[:8])' 2>/dev/null || true; }
 trap 'cleanup; rm -rf "$E"' EXIT
 rm -rf "$E"; mkdir -p "$E"/{a,b,box1,box2}/{state,.claude} "$E"/{bin,ssh}; chmod 700 "$E/ssh"
-(cd "$P" && CGO_ENABLED=0 go build -buildvcs=false -o "$E/bin/rsap" ./cmd/rsap && go build -o "$E/bin/claude" ./internal/spawn/testdata/fakeclaude) || fail "build"
+(cd "$P" && CGO_ENABLED=0 go build -buildvcs=false -o "$E/bin/rsap" ./cmd/rsap && go build -o "$E/bin/claude" ./internal/spawn/testdata/fakeclaude &&
+  go build -o "$E/bin/codex" ./internal/agent/testdata/fakeagent) || fail "build"
 
 # The machines: claude is only on the PATH of a login shell, and the login prints a greeting.
 ssh-keygen -q -t ed25519 -N '' -C test -f "$E/ssh/host"; ssh-keygen -q -t ed25519 -N '' -C test -f "$E/ssh/id"
@@ -36,6 +37,7 @@ cp "$E/ssh/id.pub" "$E/ssh/authorized_keys"
 for i in 1 2; do
   h=box$i; mkdir -p "$E/$h/tools"
   printf '#!/bin/sh\nFAKE_STATE=%s/state FAKE_CLAUDE_HOME=%s/.claude exec %s/bin/claude "$@"\n' "$E/$h" "$E/$h" "$E" > "$E/$h/tools/claude"
+  ln -s "$E/bin/codex" "$E/$h/tools/codex"
   printf '#!/bin/sh\necho no user services here >&2\nexit 1\n' > "$E/$h/tools/systemctl"
   chmod +x "$E/$h"/tools/*
   printf 'echo "Welcome to %s"\nPATH=$HOME/tools:$PATH\n' "$h" > "$E/$h/.profile"
@@ -131,6 +133,14 @@ OUT=$(m a spawn remote --machine box1 --name far2 --wait 15 "hello" 2>&1) || fai
 OUT=$(m b spawn remote --machine box1 --name from-b --wait 15 "hello" 2>&1) || fail "spawn from b: $OUT"
 has "$OUT" "via ssh from a" || fail "b's spawn: $OUT"
 
+say "a session of another coding agent there, which writes to b"
+has "$(m a ssh test box1)" "also codex" || fail "ssh test does not name codex: $(m a ssh test box1)"
+OUT=$(m b spawn remote --machine box1 --with codex --name cody --wait 20 "SAY hello from codex" 2>&1) || fail "codex on box1: $OUT"
+has "$OUT" "hello from codex" || fail "codex on box1: $OUT"
+for _ in $(seq 50); do has "$(m a ls)" cody && break; sleep 0.2; done
+OUT=$(m a send cody 'CALL session_send {"to":"bee","message":"TOKEN-CODY-BEE"}' 2>&1) || fail "send to cody: $OUT"; got b TOKEN-CODY-BEE
+m a stop cody --yes >/dev/null || fail "stop cody"
+
 say "messages: b to box1 and back, through a"
 send b @far TOKEN-B-FAR; got box1 TOKEN-B-FAR
 OUT=$(on box1 env RSAP_HOME="$G" "$E/bin/rsap" send @bee TOKEN-FAR-BEE 2>&1) || true; got b TOKEN-FAR-BEE
@@ -170,8 +180,11 @@ snap box2 > "$E/before2"
 OUT=$(m a spawn remote --machine ssh://127.0.0.1:$((PA+102)) --name guest2 --wait 15 "hello" 2>&1) || fail "ad hoc spawn: $OUT"
 N2=ssh-127-0-0-1; [ "$(state_of a $N2)" = warm ] || fail "no $N2"
 [ "$(state_of b $N2)" != cold ] || fail "an ad hoc host is offered to others"
+m a stop guest2 --yes >/dev/null; m a ssh rm $N2 --purge --yes >/dev/null 2>&1 || fail "first purge"
+OUT=$(m a spawn remote --machine ssh://127.0.0.1:$((PA+102)) --with codex --name guest3 --wait 20 "SAY from a cold host" 2>&1) || fail "codex on a host without a guest: $OUT"
+has "$OUT" "from a cold host" || fail "codex on a host without a guest: $OUT"
 OUT=$(m a ssh rm $N2 --purge --yes 2>&1) || fail "purge: $OUT"
-for _ in $(seq 25); do OUT=$(m a ls); has "$OUT" guest2 && has "$OUT" idle || break; sleep 0.2; done
+for _ in $(seq 25); do OUT=$(m a ls); has "$OUT" guest3 && has "$OUT" idle || break; sleep 0.2; done
 snap box2 | grep -v '^./.claude.json$' | diff "$E/before2" - || fail "the purge left something"
 
 say "the founder promotes box2"

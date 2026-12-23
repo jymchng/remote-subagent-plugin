@@ -174,6 +174,13 @@ func TestPlaceOtherAgents(t *testing.T) {
 			t.Errorf("%q: %v", prefer, err)
 		}
 	}
+	big.AnyAgent = true // it may have been installed since: the machine itself will say
+	if got, _, err := Place([]Candidate{big}, PlaceRequest{Now: t0, With: "codex", Prefer: "big"}); err != nil || got.Machine != "big" {
+		t.Errorf("%v %v", got.Machine, err)
+	}
+	if _, _, err := Place([]Candidate{big}, PlaceRequest{Now: t0, With: "codex"}); code(err) != CodeNoMachineFits {
+		t.Errorf("auto took a machine without it: %v", err)
+	}
 	if _, _, err := Place([]Candidate{bare}, PlaceRequest{Now: t0}); code(err) != CodeNoMachineFits {
 		t.Errorf("Claude Code placed where it is not installed: %v", err)
 	}

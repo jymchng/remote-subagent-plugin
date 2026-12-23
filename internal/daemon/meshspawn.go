@@ -150,7 +150,7 @@ func (d *Daemon) autoCandidates(prefer string, allowSpawn int) []rpc.Candidate {
 
 func candidateFrom(name string, r inventory.Record, at time.Time, alive bool) rpc.Candidate {
 	return rpc.Candidate{
-		Machine: name, Alive: alive, HasClaude: r.ClaudeInstalled, Agents: r.AgentNames(),
+		Machine: name, Alive: alive, HasClaude: r.ClaudeInstalled, Agents: r.AgentNames(), AnyAgent: r.AnyAgent,
 		FreeRAM: r.RAMAvail, FreeDisk: r.DiskFree, Load1: r.Load1, Sessions: r.Sessions.Total(),
 		Tags: r.Tags, InventoryAt: at,
 	}
@@ -241,7 +241,13 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 		if name, how := d.coldAuto(ctx, r.AgentSock, r.Exclude); name != "" {
 			d.ensureInventory(ctx, name)
 			var again error
-			if chosen, reason, again = rpc.Place(d.autoCandidates(prefer, r.AllowSpawn), req); again == nil {
+			cands := d.autoCandidates(prefer, r.AllowSpawn)
+			for i, c := range cands { // it has just started, and has not looked for its agents yet
+				if c.Machine == name && c.AnyAgent && r.With != "" {
+					cands[i].Agents = append(cands[i].Agents, r.With)
+				}
+			}
+			if chosen, reason, again = rpc.Place(cands, req); again == nil {
 				err, via = nil, how
 			}
 		}

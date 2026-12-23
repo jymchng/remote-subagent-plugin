@@ -19,11 +19,11 @@ const (
 	agentDetect = 5 * time.Minute
 )
 
-func (d *Daemon) agentList() []inventory.Agent {
-	if l := d.agents.Load(); l != nil {
-		return *l
+func (d *Daemon) agentList() (l []inventory.Agent, any bool) {
+	if p := d.agents.Load(); p != nil {
+		l = *p
 	}
-	return nil
+	return l, d.cfg.Agents != nil
 }
 
 // agentLoop looks which agents are installed and which sessions of theirs the user has open.

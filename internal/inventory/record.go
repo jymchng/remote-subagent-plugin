@@ -64,6 +64,9 @@ type Record struct {
 	ClaudeInstalled bool          `json:"claude_installed"`
 	ClaudeVersion   string        `json:"claude_version,omitempty"`
 	Agents          []Agent       `json:"agents,omitempty"` // other coding agents that RSAP can run here (PRD-37)
+	// AnyAgent: this RSAP starts sessions of other agents. One that Agents lacks may have been installed since, or not been
+	// looked for yet; older versions would start Claude Code instead.
+	AnyAgent bool `json:"any_agent,omitempty"`
 
 	OS        string   `json:"os"`
 	Arch      string   `json:"arch"`
