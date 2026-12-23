@@ -77,3 +77,4 @@ operations as ordinary tools with ordinary results, and is usable by spawned ses
 - The caller is found by the parent pid first (it stays right after `/clear`), then by `CLAUDE_CODE_SESSION_ID`.
 - `session_wait` waits 60 seconds by default and 300 at most, then says `timed_out`. A cancelled call is not answered.
 - `/list` and `/machines` stay as they are (open question above).
+- Live: sessions started by RSAP called the tools with Claude Code 2.1.356, on one machine and from a Codespace.

@@ -73,6 +73,20 @@ func TestResultStates(t *testing.T) {
 	}
 }
 
+// A message from another session is a meta record in Claude Code 2.1.356, and starts a turn all the same.
+func TestResultOfAPeerMessage(t *testing.T) {
+	t.Parallel()
+	peer := `{"type":"user","isMeta":true,"origin":{"kind":"peer","from":"uds:/x"},"message":{"content":"Another Claude session sent a message"}}`
+	w, id := resultWorld(t, asked, said("1"), turnOver, peer)
+	if r, err := w.sp.Result(tctx(t), id, 0, 0, 0); err != nil || r.State != TurnWorking || r.Turns != 1 {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	writeTranscript(t, w.home, "aaaaaaaa-0000-4000-8000-000000000000", refused)
+	if r, err := w.sp.Result(tctx(t), id, 0, 0, 0); err != nil || r.State != TurnFailed || r.Turns != 2 {
+		t.Fatalf("%+v, %v", r, err)
+	}
+}
+
 // The wait ends with the turn after `after`, not with one that had finished before.
 func TestResultWaitsForTheNextTurn(t *testing.T) {
 	t.Parallel()

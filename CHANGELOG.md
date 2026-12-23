@@ -5,6 +5,8 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-23
+
 Files between machines, and sessions that move (PRD-25, PRD-28, and the peek of PRD-27). Upgrade every machine of the mesh
 before you use `rsap move`: older ones do not follow a session that has moved.
 
@@ -23,6 +25,13 @@ before you use `rsap move`: older ones do not follow a session that has moved.
   `mesh_sessions`, `session_result`, `session_wait`, `session_peek`, `session_stop`, `message_status`, `workspace_fetch`.
 - Settings `workspace.max_bytes`, `workspace.cache_bytes`, `workspace.exclude` and `mcp.enabled`. The audit log records
   every hand-off, fetch, copy and move with its size.
+
+### Fixed
+- `rsap wait`, `rsap result`, `rsap send --wait` and the notice to the parent could give the answer of the turn before: right
+  after a session was resumed, and with Claude Code 2.1.356 whenever another session's message had started the turn.
+
+### Changed
+- `rsap doctor` and discovery treat Claude Code 2.1.332 to 2.1.356 as tested (was 2.1.352).
 
 ## [2.9.0] - 2026-12-22
 

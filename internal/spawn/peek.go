@@ -96,10 +96,11 @@ func (p *PeekInfo) read(b []byte, now time.Time) {
 	var began, last time.Time
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		var r struct {
-			Type        string    `json:"type"`
-			IsMeta      bool      `json:"isMeta"`
-			IsSidechain bool      `json:"isSidechain"`
-			Time        time.Time `json:"timestamp"`
+			Type        string          `json:"type"`
+			IsMeta      bool            `json:"isMeta"`
+			Origin      json.RawMessage `json:"origin"`
+			IsSidechain bool            `json:"isSidechain"`
+			Time        time.Time       `json:"timestamp"`
 			Message     struct {
 				Content json.RawMessage `json:"content"`
 				Usage   struct {
@@ -140,7 +141,7 @@ func (p *PeekInfo) read(b []byte, now time.Time) {
 					}
 				}
 			}
-			if !answer && !r.IsMeta {
+			if !answer && (!r.IsMeta || fromPeer(r.Origin)) {
 				began = r.Time
 			}
 		case "assistant":

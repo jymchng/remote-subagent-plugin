@@ -112,4 +112,9 @@ It adds `rsap cp` for plain files.
   speak for its sessions.
 - Known limit: if the old machine's daemon is restarted in the seconds between the stop and the answer, the next message may
   start the session there as well.
+- **Worktrees.** Claude Code has a background session in a repository make its own worktree before the first edit. In a copy that
+  RSAP made the session works in place (`worktree.bgIsolation`); elsewhere fetch, cp, peek and move follow it into its
+  worktree (`Spawner.Dir`). A worktree with uncommitted changes stays behind, and is reported.
+- Live runs (Claude Code 2.1.356): `tests/w10_workspace_e2e.sh`; and between a workstation and an outbound-only Codespace,
+  with the link cut during a 57 MiB copy and twice during a move of the same size: files identical, conversation kept.
 - Tests: `internal/workspace`, `internal/daemon/move_test.go`, `tests/workspace_e2e.sh` (two daemons, a fake claude, in CI).

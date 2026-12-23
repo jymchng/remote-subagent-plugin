@@ -177,8 +177,8 @@ exists only in the owner's main checkout (a new worktree does not have it: read 
 
 ## Facts about `claude --bg` that the code relies on
 
-Verified against Claude Code 2.1.337 to 2.1.339, and again with 2.1.352 (the Wave 5 two-machine run; `rsap doctor`
-warns outside 2.1.332 to 2.1.352):
+Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-machine run) and with
+2.1.356 (moves between two machines; `rsap doctor` warns outside 2.1.332 to 2.1.356):
 
 - Every session has a messaging socket: `messagingSocketPath` in `~/.claude/sessions/<pid>.json`, and
   `$CLAUDE_CODE_MESSAGING_SOCKET` in its tools. It takes NDJSON lines
@@ -195,6 +195,7 @@ warns outside 2.1.332 to 2.1.352):
   `requestedModel` and `agentSetting`. `--bg` refuses `-p`/`--print`.
 - A turn has finished when the transcript (`~/.claude/projects/*/<uuid>.jsonl`) contains one more
   `{"type":"system","subtype":"turn_duration"}` record.
+- A message from another session is a `user` record with `"isMeta":true` and `"origin":{"kind":"peer"}` (2.1.356). It starts a turn.
 - A session that stopped in the middle of a turn to ask its user something (a permission) has `"status":"waiting"` and `"waitingFor"` in
   `~/.claude/sessions/<pid>.json`. One that ended its turn with a question is `"state":"blocked"` in `claude agents`.
 - `claude agents --json` takes seconds on a busy machine: cache it briefly and share one call between threads.
