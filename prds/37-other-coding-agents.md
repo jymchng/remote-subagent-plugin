@@ -129,7 +129,7 @@ their own, not as the base.
 
 ## Not tested
 
-macOS; OpenCode V2; long queues; separate machines (two daemons on one machine were used); the finished build of Codex and OpenCode with a real model
+macOS; OpenCode V2; long queues; Codex and OpenCode on separate machines (fdx and onlybash were run between two in 2.13.1); the finished build of Codex and OpenCode with a real model
 (the gateway had no quota left: a canned model answered instead).
 
 For Codex the gateway needed a shim that drops three optional fields (`text`, `prompt_cache_key`, `service_tier`).
