@@ -137,10 +137,22 @@ func (f *Fdx) env(s *Session) ([]string, error) {
 	if s.Model != "" {
 		env = append(env, "FDX_MODEL="+s.Model)
 	}
-	if s.Mode != "" {
-		env = append(env, "FDX_PERMISSION_MODE="+s.Mode)
-	}
 	return env, err
+}
+
+// mode gives a session that has just started its permission mode. fdx reads FDX_PERMISSION_MODE only in its own terminal and in
+// fdx -p, and a session does not keep its mode when it is started again.
+func (f *Fdx) mode(ctx context.Context, s *Session) error {
+	if s.Mode == "" {
+		return nil
+	}
+	err := f.on(ctx, s, "controller", func(k *fdxConn) error {
+		return k.call("session.set_mode", map[string]any{"mode": s.Mode}, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("fdx does not take the permission mode %s: %w", s.Mode, err)
+	}
+	return nil
 }
 
 func (f *Fdx) Start(ctx context.Context, s *Session, prompt string) error {
@@ -162,6 +174,10 @@ func (f *Fdx) Start(ctx context.Context, s *Session, prompt string) error {
 	}
 	s.ID, s.Addr, s.PID, s.Began = r.ID, r.Socket, r.PID, began(r.PID)
 	s.RunIn = filepath.Dir(filepath.Dir(r.Socket))
+	if err := f.mode(ctx, s); err != nil {
+		_ = f.Stop(context.WithoutCancel(ctx), s)
+		return err
+	}
 	err = f.on(ctx, s, "controller", func(k *fdxConn) error {
 		_ = k.call("session.rename", map[string]any{"name": s.Name}, nil) // only for its lists
 		return k.call("agent.send_message", map[string]any{"text": prompt}, nil)
@@ -199,6 +215,10 @@ func (f *Fdx) Wake(ctx context.Context, s *Session) error {
 	for {
 		err := f.on(ctx, s, "observer", func(*fdxConn) error { return nil })
 		if err == nil {
+			if err := f.mode(ctx, s); err != nil {
+				_ = f.Stop(context.WithoutCancel(ctx), s)
+				return err
+			}
 			return nil
 		}
 		if !alive(s.PID, s.Began) {
