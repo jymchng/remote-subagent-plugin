@@ -347,7 +347,7 @@ func (d *Daemon) list() ListReply {
 
 // shellNote ends every message of `rsap send`. A shell has no session: nothing listens at the address the message comes
 // from, and a session that answers there gets an error and reports that instead of its answer.
-const shellNote = "\n\n(Sent from a shell with `rsap send`, which reads what you answer as text. SendMessage cannot reach it.)"
+const shellNote = "\n\n(Sent from a shell with `rsap send`, which reads what you answer as text. Neither SendMessage nor session_send or send_message can reach it.)"
 
 // send delivers a message from the operator (an ext sender) to addr, an entity ID, an
 // alias, "@alias", "uds:<peer path>" or a peer socket path.

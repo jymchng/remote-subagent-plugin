@@ -107,3 +107,57 @@ func TestEnvelopeCannotBeClosedFromInside(t *testing.T) {
 		t.Error("the prompt itself is changed")
 	}
 }
+
+// fdx starts every session in its asking mode, whatever its environment says, and forgets the mode when it is started again.
+func TestFdxGetsItsMode(t *testing.T) {
+	bin, env := fakes(t)
+	ctx, dir := context.Background(), shortDir(t)
+	d := New("fdx", Host{Bin: filepath.Join(bin, "fdx"), Dir: dir, Env: env}, "")
+	s := &Session{Agent: "fdx", Dir: dir, Cwd: dir, Name: "x", Key: Secret(), Mode: "plan"}
+	if err := d.Start(ctx, s, "MODE"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Stop(ctx, s) }()
+	is := func(n int) {
+		t.Helper()
+		eventually(t, func() bool {
+			ts, err := d.Turns(ctx, s)
+			return err == nil && len(ts) == n && ts[n-1].Done && ts[n-1].Text == "plan"
+		})
+	}
+	is(1)
+	if err := d.Stop(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Wake(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Deliver(ctx, s, Message{Text: "MODE"}); err != nil {
+		t.Fatal(err)
+	}
+	is(2)
+}
+
+func TestFdxModesAsRules(t *testing.T) {
+	dir := t.TempDir()
+	user := filepath.Join(dir, "user.json")
+	if err := os.WriteFile(user, []byte(`{"permissions":{"allow":["Bash(ls:*)"],"deny":["Write(secret)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[string]string{
+		"":            `{"permissions":{"allow":["Bash(ls:*)"],"deny":["Write(secret)"]}}`,
+		"plan":        `{"permissions":{"allow":["Bash(ls:*)"],"deny":["Write(secret)"]}}`,
+		"acceptEdits": `{"permissions":{"allow":["Bash(ls:*)","Edit","Write"],"deny":["Write(secret)"]}}`,
+	} {
+		f := &Fdx{Host{Env: []string{"FDX_SETTINGS=" + user}}}
+		if _, err := f.env(&Session{Dir: dir, Mode: mode}); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "settings.json")); string(b) != want {
+			t.Errorf("%q: %s", mode, b)
+		}
+	}
+	if i, _ := Lookup("fdx"); i.CheckMode("dontAsk") == nil {
+		t.Error("dontAsk is accepted")
+	}
+}

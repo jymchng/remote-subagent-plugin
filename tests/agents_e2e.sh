@@ -73,6 +73,12 @@ done
 OUT=$(m a spawn local --with codex --name boss --allow-spawn 1 --cwd "$E/a/w" --wait 40 'CALL session_spawn {"prompt":"SAY I am the child","with":"onlybash","name":"kid","seconds":20}') || fail "boss: $OUT"
 has "$OUT" "I am the child" || fail "boss got no answer of its child: $OUT"
 m a ls --tree | grep -A1 ' boss' | grep -q kid || fail "kid is not under boss: $(m a ls --tree)"
+say "a repository: RSAP trusts the copy that it makes for onlybash, not the user's own"
+mkdir "$E/repo"; git -C "$E/repo" init -q -b main; echo x >"$E/repo/f"; git -C "$E/repo" add f
+git -C "$E/repo" -c user.name=t -c user.email=t@localhost commit -qm one
+OUT=$(m a spawn remote --machine b --with onlybash --repo "$E/repo" --name copy --wait 30 "SAY in the copy") && has "$OUT" "in the copy" || fail "onlybash with --repo: $OUT"
+RC=0; OUT=$(m a spawn local --with onlybash --cwd "$E/repo" --wait 0 "SAY no" 2>&1) || RC=$?
+[ $RC != 0 ] && has "$OUT" not_trusted || fail "onlybash in a repository that is not trusted: $OUT"
 RC=0; OUT=$(m a spawn local --with onlybash --allow-spawn 1 --wait 0 x 2>&1) || RC=$?; [ $RC != 0 ] && has "$OUT" not_supported || fail "onlybash with --allow-spawn: $OUT"
 
 say "Claude Code starts one by its type, and is told the answer"

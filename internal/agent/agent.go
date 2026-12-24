@@ -32,7 +32,7 @@ type Info struct {
 // Infos are the agents, in the order shown.
 var Infos = []Info{
 	{Name: "codex", Title: "Codex", Tool: mcpTool, Min: "0.180.0", Modes: []string{"plan", "auto"}},
-	{Name: "fdx", Title: "Fdx", Tool: mcpTool, Min: "4.0.121", Modes: []string{"plan", "auto", "acceptEdits", "default", "dontAsk"}},
+	{Name: "fdx", Title: "Fdx", Tool: mcpTool, Min: "4.0.121", Modes: []string{"plan", "auto", "acceptEdits", "default"}},
 	{Name: "onlybash", Title: "Onlybash", Tool: "send_message(to=\"<that address>\", message=\"...\")", Min: "0.8.137", Modes: []string{"plan", "auto", "acceptEdits", "default", "dontAsk"}},
 	{Name: "opencode", Title: "OpenCode", Tool: mcpTool, Min: "1.19.0", Below: "2.0.0", Modes: []string{"plan"}},
 }
