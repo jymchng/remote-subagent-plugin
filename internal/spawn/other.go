@@ -67,6 +67,7 @@ type otherAgents struct {
 	key     string // what an agent with one server for all sessions gives to RSAP's MCP server
 	byID    map[entity.ID]*other
 	version map[string]versionAt
+	made    map[string]bool // see Made
 }
 
 type versionAt struct {
@@ -217,6 +218,9 @@ func (s *Spawner) startOther(ctx context.Context, req Request) (o *other, discar
 	if s.cfg.AgentIntro != nil {
 		prompt = s.cfg.AgentIntro(req) + "\n\n" + prompt
 	}
+	if t, ok := d.(interface{ Trust(context.Context, string) }); ok && s.made(req.Cwd) {
+		t.Trust(ctx, req.Cwd)
+	}
 	if err := d.Start(ctx, &o.s, prompt); err != nil {
 		discard()
 		return nil, nil, otherErr(err, CodeSpawnFailed)
@@ -227,6 +231,28 @@ func (s *Spawner) startOther(ctx context.Context, req Request) (o *other, discar
 	}
 	o.want, o.wantBy = 1, time.Now().Add(otherStart)
 	return o, discard, nil
+}
+
+// Made tells that RSAP itself has just made these directories for a session, so an agent that asks whether its user
+// trusts them need not (P25-R6).
+func (s *Spawner) Made(dirs ...string) {
+	s.others.mu.Lock()
+	defer s.others.mu.Unlock()
+	if s.others.made == nil {
+		s.others.made = map[string]bool{}
+	}
+	for _, d := range dirs {
+		s.others.made[d] = true
+	}
+}
+
+// made forgets dir as well: the answer is for the session that dir was made for.
+func (s *Spawner) made(dir string) bool {
+	s.others.mu.Lock()
+	defer s.others.mu.Unlock()
+	ok := s.others.made[dir]
+	delete(s.others.made, dir)
+	return ok
 }
 
 // socketOf is where the session itself can be written to by programs that know its agent: only onlybash's sessions name

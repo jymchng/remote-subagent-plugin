@@ -7,6 +7,7 @@
 //	FAIL x          fails with x
 //	ASK             stops at a question for permission
 //	RUN cmd         runs cmd in a shell and answers RESULT with what it prints
+//	MODE            answers the permission mode that a client has set (fdx)
 //	HANG            stops the whole program, which answers nothing any more
 //	CALL tool json  calls a tool of the MCP server it was given and answers RESULT with what it returns
 package main
@@ -114,6 +115,7 @@ type conv struct {
 	stop  chan struct{}
 	mcp   []string
 	env   []string
+	mode  string                                               // fdx: as a client set it
 	tools func(name string, in json.RawMessage) (string, bool) // before mcp
 }
 
@@ -177,7 +179,7 @@ func (c *conv) set(f func(t *turn)) (open bool) {
 	return true
 }
 
-var order = regexp.MustCompile(`(?m)^(?:SLEEP (\d+) ?)?(SAY|FAIL|ASK|CALL|RUN|HANG)? ?(.*)$`)
+var order = regexp.MustCompile(`(?m)^(?:SLEEP (\d+) ?)?(SAY|FAIL|ASK|CALL|RUN|HANG|MODE)? ?(.*)$`)
 
 func (c *conv) run(text string, stop chan struct{}) {
 	for {
@@ -198,6 +200,10 @@ func (c *conv) run(text string, stop chan struct{}) {
 			switch m[2] {
 			case "SAY":
 				say = m[3]
+			case "MODE":
+				c.mu.Lock()
+				say = c.mode
+				c.mu.Unlock()
 			case "FAIL":
 				say, state = m[3], "failed"
 			case "RUN":
@@ -542,13 +548,17 @@ func fdxSession(args []string) {
 					ID      string `json:"request_id"`
 					Method  string
 					Payload struct {
-						Text, From, Name string
-						ReplyTo          string `json:"reply_to"`
+						Text, From, Name, Mode string
+						ReplyTo                string `json:"reply_to"`
 					}
 				}
 				must(json.Unmarshal(b, &q))
 				var out any = map[string]any{}
 				switch q.Method {
+				case "session.set_mode":
+					c.mu.Lock()
+					c.mode = q.Payload.Mode
+					c.mu.Unlock()
 				case "session.rename":
 					c.Name = q.Payload.Name
 				case "agent.send_message":
@@ -690,7 +700,17 @@ func onlybash(args []string) {
 		if r := onlybashAsk(onlybashSock(at(1)), map[string]any{"op": "interrupt"}); r["ok"] != true {
 			die("%v", r["error"])
 		}
+	case "trust": // 0.8.169: --hash HASH FOLDER
+		if at(2) != "sha256:f" {
+			die("onlybash trust: not trusted: the hash of these settings is sha256:f")
+		}
+		must(os.WriteFile(filepath.Join(home(), "trusted"), []byte(at(3)), 0o600))
 	case "--bg":
+		if cwd, _ := os.Getwd(); exec.Command("git", "-C", cwd, "rev-parse").Run() == nil {
+			if b, _ := os.ReadFile(filepath.Join(home(), "trusted")); string(b) != cwd {
+				die("onlybash: not started: you have not trusted %q, and there is no terminal to ask on", cwd)
+			}
+		}
 		c := &conv{ID: "ses_" + id(), Name: flagOf(args, "--name")}
 		c.Cwd, _ = os.Getwd()
 		c.save()

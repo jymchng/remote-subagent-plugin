@@ -5,6 +5,19 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.13.1] - 2026-12-24
+
+### Fixed
+- `--mode` had no effect on sessions of fdx: they asked before every change and command, and `plan` did not hold them back. `plan`, `auto`,
+  `acceptEdits` and `default` now do what they say, also after a stop and a resume. `dontAsk` is refused, because fdx cannot do it without a terminal.
+- A session of onlybash that needs a permission during a turn that a message started showed as working forever, because onlybash shows the request
+  nowhere. `rsap result`, `rsap peek` and the notice to the parent now say that it waits, and what to do.
+- `--repo` failed with onlybash 0.8.169, which asks whether you trust a repository. RSAP answers that for the copies it makes itself. For your own
+  repositories the error now says what to run.
+- Sessions of other agents tried to answer a message sent from a shell with `session_send` or `send_message`, which cannot reach a shell, and
+  reported a failure. The message now says so.
+- `rsap send` prints why a message could not be delivered. The guide now says that a session of fdx takes no message while a terminal shows it.
+
 ## [2.13.0] - 2026-12-23
 
 ### Added
