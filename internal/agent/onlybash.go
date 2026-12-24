@@ -6,8 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -47,6 +51,9 @@ func (o *Onlybash) Start(ctx context.Context, s *Session, prompt string) error {
 		ID string `json:"session_id"`
 	}
 	if err := o.json(ctx, s.Cwd, &r, append(args, prompt)...); err != nil {
+		if m := notTrustedRe.FindStringSubmatch(err.Error()); m != nil { // it names the repository, also for a worktree
+			return errf("not_trusted", "onlybash asks once whether you trust %s: run `onlybash trust` in it, on this machine", m[1])
+		}
 		return err
 	}
 	if r.ID == "" {
@@ -147,14 +154,81 @@ func (o *Onlybash) Status(ctx context.Context, s *Session) (st Status, err error
 		return st, err
 	}
 	st.Busy = true
-	ts, err := o.tasks(ctx, s, "--state", "WAITING_FOR_APPROVAL")
-	if len(ts) > 0 {
-		st.Dialog = "permission prompt or question"
+	ts, err := o.tasks(ctx, s)
+	var running []string
+	for _, t := range ts {
+		switch t.State {
+		case "WAITING_FOR_APPROVAL":
+			st.Dialog = "permission prompt or question"
+			return st, nil
+		case "RUNNING":
+			running = append(running, t.ID)
+		}
+	}
+	if len(running) > 0 && o.queued(ctx, running) {
+		st.Dialog = "permission request that onlybash does not show: press Esc in its terminal and ask again there"
 	}
 	return st, err
 }
 
+// queued reports whether one of the tasks waits for an approval in onlybash's queue. A turn that a message started asks
+// there, stays RUNNING, and no terminal shows it (0.8.169); only the daemon's API lists it. Any failure means no.
+func (o *Onlybash) queued(ctx context.Context, tasks []string) bool {
+	out, err := o.run(ctx, "", nil, "status")
+	at, log := daemonURLRe.FindStringSubmatch(out), daemonLogRe.FindStringSubmatch(out)
+	if err != nil || at == nil || log == nil {
+		return false
+	}
+	key, err := os.ReadFile(filepath.Join(filepath.Dir(log[1]), "daemon", "control.key"))
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, at[1]+"/v1/approvals?state=pending", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(key)))
+	r, err := loopback.Do(req)
+	if err != nil {
+		return false
+	}
+	defer r.Body.Close()
+	var l struct {
+		Approvals []struct {
+			Task string `json:"task_id"`
+		} `json:"approvals"`
+	}
+	if r.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&l) != nil {
+		return false
+	}
+	for _, a := range l.Approvals {
+		if slices.Contains(tasks, a.Task) {
+			return true
+		}
+	}
+	return false
+}
+
+// loopback takes no proxy from the environment and follows no redirect: the request carries the daemon's key.
+var loopback = &http.Client{
+	Transport:     &http.Transport{DisableKeepAlives: true},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// Trust answers onlybash's question about a repository for a directory that RSAP itself has made, as for Claude Code
+// (P25-R6). Versions without the question refuse the command; if it is still open, Start says so.
+func (o *Onlybash) Trust(ctx context.Context, dir string) {
+	if _, err := o.run(ctx, "", nil, "trust", "--hash", "none", dir); err != nil {
+		if m := trustHashRe.FindStringSubmatch(err.Error()); m != nil {
+			_, _ = o.run(ctx, "", nil, "trust", "--hash", m[1], dir)
+		}
+	}
+}
+
 type onlybashTask struct {
+	ID      string          `json:"task_id"`
 	Session string          `json:"session_id"`
 	State   string          `json:"state"`
 	Error   string          `json:"error"`
@@ -266,4 +340,10 @@ func (o *Onlybash) up(ctx context.Context) (bool, error) {
 	return err == nil && daemonUpRe.MatchString(s), err
 }
 
-var daemonUpRe = lazyre.New(`(?m)^daemon:\s+running`)
+var (
+	daemonUpRe   = lazyre.New(`(?m)^daemon:\s+running`)
+	daemonURLRe  = lazyre.New(`(?m)^url:\s+(http://(?:127\.0\.0\.1|localhost|\[::1\]):\d+)/?\s*$`)
+	daemonLogRe  = lazyre.New(`(?m)^log:\s+(/.*\S)\s*$`)
+	notTrustedRe = lazyre.New(`you have not trusted "([^"]*)"`)
+	trustHashRe  = lazyre.New(`the hash of these settings is (\S+)`)
+)

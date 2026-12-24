@@ -100,6 +100,10 @@ Other findings:
   OpenCode does not tell which one the terminal shows.
 - R10: `--forward-settings` gives an SSH host the login files of the agents it has. Hosts registered before 2.13.0 get none until they are added
   again, because the option meant less then. A login that RSAP did not write, or that changed since, is left alone.
+- Since 2.13.1, after runs with a real model (fdx 4.0.146, onlybash 0.8.169): an fdx session gets its mode with `session.set_mode`, and what
+  `acceptEdits` and `auto` allow as rules, because fdx leaves these two modes to the attached terminal. fdx has one writer per session, so an open
+  terminal keeps messages out. onlybash queues the permission requests of a turn that a message started where only its API shows them; RSAP reads
+  that list and answers nothing.
 - Not built, on purpose: moving (see below) and OpenCode 2, which is not what npm installs.
 
 ## Work, in order
@@ -125,8 +129,8 @@ their own, not as the base.
 
 ## Not tested
 
-macOS; OpenCode V2; long queues; separate machines (two daemons on one machine were used); the finished build with a real model (the gateway had no
-quota left: a canned model answered instead).
+macOS; OpenCode V2; long queues; separate machines (two daemons on one machine were used); the finished build of Codex and OpenCode with a real model
+(the gateway had no quota left: a canned model answered instead).
 
 For Codex the gateway needed a shim that drops three optional fields (`text`, `prompt_cache_key`, `service_tier`).
 

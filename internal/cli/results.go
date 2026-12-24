@@ -184,8 +184,8 @@ func cmdSend(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintln(stdout, r.Result)
 	}
-	if r.Error != "" {
-		fmt.Fprintln(stderr, "rsap send:", r.Error)
+	if why := whyNotSent(r); why != "" {
+		fmt.Fprintln(stderr, "rsap send:", why)
 	}
 	if r.MsgID != "" {
 		fmt.Fprintln(stderr, "msg_id", r.MsgID)
@@ -201,6 +201,14 @@ func cmdSend(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitOK
 	}
 	return awaitAnswer(pos[0], r.MsgID, before.Turns, time.Now().Add(time.Duration(*wait*float64(time.Second))), stdout, stderr)
+}
+
+// whyNotSent is the reason to print with the result; the detail of a message that is on its way is of no use to anyone.
+func whyNotSent(r daemon.SendReply) string {
+	if r.Error == "" && r.Result != "delivered" && r.Result != "queued" {
+		return r.Detail
+	}
+	return r.Error
 }
 
 // unmarkedAfter: with delivery.interval at 0 a message carries no mark to find it by. Then the next turn that ends

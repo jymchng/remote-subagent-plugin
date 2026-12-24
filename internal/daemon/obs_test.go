@@ -159,7 +159,7 @@ func TestTraceAcrossTwoMachines(t *testing.T) {
 	}
 	if got := sess.next(t); !strings.Contains(got, "SECRET-BODY-4f2a9e") {
 		t.Fatalf("delivered line: %s", got)
-	} else if !strings.Contains(got, "SendMessage cannot reach it") { // else the session answers an address nobody listens at
+	} else if !strings.Contains(got, "can reach it") { // else the session answers an address nobody listens at
 		t.Fatalf("a message from a shell must say how to answer it: %s", got)
 	}
 

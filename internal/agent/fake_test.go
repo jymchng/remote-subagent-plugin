@@ -137,3 +137,27 @@ func TestFdxGetsItsMode(t *testing.T) {
 	}
 	is(2)
 }
+
+func TestFdxModesAsRules(t *testing.T) {
+	dir := t.TempDir()
+	user := filepath.Join(dir, "user.json")
+	if err := os.WriteFile(user, []byte(`{"permissions":{"allow":["Bash(ls:*)"],"deny":["Write(secret)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[string]string{
+		"":            `{"permissions":{"allow":["Bash(ls:*)"],"deny":["Write(secret)"]}}`,
+		"plan":        `{"permissions":{"allow":["Bash(ls:*)"],"deny":["Write(secret)"]}}`,
+		"acceptEdits": `{"permissions":{"allow":["Bash(ls:*)","Edit","Write"],"deny":["Write(secret)"]}}`,
+	} {
+		f := &Fdx{Host{Env: []string{"FDX_SETTINGS=" + user}}}
+		if _, err := f.env(&Session{Dir: dir, Mode: mode}); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "settings.json")); string(b) != want {
+			t.Errorf("%q: %s", mode, b)
+		}
+	}
+	if i, _ := Lookup("fdx"); i.CheckMode("dontAsk") == nil {
+		t.Error("dontAsk is accepted")
+	}
+}

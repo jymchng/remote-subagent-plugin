@@ -206,20 +206,29 @@ session that started them work as described here, between machines and on SSH ho
 | | Codex | fdx | onlybash | OpenCode |
 |---|---|---|---|---|
 | version | 0.180.0 or later | 4.0.121 or later | 0.8.137 or later | 1.19 or later, not 2 |
-| `--mode` (default: the one in its own settings) | `plan`, `auto` | `plan`, `auto`, `acceptEdits`, `default`, `dontAsk` | as fdx | `plan` |
+| `--mode` (default: the one in its own settings; fdx: `default`) | `plan`, `auto` | `plan`, `auto`, `acceptEdits`, `default` | `plan`, `auto`, `acceptEdits`, `default`, `dontAsk` | `plan` |
 | `--allow-spawn` | yes | yes | no | yes |
 | `--agent` | no | no | no | yes: its own agents |
-| a session you opened yourself can be sent messages | yes | yes | yes | if started with a port |
+| a session you opened yourself can be sent messages | yes | once its terminal is closed | yes | if started with a port |
 
 - `--model` takes the names that agent uses.
 - Sessions you opened yourself appear in `rsap ls` within about 20 seconds, as `fg`. A message shows in the open terminal and starts a turn there;
   RSAP does not stop them or pass on what is said in them.
   - Codex keeps a session on its background server for a while after you close the terminal. Until then it stays listed, and a message to it is
     answered out of sight, with the permissions it had.
+  - fdx lets only one program write to a session, and its terminal is that program until you close it. A message from another machine waits until
+    then; one from the same machine fails and says why. The same holds while you have a session open with `rsap attach`.
   - OpenCode can be reached only when it listens: start it with `opencode --port 0`. Its sessions appear after their first message. On a machine
     with other users also set `OPENCODE_SERVER_PASSWORD` for it, since anyone there can connect to the port; RSAP reads it from that process.
-- RSAP never answers a question for permission, and starts no session with approvals switched off. `rsap ls` and `rsap result` show that
+- RSAP never answers a question for permission, and starts no session with approvals switched off. `rsap result` and `rsap peek` show that
   a session waits; `rsap attach <address>` opens it in your terminal so that you can answer.
+  - fdx has no mode of its own for sessions without a terminal, so without `--mode` it asks before every change and command. `acceptEdits` allows
+    changes to files; `auto` also commands, web access and subagents. Commands that fdx calls destructive (`rm -r`) and your own `deny` and `ask`
+    rules still count.
+  - onlybash asks in a place that its terminal does not show when a *message* started the turn. `rsap result` says so: open the session with
+    `rsap attach`, press Esc and ask again there. `--mode auto` avoids most of these.
+- onlybash starts in a Git repository only when you have trusted it: run `onlybash trust` in it once. For the copies that `--repo` makes, RSAP
+  does that itself.
 - They get RSAP's tools from the MCP server `rsap mcp --all`, which RSAP adds for its own sessions only; your configuration
   files are not changed. It has `session_send` and `session_spawn` besides the tools below. Reading and `session_send` are
   allowed from the start, the rest is up to the agent's permission settings. onlybash uses its own `send_message`.

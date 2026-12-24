@@ -102,6 +102,14 @@ func (f *Fdx) on(ctx context.Context, s *Session, role string, fn func(k *fdxCon
 
 func (f *Fdx) Version(ctx context.Context) (string, error) { return f.version(ctx) }
 
+// fdxAllow is what the modes mean as rules. An fdx session asks in every mode but plan, and it is the attached terminal that answers
+// for the mode: without one nobody would. The session itself follows rules, after the user's own that deny or ask, and still asks
+// before a destructive command. dontAsk cannot be said with them.
+var fdxAllow = map[string][]string{
+	"acceptEdits": {"Edit", "Write"},
+	"auto":        {"Edit", "Write", "Bash", "Read", "WebFetch", "WebSearch", "Agent", "Task", "mcp__rsap__*"},
+}
+
 // env adds RSAP's MCP server through a settings file of the session, on top of the one the user names, if any.
 func (f *Fdx) env(s *Session) ([]string, error) {
 	set := map[string]any{}
@@ -110,6 +118,14 @@ func (f *Fdx) env(s *Session) ([]string, error) {
 			_ = json.Unmarshal(b, &set)
 		}
 	}
+	perm, _ := set["permissions"].(map[string]any)
+	if perm == nil {
+		perm = map[string]any{}
+	}
+	allow, _ := perm["allow"].([]any)
+	for _, r := range fdxAllow[s.Mode] {
+		allow = append(allow, r)
+	}
 	if len(f.MCP) > 0 {
 		servers, _ := set["mcpServers"].(map[string]any)
 		if servers == nil {
@@ -117,16 +133,14 @@ func (f *Fdx) env(s *Session) ([]string, error) {
 		}
 		servers["rsap"] = map[string]any{"command": f.MCP[0], "args": f.MCP[1:],
 			"env": map[string]string{"RSAP_AGENT_KEY": s.Key, "RSAP_HOME": getenv(f.Env, "RSAP_HOME")}}
-		perm, _ := set["permissions"].(map[string]any)
-		if perm == nil {
-			perm = map[string]any{}
-		}
-		allow, _ := perm["allow"].([]any)
 		for _, t := range QuietTools {
 			allow = append(allow, "mcp__rsap__"+t)
 		}
+		set["mcpServers"] = servers
+	}
+	if len(allow) > 0 {
 		perm["allow"] = allow
-		set["mcpServers"], set["permissions"] = servers, perm
+		set["permissions"] = perm
 	}
 	path := filepath.Join(s.Dir, "settings.json")
 	b, err := json.Marshal(set)

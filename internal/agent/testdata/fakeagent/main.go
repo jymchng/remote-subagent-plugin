@@ -700,7 +700,17 @@ func onlybash(args []string) {
 		if r := onlybashAsk(onlybashSock(at(1)), map[string]any{"op": "interrupt"}); r["ok"] != true {
 			die("%v", r["error"])
 		}
+	case "trust": // 0.8.169: --hash HASH FOLDER
+		if at(2) != "sha256:f" {
+			die("onlybash trust: not trusted: the hash of these settings is sha256:f")
+		}
+		must(os.WriteFile(filepath.Join(home(), "trusted"), []byte(at(3)), 0o600))
 	case "--bg":
+		if cwd, _ := os.Getwd(); exec.Command("git", "-C", cwd, "rev-parse").Run() == nil {
+			if b, _ := os.ReadFile(filepath.Join(home(), "trusted")); string(b) != cwd {
+				die("onlybash: not started: you have not trusted %q, and there is no terminal to ask on", cwd)
+			}
+		}
 		c := &conv{ID: "ses_" + id(), Name: flagOf(args, "--name")}
 		c.Cwd, _ = os.Getwd()
 		c.save()

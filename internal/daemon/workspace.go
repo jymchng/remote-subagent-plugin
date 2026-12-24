@@ -326,6 +326,9 @@ func (d *Daemon) trustNew(dirs ...string) error {
 			return &codedErr{string(spawn.CodeNotTrusted), err.Error()}
 		}
 	}
+	if d.Spawner != nil {
+		d.Spawner.Made(dirs...)
+	}
 	return nil
 }
 
