@@ -75,7 +75,7 @@ has "$OUT" "I am the child" || fail "boss got no answer of its child: $OUT"
 m a ls --tree | grep -A1 ' boss' | grep -q kid || fail "kid is not under boss: $(m a ls --tree)"
 say "a repository: RSAP trusts the copy that it makes for onlybash, not the user's own"
 mkdir "$E/repo"; git -C "$E/repo" init -q -b main; echo x >"$E/repo/f"; git -C "$E/repo" add f
-git -C "$E/repo" -c user.name=t -c user.email=t@users.noreply.github.com commit -qm one
+git -C "$E/repo" -c user.name=t -c user.email=t@localhost commit -qm one
 OUT=$(m a spawn remote --machine b --with onlybash --repo "$E/repo" --name copy --wait 30 "SAY in the copy") && has "$OUT" "in the copy" || fail "onlybash with --repo: $OUT"
 RC=0; OUT=$(m a spawn local --with onlybash --cwd "$E/repo" --wait 0 "SAY no" 2>&1) || RC=$?
 [ $RC != 0 ] && has "$OUT" not_trusted || fail "onlybash in a repository that is not trusted: $OUT"
