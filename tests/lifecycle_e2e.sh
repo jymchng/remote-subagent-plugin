@@ -59,7 +59,10 @@ home, end = sys.argv[1], time.time() + 20
 while time.time() < end:
     try:
         if any(r.get("end") == "idle 2s" for r in json.load(open(home + "/policies.json"))["sessions"].values()):
-            os.kill(int(open(home + "/rsapd.pid").read().split()[0]), signal.SIGKILL)
+            pid = int(open(home + "/rsapd.pid").read().split()[0])
+            os.kill(pid, signal.SIGKILL)
+            while os.path.exists(f"/proc/{pid}") and time.time() < end + 10:  # until then `rsap up` says that it runs
+                time.sleep(0.01)
             sys.exit(0)
     except (OSError, ValueError):
         pass
