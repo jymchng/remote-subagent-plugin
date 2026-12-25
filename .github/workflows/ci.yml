@@ -49,22 +49,36 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
-  # Statement coverage of the whole module, counted across packages: the daemon's tests also cover the mesh code
-  # they run.
+  # Statement coverage of the whole module (PRD-38), counted across packages and processes: the daemon's tests also
+  # cover the mesh code they run, and so do the real rsap processes that tests and end-to-end scripts start.
+  # COVERAGE_MIN is the gate: 0 only reports. It becomes 80 when the total is above that (Wave 9).
   coverage:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COVERAGE_MIN: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - name: test with coverage
-        run: go test -count=1 -covermode=atomic -coverpkg=./cmd/...,./internal/...,./tools/... -coverprofile=cover.out ./cmd/... ./internal/... ./tools/...
-      - name: coverage per package
+      - name: tests and end-to-end scripts with coverage
+        run: bash tools/coverage.sh
+      - name: report
+        if: always()
+        run: cat coverage-out/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: gate self-test (a threshold one point above the total must fail)
         run: |
-          # a block appears once per test binary: count it as covered when any of them ran it
-          awk 'NR>1 {n[$1]=$2; if ($3>0) c[$1]=1} END {for (b in n) {p=b; sub(/\/[^\/]*$/,"",p); t[p]+=n[b]; T+=n[b]; if (c[b]) {u[p]+=n[b]; U+=n[b]}} for (p in t) printf "%6.1f%% %6d %s\n",100*u[p]/t[p],t[p]-u[p],p; printf "%6.1f%% %6d TOTAL\n",100*U/T,T-U}' cover.out | sort -n | tee -a "$GITHUB_STEP_SUMMARY"
-          go tool cover -func=cover.out | awk '$3=="0.0%"' | head -400
+          total=$(sed -n 's/^\*\*\([0-9.]*\)%\*\* everything.*/\1/p' coverage-out/report.md)
+          above=$(awk -v t="$total" 'BEGIN { print t + 1 }')
+          if COVERAGE_MIN=$above bash tools/coverage.sh --report coverage-out >/dev/null; then
+            echo "the gate passed a total of $total% with a threshold of $above%: it is broken" >&2
+            exit 1
+          fi
+          echo "self-test OK: a threshold of $above% fails a total of $total%"
+      - name: code that nothing ran, by function
+        if: always()
+        run: go tool cover -func=coverage-out/all.txt | awk '$NF=="0.0%"'
 
   # P19-R8: correctness must not depend on parallelism. The perf-owned packages run once more
   # with one P (the full suite above runs with every core).
