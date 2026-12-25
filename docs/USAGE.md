@@ -37,7 +37,7 @@ The new session does not see your conversation, so put everything it needs into 
 | `--worktree <base>` | give the session a Git worktree and branch of its own, made from `<base>` (`HEAD`, `main`, a commit) of the repository at `--cwd` |
 | `--repo <dir>` | give the session a copy of your Git repository, with your uncommitted changes, on whichever machine it runs; `.` is the directory you are in. See [Your repository on another machine](#your-repository-on-another-machine) |
 | `--count <n>` | start `n` sessions with the same task. See [Several sessions at once, and groups](#several-sessions-at-once-and-groups) |
-| `--each "<a>\|<b>\|<c>"`, `--each-file <file>` | start one session per item, or per line of a file of yours, with `{item}` and `{index}` in the task replaced |
+| `--each <a>\|<b>\|<c>`, `--each-file <file>` | start one session per item (in quotes), or per line of a file of yours, with `{item}` and `{index}` in the task replaced |
 | `--group <name>` | put what is started in this group |
 | `--repo-untracked <true\|false>` | with `--repo`: send untracked files too, except those Git ignores. On the command line it takes no value |
 
@@ -49,7 +49,7 @@ Only for a remote session:
 | `--min-ram <size>`, `--min-disk <size>` | with `auto`: at least this much free, such as `16g` |
 | `--tag <tag>` | with `auto`: only machines with this tag (`machine.tags` in their settings) |
 | `--exclude <machine>` | with `auto`: not this one |
-| `--spread machine` | with `auto` and several sessions: no machine gets a second one before every other that can take one has one |
+| `--spread <machine>` | the word `machine`, with `auto` and several sessions: no machine gets a second one before every other that can take one has one |
 
 Some prompts of an Agent call start nothing: `/machines` lists the machines, `/list` the sessions, `@<alias> /kill` stops a
 session, `@<alias> /peek` says what it is doing, and `@<alias> /result` and `/wait` read answers (next section).

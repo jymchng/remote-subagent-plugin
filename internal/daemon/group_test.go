@@ -15,6 +15,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/config"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
+	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 )
 
@@ -486,4 +487,46 @@ func errCodeOf(err error) string {
 		return ""
 	}
 	return errCode(err)
+}
+
+// P30 acceptance: a message to a group is seen by each member once. Those of other machines count too: a line without an ID
+// of its own must keep, on the machine it is delivered on, the ID that its sender asks about.
+func TestGroupMessageIsSeenByEachMemberOnce(t *testing.T) {
+	t.Setenv("FAKE_LISTEN", "1")
+	a, b := twoDaemons(t)
+	a.Router.SetPacing(router.Pacing{Interval: 50 * time.Millisecond})
+	b.Router.SetPacing(router.Pacing{Interval: 50 * time.Millisecond})
+	until(t, long, "alpha knows beta", func() bool { _, ok := a.invFor("beta"); return ok })
+	res, err := a.fanOut(context.Background(), hook.SpawnRequest{Kind: hook.KindRemote, Machine: "auto", Alias: "g", Task: "go", Wait: long, Fan: hook.Fan{Count: 4, Spread: hook.SpreadMachine}})
+	if err != nil || res.Started() != 4 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	s := a.send(context.Background(), "@group:g", "to-all-of-you")
+	if s.Result != "queued" && s.Result != "delivered" && s.Result != "accepted" {
+		t.Fatalf("%+v", s)
+	}
+	seen := 0
+	until(t, long, "all have seen it", func() bool {
+		seen = 0
+		m := a.msgOp(context.Background(), s.MsgID, "", 0)
+		for _, x := range m.Messages {
+			if x.State == MsgSeen {
+				seen++
+			}
+		}
+		return len(m.Messages) == 4 && seen == 4
+	})
+	for _, it := range res.Items {
+		d := map[string]*Daemon{"alpha": a, "beta": b}[it.Res.Machine]
+		e, _ := d.Registry.Get(it.Res.ID)
+		n := 0
+		for _, l := range strings.Split(transcriptOf(d, e.SessionID), "\n") {
+			if strings.Contains(l, `"type":"user"`) {
+				n += strings.Count(l, "to-all-of-you")
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s on %s has it %d times", it.Alias, it.Res.Machine, n)
+		}
+	}
 }

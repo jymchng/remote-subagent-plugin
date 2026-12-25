@@ -197,7 +197,7 @@ func (d *Daemon) buildMesh() error {
 func (d *Daemon) deliverLocal(ctx context.Context, to entity.ID, line []byte, env mesh.DeliverEnv) (string, string) {
 	t0 := time.Now()
 	// Not cancelled when the link drops: the origin sends the line again, and that joins this one.
-	out := d.Router.HandleEnv(context.WithoutCancel(ctx), string(to), line, router.Envelope{Hops: env.Hops, Sender: env.From})
+	out := d.Router.HandleEnv(context.WithoutCancel(ctx), string(to), line, router.Envelope{Hops: env.Hops, Sender: env.From, MsgID: env.MsgID})
 	d.routerLatency.Since(t0)
 	d.talkers.add(string(env.From))
 	d.talkers.add(string(to))
@@ -224,7 +224,7 @@ func (d *Daemon) deliverLocalMany(ctx context.Context, to entity.ID, lines []mes
 	var wg sync.WaitGroup
 	wg.Add(len(lines))
 	for i, l := range lines {
-		d.Router.SubmitFunc(ctx, string(to), l.Line, router.Envelope{Hops: l.Env.Hops, Sender: l.Env.From, Group: group}, func(r router.Result) {
+		d.Router.SubmitFunc(ctx, string(to), l.Line, router.Envelope{Hops: l.Env.Hops, Sender: l.Env.From, MsgID: l.Env.MsgID, Group: group}, func(r router.Result) {
 			out[i] = mesh.DeliverResult{Result: string(r.Result), Detail: r.Detail}
 			if code, detail, yes := d.refused(string(to), string(r.Result)); yes {
 				out[i] = mesh.DeliverResult{Result: mesh.ResultUnknownDestination, Detail: code + ": " + detail}

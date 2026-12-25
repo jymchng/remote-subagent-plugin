@@ -102,6 +102,7 @@ type Envelope struct {
 	Local   entity.ID
 	Hops    int    // router hops already crossed
 	TraceID string // rsap_trace_id; generated when empty
+	MsgID   string // the ID the message has on the machine it comes from, for a line that carries none
 	// Sender, when set, names the sending entity directly (a line that came from another
 	// machine: the mesh has already checked that the link's machine owns it). The router then
 	// looks the sender up by ID and does not guess it from the line's `from` path, which is a
@@ -450,7 +451,9 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 		r.reject(done, base, Malformed, err.Error())
 		return
 	}
-	base.MsgID = sc.MsgID()
+	if base.MsgID = sc.MsgID(); base.MsgID == "" {
+		base.MsgID = env.MsgID
+	}
 	if base.MsgID == "" {
 		// P08-R12: the line is not edited to add one (its bytes stay Claude's); the id is
 		// for the result and for W2 dedup only.

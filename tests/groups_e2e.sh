@@ -60,9 +60,9 @@ await "b knows the members" "r-1 r-2 r-3 r-4" members b review
 
 say "a message to the group is seen by each member once, and not by the member that sends it"
 await "the socket of the group on b" yes sh -c "[ -S '$E/b/.rsap/peers/@group:review.sock' ] && echo yes"
-OUT=$(m b send @group:review "to-all-of-you" 2>&1) || fail "send: $OUT"
+OUT=$(m a send @group:review "to-all-of-you" 2>&1) || fail "send: $OUT"
 ID=$(echo "$OUT" | awk '$1=="msg_id" {print $2}')
-seen() { m b msg "$ID" --json | python3 -c 'import json,sys
+seen() { m a msg "$ID" --json | python3 -c 'import json,sys
 print(sum(1 for x in json.load(sys.stdin)["messages"] if x["state"]=="seen"))'; }
 await "seen by" 4 seen
 N=0; for w in a b c; do N=$((N + $(count $w to-all-of-you))); done; [ "$N" = 4 ] || fail "it arrived $N times"

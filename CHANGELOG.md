@@ -17,6 +17,9 @@ All notable changes to RSAP are recorded here. Format:
 ### Changed
 - A broadcast (`@all`, `@machine:<name>`) whose messages were all queued says `queued` and no longer `partial`, and one that reached only some says which it missed and why.
 
+### Fixed
+- `rsap msg` never said `seen` for a message from `rsap send`, or any other without an ID of its own, to a session of another machine. The other machine had given it a new ID.
+
 ## [2.15.0] - 2026-12-25
 
 ### Added
