@@ -334,38 +334,36 @@ func TestSlowReader(t *testing.T) {
 
 func TestLogErrors(t *testing.T) {
 	a, b := twoDaemons(t)
-	farSession(t, a, b, "far")
+	e := farSession(t, a, b, "far")
 	was := wsStall
 	wsStall = 0
 	defer func() { wsStall = was }()
-	answer := func(code string) func(context.Context, string, string, []byte) (string, []byte, error) {
-		return func(context.Context, string, string, []byte) (string, []byte, error) {
+	// One client whose answers change: a reader that has ended still tells the owner so in the background.
+	type answer func() (string, []byte, error)
+	var say atomic.Pointer[answer]
+	a.RPCClient = rpc.NewClient(func(context.Context, string, string, []byte) (string, []byte, error) { return (*say.Load())() })
+	now := func(f answer) { say.Store(&f) }
+	for code, want := range map[string]string{"unsupported": "unsupported", "unknown_kind": "unsupported", "unknown_session": "unknown_session", "internal": "internal"} {
+		now(func() (string, []byte, error) {
 			b, _ := json.Marshal(meshproto.ErrorBody{Code: code, Message: "m"})
 			return meshproto.KindError, b, nil
-		}
-	}
-	for code, want := range map[string]string{"unsupported": "unsupported", "unknown_kind": "unsupported", "unknown_session": "unknown_session", "internal": "internal"} {
-		a.RPCClient = rpc.NewClient(answer(code))
+		})
 		oe := readFrom(t, a, "far", meshproto.LogRequest{N: 1}).finish(t)
 		if oe.Code != want || want == "unsupported" && !strings.Contains(oe.Error, "upgrade it") {
 			t.Errorf("%s: %+v", code, oe)
 		}
 	}
-	a.RPCClient = rpc.NewClient(func(context.Context, string, string, []byte) (string, []byte, error) {
-		return "", nil, errors.New("down")
-	})
+	now(func() (string, []byte, error) { return "", nil, errors.New("down") })
 	if oe := readFrom(t, a, "far", meshproto.LogRequest{N: 1}).finish(t); oe.Code == "" {
 		t.Error("a machine that is gone")
 	}
-	a.RPCClient = rpc.NewClient(func(context.Context, string, string, []byte) (string, []byte, error) {
-		return meshproto.KindReply, []byte("{}"), nil
-	})
+	now(func() (string, []byte, error) { return meshproto.KindReply, []byte("{}"), nil })
 	if oe := readFrom(t, a, "far", meshproto.LogRequest{N: 1}).finish(t); oe.Code != "internal" {
 		t.Errorf("%+v", oe)
 	}
-	a.RPCClient = nil
-	if oe := readFrom(t, a, "far", meshproto.LogRequest{N: 1}).finish(t); oe.Code != "not_in_mesh" {
-		t.Errorf("%+v", oe)
+	alone := &Daemon{cfg: Config{Machine: "alone"}}
+	if _, err := alone.logOnce(context.Background(), e.Machine, e.ID, meshproto.LogRequest{N: 1}); errCode(err) != "not_in_mesh" {
+		t.Errorf("%v", err)
 	}
 }
 
@@ -397,8 +395,8 @@ func TestAttachElsewhere(t *testing.T) {
 func TestStuck(t *testing.T) {
 	t.Setenv("FAKE_TURN_DELAY_MS", "600000") // it never finishes its turn
 	was := stuckEvery
-	stuckEvery = time.Hour // only this test looks
-	defer func() { stuckEvery = was }()
+	stuckEvery = time.Hour                 // only this test looks
+	t.Cleanup(func() { stuckEvery = was }) // after the daemon's own clean-up, which ends its loop
 	r := policyRig(t)
 	d := r.d
 	var awake atomic.Int64
