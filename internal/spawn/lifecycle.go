@@ -548,6 +548,9 @@ func (s *Spawner) Reconcile(ctx context.Context) (Report, error) {
 	// Entities of ours that claude no longer lists. Only judged when `claude agents` answered.
 	if aerr == nil {
 		for _, e := range s.reg.Snapshot().All() {
+			if _, group := e.GroupBody(); group {
+				continue // the registry tidies those (registry.SweepGroups)
+			}
 			if e.Machine == s.cfg.Machine && e.MovedTo() != "" && time.Since(time.UnixMilli(e.UpdatedAt)) > movedTTL {
 				_ = s.reg.Remove(e.ID)
 				continue

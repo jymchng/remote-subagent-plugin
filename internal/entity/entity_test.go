@@ -55,3 +55,15 @@ func TestStripLabel(t *testing.T) {
 		t.Fatal("DisplayName")
 	}
 }
+
+func TestGroupRecord(t *testing.T) {
+	e := GroupRecord("m1/00000001", "m1", "body")
+	if b, ok := e.GroupBody(); !ok || b != "body" || e.MovedTo() == "" {
+		t.Errorf("%+v", e)
+	}
+	for _, x := range []Entity{{Name: "x"}, {ID: "m1/00000001"}, {Name: e.Name, SessionID: "s"}, {Name: e.Name, Label: LabelLocal}, Entity{ID: "m1/00000002"}.Moved("m2/00000001")} {
+		if _, ok := x.GroupBody(); ok {
+			t.Errorf("%+v is taken for a group record", x)
+		}
+	}
+}

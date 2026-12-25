@@ -123,6 +123,7 @@ type Registry struct {
 	snap    atomic.Pointer[Snapshot]
 	digestC atomic.Pointer[digestCache] // see digests
 
+	groupMu  sync.Mutex // serialises changes to this machine's group records; taken before mu
 	mu       sync.Mutex // serialises writers only
 	machine  string
 	version  uint64

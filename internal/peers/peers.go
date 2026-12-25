@@ -27,7 +27,7 @@ import (
 // line is only valid until Handle returns: it may point into the connection's read buffer,
 // so a handler that keeps it must copy it.
 //
-// dest is "m1/aaaaaaaa" for an entity socket, "@all" or "@machine:<name>" for a
+// dest is "m1/aaaaaaaa" for an entity socket, "@all", "@machine:<name>" or "@group:<name>" for a
 // well-known fan-out socket and "@rsap" for the control socket. Alias symlinks lead to
 // the entity socket, so a line sent through "@builder.sock" arrives with the entity's ID
 // as dest: the kernel resolves the alias, which is the point of using symlinks. The
@@ -158,6 +158,11 @@ func aliasName(alias string) string {
 		return ""
 	}
 	return checkName("@" + alias + ".sock")
+}
+
+// GroupSocket is the path of the socket that stands for a group.
+func (p *Peers) GroupSocket(name string) string {
+	return filepath.Join(p.cfg.Dir, "@group:"+name+".sock")
 }
 
 func machineName(m string) string {
@@ -334,6 +339,12 @@ func (p *Peers) desire(snap *registry.Snapshot) desired {
 			continue
 		}
 		if m, _, ok := e.ID.Split(); !ok || m != e.Machine {
+			continue
+		}
+		if _, group := e.GroupBody(); group {
+			if g := registry.GroupName(e); g != "" {
+				d.socks[checkName("@group:"+g+".sock")] = "@group:" + g
+			}
 			continue
 		}
 		name := entityName(e.ID)
