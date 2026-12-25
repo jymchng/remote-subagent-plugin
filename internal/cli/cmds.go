@@ -96,6 +96,7 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	repo := fs.String("repo", "", "give the session a copy of this Git repository of yours, uncommitted changes included")
 	untracked := fs.Bool("repo-untracked", false, "with --repo: send untracked files too")
 	machine := fs.String("machine", "", "not allowed for local sessions")
+	policy := policyFlags(fs)
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -137,6 +138,7 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		"mode": *mode, "agent": *agent, "with": *with, "cwd": *cwd, "wait": *wait,
 		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": shellCaller(),
 	}
+	policy(req)
 	var r daemon.SpawnReply
 	if err := adminRPCTimeout(req, &r, time.Duration(*wait*float64(time.Second))+120*time.Second); err != nil {
 		if !running() {
@@ -259,12 +261,13 @@ func cmdStop(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(yes, "y", false, "same as --yes")
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	tree := fs.Bool("tree", false, "also stop every session below it")
+	keep := fs.Bool("keep-workdir", false, "never let `rsap gc` or session.gc_after delete its work dir")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return ExitUsage
 	}
-	if len(pos) != 1 {
-		fmt.Fprintln(stderr, "usage: rsap stop [--tree] <addr> [--yes] [--json]")
+	if len(pos) != 1 || *keep && *tree {
+		fmt.Fprintln(stderr, "usage: rsap stop [--tree | --keep-workdir] <addr> [--yes] [--json]")
 		return ExitUsage
 	}
 	addr := pos[0]
@@ -289,6 +292,14 @@ func cmdStop(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if r.Code != "" {
 		return report(r, exitForCode(r.Code))
 	}
+	if r.Result == "already_stopped" && *keep {
+		if err := adminRPCTimeout(map[string]any{"op": "stop", "to": addr, "keep": true}, &r, 60*time.Second); err != nil {
+			return notRunning("stop", stderr)
+		}
+		if r.Code != "" {
+			return report(r, exitForCode(r.Code))
+		}
+	}
 	if r.Result == "already_stopped" {
 		if !*asJSON {
 			fmt.Fprintf(stdout, "%s (%s) is already stopped\n", r.ID, r.Alias)
@@ -308,7 +319,7 @@ func cmdStop(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	var s daemon.StopReply
-	if err := adminRPCTimeout(map[string]any{"op": "stop", "to": addr}, &s, 60*time.Second); err != nil {
+	if err := adminRPCTimeout(map[string]any{"op": "stop", "to": addr, "keep": *keep}, &s, 60*time.Second); err != nil {
 		if !running() {
 			fmt.Fprintln(stderr, "rsap stop: daemon not running (start it with `rsap up`)")
 			return ExitNotRunning

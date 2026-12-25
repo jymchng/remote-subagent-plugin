@@ -118,11 +118,18 @@ func usage(w io.Writer) {
   tail [<addr>] [-n N] [--json]  watch messages and spawns as they happen
   spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--with AGENT]
               [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off]
-              [--worktree BASE | --repo DIR [--repo-untracked]] [--json] "<prompt>"|-
+              [--worktree BASE | --repo DIR [--repo-untracked]]
+              [--timeout D] [--idle-stop D] [--max-turns N] [--json] "<prompt>"|-
                    start a [LOCAL] background session on this machine (--with codex, fdx,
                    onlybash or opencode: of that coding agent)
   stop [--tree] <addr> [--yes] [--json]   stop a background session (asks on a terminal;
                    --tree: and every session below it)
+                   --keep-workdir: rsap gc never deletes its work dir
+  policy show <addr>             what stops a session by itself, and when
+  policy set <addr> [--timeout D] [--idle-stop D] [--max-turns N]   change it
+  gc [--dry-run] [--older-than 7d] [--json]
+                   remove what stopped sessions of this machine left: their entry and the
+                   work dir RSAP made. Work that is nowhere else is kept
   resume <addr> [message] [--json]   start a stopped background session again
   msg <msg_id> | --from <addr>   what became of a message (queued, written, seen, dropped)
   spool ls|stats [--json]        messages queued for other machines
@@ -200,6 +207,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdResume(rest, stdout, stderr)
 	case "tail":
 		return cmdTail(rest, stdout, stderr)
+	case "policy":
+		return cmdPolicy(rest, stdout, stderr)
+	case "gc":
+		return cmdGC(rest, stdout, stderr)
 	case "alias":
 		return cmdAlias(rest, stdout, stderr)
 	case "resolve":
@@ -576,7 +587,7 @@ func cmdLs(args []string, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 	var r daemon.ListReply
-	if err := adminRPC(map[string]any{"op": "ls"}, &r); err != nil {
+	if err := adminRPC(map[string]any{"op": "ls", "policies": true}, &r); err != nil {
 		fmt.Fprintln(stderr, "rsap ls: daemon not running (start it with `rsap up`)")
 		return ExitNotRunning
 	}
@@ -587,13 +598,13 @@ func cmdLs(args []string, stdout, stderr io.Writer) int {
 		return ExitOK
 	}
 	fmt.Fprintf(stdout, "%-20s %-24s %-3s %-8s %-8s %s\n", "ID", "ALIAS", "ROLE", "STATUS", "LABEL", "ADDRESS")
-	depth := map[string]int{}
+	depth, now := map[string]int{}, time.Now()
 	if *tree {
 		r.Entities, depth = treeOrder(r.Entities)
 	}
 	for _, e := range r.Entities {
 		e.ID = strings.Repeat("  ", depth[e.ID]) + e.ID
-		fmt.Fprintf(stdout, "%-20s %-24s %-3s %-8s %-8s %s\n", e.ID, e.Alias, e.Role, e.Status, e.Label, strings.TrimSpace(e.Address+"  "+e.With))
+		fmt.Fprintf(stdout, "%-20s %-24s %-3s %-8s %-8s %s\n", e.ID, e.Alias, e.Role, e.Status, e.Label, strings.TrimSpace(e.Address+"  "+e.With)+deadlines(e, now))
 	}
 	return ExitOK
 }

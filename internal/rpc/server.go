@@ -90,6 +90,8 @@ type ServerConfig struct {
 	WorkRoot string
 	// Trust makes a directory trusted for claude (REQUIREMENTS #14). nil = no-op.
 	Trust func(dir string) error
+	// Made is told of a default work dir that was just created, which rsap gc may delete again. nil = no-op.
+	Made func(dir string)
 	// Tracer records spawn_start and spawn_done for spawns served here (PRD-18). nil = none.
 	Tracer *obs.Tracer
 	// Admit places a session in its caller's spawn tree or refuses it (PRD-29). done must be called when the spawn is
@@ -201,7 +203,12 @@ func (s *Server) handleSpawn(ctx context.Context, body []byte) ([]byte, error) {
 		tree = t
 		defer func() { done(false) }()
 	}
+	var policy entity.Policy
+	if req.Policy != nil {
+		policy = *req.Policy
+	}
 	res, err := s.cfg.Spawner.Spawn(ctx, spawn.Request{
+		Policy: policy, OwnDir: req.Cwd == "",
 		Label: entity.LabelRemote, Alias: alias, Prompt: req.Prompt, Model: req.Model,
 		Mode: req.Mode, Agent: req.Agent, Cwd: cwd, Parent: req.Parent, Wait: wait, Tree: tree, Worktree: req.Worktree, With: req.With,
 	})
@@ -242,8 +249,12 @@ func (s *Server) workDir(alias, asked string) (string, error) {
 		return clean, nil
 	}
 	dir := filepath.Join(s.cfg.WorkRoot, alias)
+	_, had := os.Lstat(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", &CodedError{Code: CodeInternal, Msg: fmt.Sprintf("creating work dir: %v", err), Err: err}
+	}
+	if os.IsNotExist(had) && s.cfg.Made != nil {
+		s.cfg.Made(dir)
 	}
 	if s.cfg.Trust != nil {
 		if err := s.cfg.Trust(dir); err != nil {

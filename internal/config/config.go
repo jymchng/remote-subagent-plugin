@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 )
 
 // Kind is the type of a setting's value.
@@ -83,6 +85,10 @@ var Defs = []Def{
 	{Section: "spawn", Key: "max_depth", Kind: Int, Default: "3", Meaning: "how deep sessions may start sessions (1: only sessions you started yourself may)", check: positive},
 	{Section: "spawn", Key: "max_tree", Kind: Int, Default: "16", Meaning: "live sessions started by spawned sessions, per tree", check: positive},
 	{Section: "spawn", Key: "max_tree_total", Kind: Int, Default: "64", Meaning: "the same over a tree's life, ended sessions included", check: positive},
+	{Section: "session", Key: "default_timeout", Default: "0", Hot: true, Meaning: "stop new sessions this long after they were started, like spawn --timeout (0: never)", check: span},
+	{Section: "session", Key: "default_idle_stop", Default: "0", Hot: true, Meaning: "stop new sessions after this long without work, like spawn --idle-stop; a message wakes them (0: never)", check: span},
+	{Section: "session", Key: "max_running", Kind: Int, Default: "0", Hot: true, Meaning: "sessions started by RSAP that may run here at once: one more stops the one idle longest, or is refused (0: no limit)", check: notNegative},
+	{Section: "session", Key: "gc_after", Default: "0", Hot: true, Meaning: "once a day, run `rsap gc` for sessions stopped longer than this, such as 14d (0: never)", check: span},
 	{Section: "workspace", Key: "max_bytes", Kind: Int, Default: "536870912", Hot: true, Meaning: "largest hand-off, fetch, copy or move of files; both machines check", check: positive},
 	{Section: "workspace", Key: "cache_bytes", Kind: Int, Default: "2147483648", Hot: true, Meaning: "repository history kept from earlier hand-offs, so that the next one is small", check: positive},
 	{Section: "workspace", Key: "exclude", Kind: List, Default: ".env,*.pem,*.key,id_rsa*,id_dsa*,id_ecdsa*,id_ed25519*", Hot: true, Meaning: "file names (patterns) that never leave this machine in a hand-off, fetch, directory copy or move", check: patterns},
@@ -109,6 +115,22 @@ func positive(s string) error {
 		return errors.New("must be greater than 0")
 	}
 	return nil
+}
+
+func notNegative(s string) error {
+	if n, _ := strconv.ParseInt(s, 10, 64); n < 0 {
+		return errors.New("must be 0 or more")
+	}
+	return nil
+}
+
+// span is a length of time that may also be given in days and weeks.
+func span(s string) error {
+	d, err := entity.ParseSpan(s)
+	if err == nil && d > 0 && d < time.Second {
+		err = errors.New("must be at least 1s, or 0")
+	}
+	return err
 }
 
 func patterns(s string) error {
@@ -440,7 +462,10 @@ func (s *Settings) Int(name string) int64 {
 
 // Duration is the value of a setting checked to be a duration.
 func (s *Settings) Duration(name string) time.Duration {
-	d, _ := time.ParseDuration(s.Get(name).Text)
+	d, err := time.ParseDuration(s.Get(name).Text)
+	if err != nil {
+		d, _ = entity.ParseSpan(s.Get(name).Text)
+	}
 	return d
 }
 

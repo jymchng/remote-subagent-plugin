@@ -174,6 +174,8 @@ type SpawnRequest struct {
 	// With is the coding agent, "" for Claude Code (PRD-37). The caller asks only machines that list it in their inventory:
 	// an older rsap would start Claude Code instead.
 	With string `json:"with,omitempty"`
+	// Policy is what ends the session by itself (PRD-26). A machine that does not know it is not asked.
+	Policy *entity.Policy `json:"policy,omitempty"`
 }
 
 // SpawnResponse mirrors spawn.Result for a session on the receiver. Entity is the registered

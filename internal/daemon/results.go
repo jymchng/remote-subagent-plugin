@@ -15,10 +15,8 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
-	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
-	"github.com/jymchng/remote-subagent-plugin/internal/wire"
 )
 
 // Results of sessions (PRD-24): read a session's answer, wait for it, and tell the session that asked for the work.
@@ -254,6 +252,11 @@ func (n *notifier) add(id entity.ID, w watch) {
 // answers, which `rsap result` still has.
 func (n *notifier) stopped(id entity.ID) {
 	n.forget(id)
+	n.childless(id)
+}
+
+// childless drops what the session was to hear of those it started.
+func (n *notifier) childless(id entity.ID) {
 	n.mu.Lock()
 	var children []entity.ID
 	for c, w := range n.todo {
@@ -365,28 +368,7 @@ func (n *notifier) tell(ctx context.Context, id, parent entity.ID, r spawn.TurnR
 		}
 		text += " It said:\n" + body
 	}
-	line := messageLine(noticePrefix+wire.NewMsgID(), from, name, text)
-	for pause := time.Second; ; pause = min(2*pause, time.Minute) {
-		// It comes from the session itself, so the parent can answer it, and machines with an older rsap accept it.
-		sctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		res := n.d.Router.HandleEnv(sctx, string(parent), line, router.Envelope{As: id})
-		cancel()
-		var out struct {
-			Result router.Code `json:"result"`
-		}
-		_ = json.Unmarshal(res, &out)
-		switch out.Result {
-		case router.Delivered, router.Queued:
-			return true
-		case router.UnknownDestination:
-			n.d.log.Info("the session that asked for this work is gone", "id", id, "parent", parent)
-			return true
-		}
-		n.d.log.Warn("cannot tell the parent yet", "id", id, "parent", parent, "result", string(res))
-		if sleep(ctx, pause) != nil {
-			return false
-		}
-	}
+	return n.send(ctx, id, parent, name, from, text)
 }
 
 func noticeState(s string) string {
@@ -404,6 +386,9 @@ func noticeState(s string) string {
 // watchSpawn arranges for the parent of a new session to hear of its work. replied: the reply to the spawn already
 // carries the first answer. It reports whether there will be a message.
 func (d *Daemon) watchSpawn(id, parent entity.ID, how string, replied bool) bool {
+	if how == hook.NotifyOff {
+		d.life.quiet(id)
+	}
 	if parent == "" || how == hook.NotifyOff || replied && how != hook.NotifyEvery {
 		return false
 	}

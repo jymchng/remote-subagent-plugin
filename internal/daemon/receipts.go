@@ -194,7 +194,11 @@ func (d *Daemon) observeOutcome(sender entity.Entity, line []byte, r router.Resu
 	case router.Delivered:
 		d.receipts.set(r.MsgID, sender.ID, r.To, MsgWritten, "")
 	default:
-		d.dropped(r.MsgID, sender.ID, r.To, string(r.Result), r.Detail, line)
+		reason, detail := string(r.Result), r.Detail
+		if code, why, yes := d.refused(r.To, reason); yes {
+			reason, detail = code, why
+		}
+		d.dropped(r.MsgID, sender.ID, r.To, reason, detail, line)
 	}
 }
 
@@ -208,6 +212,17 @@ func (d *Daemon) meshOutcome(m spool.Message, result string) {
 	}
 	if result == mesh.ResultDelivered {
 		d.receipts.set(m.MsgID, m.From, string(m.Dest), MsgWritten, "")
+		return
+	}
+	if e, ok := d.Registry.Get(m.Dest); ok && result == mesh.ResultUnknownDestination && e.MovedTo() == "" && d.ctx != nil {
+		// Its machine answers the same for a session that is gone and for one that takes no more messages.
+		d.goRun(func() {
+			reason, detail := d.refusedThere(d.ctx, *e)
+			if reason == "" {
+				reason, detail = result, "the session no longer exists"
+			}
+			d.dropped(m.MsgID, m.From, string(m.Dest), reason, detail, m.Line)
+		})
 		return
 	}
 	detail := "the session no longer exists"
