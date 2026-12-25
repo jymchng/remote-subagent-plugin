@@ -48,7 +48,7 @@ func exitForCode(code string) int {
 		return ExitTimeout
 	case "not_found", "unknown_session":
 		return ExitNotFound
-	case "not_trusted", "depth_exceeded", "tree_budget", "foreground_session", "not_stoppable", "forbidden_role", "bad_path":
+	case "not_trusted", "depth_exceeded", "tree_budget", "foreground_session", "not_stoppable", "forbidden_role", "raw_off", "bad_path":
 		return ExitAuth
 	}
 	return ExitGeneric

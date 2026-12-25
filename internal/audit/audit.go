@@ -61,6 +61,7 @@ const (
 	OpCopy          = "copy"           // files were copied from or to a session's directory
 	OpMove          = "move"           // a session was moved to another machine
 	OpPolicy        = "policy"         // what ends a session by itself was changed (`rsap policy set`)
+	OpInspect       = "inspect"        // a session's transcript was read (`rsap peek`, `rsap log`), or one was attached to
 	OpGC            = "gc"             // what a stopped session left was removed, or kept (`rsap gc`)
 	OpSpoolPurge    = "spool_purge"    // an operator dropped queued messages (`rsap spool purge`)
 )

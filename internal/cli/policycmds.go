@@ -116,6 +116,9 @@ func deadlines(e daemon.Listed, now time.Time) string {
 	if e.Refuses != "" {
 		l = append(l, e.Refuses)
 	} else if e.Status != "stopped" && e.Status != "orphaned" {
+		if e.StuckFor != "" {
+			l = append(l, "stuck? nothing written for "+e.StuckFor)
+		}
 		if e.IdleStopAt != nil {
 			l = append(l, "idle stop "+in(*e.IdleStopAt, now))
 		} else if e.IdleStop != "" && e.IdleStop != "0" {

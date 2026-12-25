@@ -259,7 +259,7 @@ const CallerEnv = "RSAP_CALLER"
 
 // QuietTools are the tools of RSAP's MCP server that a session which RSAP started may use without asking: they read,
 // or answer a message. Starting and stopping sessions and fetching files is up to the agent's own permission settings.
-var QuietTools = []string{"mesh_machines", "mesh_sessions", "session_result", "session_wait", "session_peek", "message_status", "session_send"}
+var QuietTools = []string{"mesh_machines", "mesh_sessions", "session_result", "session_wait", "session_peek", "session_log", "message_status", "session_send"}
 
 // Intro comes before the first prompt of a session: what the session is, how messages reach it and how it answers.
 func Intro(name, machine, alias string, grant int) string {

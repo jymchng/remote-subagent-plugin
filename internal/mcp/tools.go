@@ -124,6 +124,11 @@ func (e Env) tools() []Tool {
 		{Name: "session_peek", Annotations: readOnly,
 			Description: "What a background session is doing now: time in the turn, last tool calls, last text.",
 			Schema:      schema("session", session), Run: run(e.peek)},
+		{Name: "session_log", Annotations: readOnly,
+			Description: "Transcript of a background session as text: messages, tool calls, results cut short.",
+			Schema: schema("session", session, `"records":{"type":"integer","minimum":1,"maximum":200,"description":"the last N, default 20"}`,
+				`"turn":{"type":"integer","minimum":1,"description":"one turn instead"}`),
+			Run: run(e.log)},
 		{Name: "session_stop", Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 			Description: "Stop a background session that you started. A message starts it again.",
 			Schema:      schema("session", session, `"force":{"type":"boolean","description":"also one you did not start; only when the user asked for it"}`),
@@ -326,6 +331,18 @@ func (e Env) peek(ctx context.Context, a bySession) (string, any, error) {
 		return "", nil, err
 	}
 	return daemon.PeekText(r), r, opError(r.OpError)
+}
+
+func (e Env) log(ctx context.Context, a struct {
+	bySession
+	Records int `json:"records"`
+	Turn    int `json:"turn"`
+}) (string, any, error) {
+	var r daemon.LogReply
+	if err := e.Ask(ctx, map[string]any{"op": "log_text", "to": a.Session, "n": a.Records, "turn": a.Turn}, &r, 2*time.Minute); err != nil {
+		return "", nil, err
+	}
+	return r.Text, nil, opError(r.OpError)
 }
 
 func (e Env) stop(ctx context.Context, a struct {

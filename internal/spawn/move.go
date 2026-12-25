@@ -160,8 +160,8 @@ func (s *Spawner) TranscriptDir(sessionID, cwd string) string {
 
 // Turns is the number of finished turns, and whether another one has begun.
 func (s *Spawner) Turns(sessionID string) (n int, open bool) {
-	tl := s.newTailer(sessionID)
-	return tl.poll().turns, tl.open
+	st, open, _ := s.tail(sessionID)
+	return st.turns, open
 }
 
 // CanStart says whether a session could be started here now.

@@ -47,6 +47,7 @@ type lifeRec struct {
 	Quiet bool   `json:"quiet,omitempty"` // --notify off
 	Dir   string `json:"dir,omitempty"`   // the directory that RSAP made for it (gc.go)
 	Keep  bool   `json:"keep,omitempty"`  // and that stays (rsap stop --keep-workdir)
+	Told  int    `json:"told,omitempty"`  // the turn of which its parent has heard that it seems stuck (stuck.go)
 
 	// End is why the session is being stopped, and Code the limit's code, from just before the stop until its parent has
 	// been told. After a crash in between, resume tells it.
@@ -794,6 +795,7 @@ type PolicyInfo struct {
 	Refuses     string     `json:"refuses,omitempty"` // the code with which messages to it are refused
 	Reason      string     `json:"reason,omitempty"`
 	KeepWorkdir bool       `json:"keep_workdir,omitempty"`
+	StuckFor    string     `json:"stuck_for,omitempty"`
 }
 
 // PolicyReply answers "policy".
@@ -806,6 +808,9 @@ func (l *life) info(e entity.Entity) PolicyInfo {
 	out := PolicyInfo{ID: string(e.ID), Alias: e.Alias, Status: string(e.Status)}
 	if err := l.refuse(e.ID); err != nil {
 		out.Refuses, out.Reason = errCode(err), err.Error()
+	}
+	if q := l.d.stuck.quiet(e.ID); q > 0 {
+		out.StuckFor = entity.Span(q.Round(time.Second))
 	}
 	at := func(ms int64) *time.Time { t := time.UnixMilli(ms).UTC(); return &t }
 	l.mu.Lock()
@@ -847,7 +852,9 @@ func (d *Daemon) servePolicy(ctx context.Context, q wsRequest) (r wsReply, err e
 			}
 		}
 		d.life.mu.Unlock()
+		ids = append(ids, d.stuck.ids()...)
 		slices.Sort(ids)
+		ids = slices.Compact(ids)
 		for _, id := range ids {
 			if e, ok := d.Registry.Get(id); ok {
 				r.Policies = append(r.Policies, d.life.info(*e))
@@ -994,6 +1001,7 @@ func (d *Daemon) listPolicies(ctx context.Context, all []Listed) {
 	for i := range all {
 		if p, ok := got[all[i].ID]; ok {
 			all[i].TimeoutAt, all[i].IdleStop, all[i].IdleStopAt, all[i].TurnsLeft, all[i].Refuses = p.TimeoutAt, p.IdleStop, p.IdleStopAt, p.TurnsLeft, p.Refuses
+			all[i].StuckFor = p.StuckFor
 		}
 	}
 }

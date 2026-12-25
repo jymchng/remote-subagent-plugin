@@ -25,6 +25,7 @@ var commandTree = map[string]struct {
 	"wait":            {flags: []string{"--any", "--timeout", "--json"}},
 	"spawn":           {subs: []string{"local", "remote"}, flags: []string{"--name", "--model", "--mode", "--agent", "--with", "--cwd", "--wait", "--machine", "--min-ram", "--min-disk", "--tag", "--exclude", "--allow-spawn", "--notify", "--worktree", "--repo", "--repo-untracked", "--timeout", "--idle-stop", "--max-turns", "--json"}},
 	"attach":          {flags: []string{"--json"}},
+	"log":             {flags: []string{"-n", "-f", "--follow", "--turn", "--raw"}},
 	"peek":            {flags: []string{"--json"}},
 	"fetch":           {flags: []string{"--into", "--branch", "--json"}},
 	"cp":              {flags: []string{"--json"}},

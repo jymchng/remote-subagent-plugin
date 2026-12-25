@@ -226,6 +226,7 @@ type Spawner struct {
 	slots  *fifoSem
 	agents *agentsCache
 	others otherAgents // sessions of other coding agents (other.go)
+	tails  tails       // transcript.go
 
 	// aliasMu serialises "reserve alias" and "swap the reservation for the real entity".
 	// The registry cannot rebind a reservation to a new ID atomically, and the real ID is
