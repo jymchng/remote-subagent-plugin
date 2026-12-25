@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
@@ -13,10 +12,6 @@ import (
 )
 
 // `rsap group` and the fan-out flags of `rsap spawn` (PRD-30).
-
-func isGroup(addr string) bool {
-	return strings.HasPrefix(addr, "@group:") || strings.HasPrefix(addr, "group:") || strings.Contains(addr, "/@group:")
-}
 
 // fanFlags adds the flags of a fan-out. into puts them in the request; n is how many sessions are asked for, as far as this
 // side knows.

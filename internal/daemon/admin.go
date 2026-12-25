@@ -17,6 +17,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/peers"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
@@ -461,13 +462,8 @@ func escapeBody(s string) string {
 // (PRD-03 P03-R7).
 func (d *Daemon) resolve(addr string) (string, bool) {
 	addr = strings.TrimPrefix(addr, "uds:")
-	if strings.HasPrefix(addr, "/") { // a peer socket path
-		b := strings.TrimSuffix(filepath.Base(addr), ".sock")
-		if strings.HasPrefix(b, "@") {
-			addr = b
-		} else if i := strings.LastIndex(b, "-"); i > 0 {
-			addr = b[:i] + "/" + b[i+1:]
-		}
+	if isPath(addr) {
+		addr = peers.Destination(filepath.Base(addr))
 	}
 	addr = strings.TrimPrefix(addr, "[REMOTE]")
 	addr = strings.TrimPrefix(addr, "[LOCAL]")

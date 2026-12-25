@@ -3,7 +3,9 @@ package hook
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -83,13 +85,13 @@ func TestFanOutCall(t *testing.T) {
 	}
 	ok := SpawnResult{Machine: "box", Alias: "r-1", ID: "box/00000001", Peer: "/p/1.sock", Model: "m", FirstReply: strings.Repeat("a", maxFanReply+1), Note: "careful"}
 	busy := SpawnResult{Machine: "box", Alias: "r-2", ID: "box/00000002", Peer: "/p/2.sock", WillTell: true, Branch: "rsap/r-2", Cwd: "/w/2"}
-	res = FanResult{Group: "r", Peer: "/p/@group:r.sock", Items: []FanItem{{Alias: "r-1", Item: strings.Repeat("long ", 20), Res: ok}, {Alias: "r-2", Res: busy},
+	res = FanResult{Group: "r", Peer: "/p/group:r.sock", Items: []FanItem{{Alias: "r-1", Item: strings.Repeat("long ", 20), Res: ok}, {Alias: "r-2", Res: busy},
 		{Alias: "r-3", Machine: "far", Err: codeErr("claude_missing")}}}
 	text := call("--name r --timeout 1h --each-file items\ndo {item}")
 	if got.Fan.EachFile != "/work/items" || got.Alias != "r" || got.Policy.Timeout == 0 || got.Parent != callerID {
 		t.Errorf("request %+v", got)
 	}
-	for _, want := range []string{Notice, "Started 2 of 3 sessions, in the group r; the others failed", "uds:/p/@group:r.sock", "/wait @group:r",
+	for _, want := range []string{Notice, "Started 2 of 3 sessions, in the group r; the others failed", "uds:/p/group:r.sock", "/wait @group:r",
 		"1. r-1 {long long", "...} on machine box: id box/00000001, address uds:/p/1.sock, model m", "note: careful", "[cut: the prompt `@r-1 /result`",
 		"2. r-2 on machine box", "branch rsap/r-2, in its own worktree /w/2", "3. r-3 on far: NOT STARTED [claude_missing] claude is not installed", "(1 still working. The answer of each"} {
 		if !strings.Contains(text, want) {
@@ -110,9 +112,9 @@ func TestFanOutCall(t *testing.T) {
 		t.Errorf("reply:\n%s", text)
 	}
 	// one session with a group is a plain spawn
-	sp := &fakeSpawner{res: SpawnResult{Alias: "w", Group: "g", GroupPeer: "/p/@group:g.sock"}}
+	sp := &fakeSpawner{res: SpawnResult{Alias: "w", Group: "g", GroupPeer: "/p/group:g.sock"}}
 	h.Spawner = sp
-	if text = call("--group g\nx"); sp.last().Fan.Group != "g" || !strings.Contains(text, "in the group g: a message to uds:/p/@group:g.sock") {
+	if text = call("--group g\nx"); sp.last().Fan.Group != "g" || !strings.Contains(text, "in the group g: a message to uds:/p/group:g.sock") {
 		t.Errorf("reply:\n%s", text)
 	}
 }
@@ -142,5 +144,29 @@ func TestControlTakesGroups(t *testing.T) {
 	}
 	if _, ok := h.controlReply(context.Background(), KindLocal, "/wait for this: x", "/", ""); ok {
 		t.Error("a task was taken for a command")
+	}
+}
+
+// Whatever the hooks say about SendMessage names an address that it takes: no "@", no "~" (Claude Code 2.1.358).
+func TestHookTextsNameNoAddressThatSendMessageRefuses(t *testing.T) {
+	bad := regexp.MustCompile(`uds:~|uds:[^\s"]*@`)
+	h := sessionHandler(true, 20)
+	h.Machines = func() (m []MachineInfo) {
+		for i := range 12 {
+			m = append(m, MachineInfo{Name: fmt.Sprintf("m%d", i)})
+		}
+		return m
+	}
+	noAddress := goodResult
+	noAddress.Peer, noAddress.AliasPeer = "", ""
+	for what, text := range map[string]string{
+		"session start": h.SessionStartContext(Payload{SessionID: "fg-session"}),
+		"nested":        h.nestedContext(2),
+		"spawn":         resultText(KindLocal, goodResult), "spawn without an address": resultText(KindLocal, noAddress),
+		"note": Note("main", true, ""),
+	} {
+		if m := bad.FindString(text); m != "" {
+			t.Errorf("%s: %q in\n%s", what, m, text)
+		}
 	}
 }

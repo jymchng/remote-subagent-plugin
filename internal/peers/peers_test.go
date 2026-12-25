@@ -211,6 +211,10 @@ func TestWellKnownAndMachineSockets(t *testing.T) {
 		{"@all.sock", "@all"},
 		{"@machine:m1.sock", "@machine:m1"},
 		{"@machine:m2.sock", "@machine:m2"},
+		{"rsap.sock", "@rsap"},
+		{"all.sock", "@all"},
+		{"machine:m1.sock", "@machine:m1"},
+		{"machine:m2.sock", "@machine:m2"},
 	} {
 		path := filepath.Join(p.cfg.Dir, tc.file)
 		waitFor(t, 500*time.Millisecond, tc.file, func() bool { return exists(path) })
@@ -220,7 +224,9 @@ func TestWellKnownAndMachineSockets(t *testing.T) {
 	}
 	// A machine socket disappears with its last entity; @rsap and @all stay.
 	reg.Remove(ent("m1", 1).ID)
-	waitFor(t, 2*time.Second, "machine socket gone", func() bool { return !exists(filepath.Join(p.cfg.Dir, "@machine:m1.sock")) })
+	waitFor(t, 2*time.Second, "machine socket gone", func() bool {
+		return !exists(filepath.Join(p.cfg.Dir, "@machine:m1.sock")) && !exists(filepath.Join(p.cfg.Dir, "machine:m1.sock"))
+	})
 	reg.Remove(ent("m2", 2).ID)
 	time.Sleep(600 * time.Millisecond)
 	if !exists(filepath.Join(p.cfg.Dir, "@machine:m2.sock")) {
@@ -625,7 +631,7 @@ func TestThousandEntitiesCreatedAndRemoved(t *testing.T) {
 	}
 	waitFor(t, 2*time.Second, "all removed", func() bool {
 		ents, _ := os.ReadDir(p.cfg.Dir)
-		return len(ents) == 2 // @rsap and @all
+		return len(ents) == 4 // @rsap and @all, with and without the @
 	})
 	t.Logf("1000 removed after %v", time.Since(t1))
 }
@@ -810,4 +816,85 @@ func TestGroupSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, 2*time.Second, "group socket gone", func() bool { return !exists(path) })
+}
+
+// sendable is what SendMessage of Claude Code 2.1.358 asks of an address: no "@", and a socket that is no symlink.
+func sendable(t *testing.T, path string) {
+	t.Helper()
+	fi, err := os.Lstat(path)
+	if err != nil || strings.Contains(path, "@") || fi.Mode()&os.ModeSocket == 0 {
+		t.Errorf("SendMessage refuses %s: %v %v", path, fi, err)
+	}
+}
+
+func TestNamesForSendMessage(t *testing.T) {
+	for _, noHard := range []bool{false, true} {
+		t.Run(fmt.Sprintf("noHard=%v", noHard), func(t *testing.T) {
+			goroutineCheck(t)
+			reg := registry.New("m1")
+			p := start(t, Config{}, reg, &fakeHandler{})
+			if p.noHard {
+				t.Fatal("no hard links here")
+			}
+			if noHard { // as on a file system without them
+				p.syncMu.Lock()
+				p.noHard = true
+				p.syncMu.Unlock()
+			}
+			a, b := ent("m1", 1), ent("m1", 2)
+			a.Alias, b.Alias = "bob", "eve"
+			reg.Put(a)
+			reg.Put(b)
+			if err := reg.GroupAdd("g", string(a.ID)); err != nil {
+				t.Fatal(err)
+			}
+			if !p.Ensure(a) {
+				t.Fatal("not there")
+			}
+			// Right after Ensure: a reply names them now.
+			for path, dest := range map[string]string{p.AliasSocket("bob"): string(a.ID), p.AliasSocket("eve"): string(b.ID), p.GroupSocket("g"): "@group:g",
+				filepath.Join(p.cfg.Dir, "machine:m1.sock"): "@machine:m1", filepath.Join(p.cfg.Dir, "all.sock"): "@all", filepath.Join(p.cfg.Dir, "rsap.sock"): "@rsap"} {
+				sendable(t, path)
+				if r := roundTrip(t, path, "{}"); r != `{"ok":true,"dest":"`+dest+`"}` {
+					t.Errorf("%s: %s", path, r)
+				}
+				if d := Destination(filepath.Base(path)); d != dest && d != "@bob" && d != "@eve" {
+					t.Errorf("Destination(%s) = %s", path, d)
+				}
+			}
+			if n := len(p.socks); !noHard && n != 6 { // two sessions, @rsap, @all, a machine, a group
+				t.Errorf("%d listeners", n)
+			}
+
+			// the alias goes to another session, and then away
+			_ = reg.Update(a.ID, func(e *entity.Entity) { e.Alias = "" })
+			_ = reg.Update(b.ID, func(e *entity.Entity) { e.Alias = "bob" })
+			p.Ensure(b)
+			if r := roundTrip(t, p.AliasSocket("bob"), "{}"); r != `{"ok":true,"dest":"`+string(b.ID)+`"}` {
+				t.Error(r)
+			}
+			if exists(p.AliasSocket("eve")) {
+				t.Error("a name that nobody has is left")
+			}
+			reg.Remove(b.ID)
+			p.Ensure(a)
+			if exists(p.AliasSocket("bob")) || exists(filepath.Join(p.cfg.Dir, "@bob.sock")) {
+				t.Error("the alias of a session that is gone is left")
+			}
+			ents, _ := os.ReadDir(p.cfg.Dir)
+			for _, e := range ents {
+				if strings.HasPrefix(e.Name(), ".tmp-") {
+					t.Errorf("left %s", e.Name())
+				}
+			}
+			dir := p.cfg.Dir
+			p.Close()
+			if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+				t.Errorf("left after Close: %v", ents)
+			}
+		})
+	}
+	if s := New(Config{Dir: "/" + strings.Repeat("d", 90)}, registry.New("a"), nil).AliasSocket("bob"); s != "" {
+		t.Errorf("a path that nobody can connect to is named: %s", s)
+	}
 }

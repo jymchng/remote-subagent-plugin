@@ -202,6 +202,9 @@ Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-ma
 - A turn has finished when the transcript (`~/.claude/projects/*/<uuid>.jsonl`) contains one more
   `{"type":"system","subtype":"turn_duration"}` record.
 - A message from another session is a `user` record with `"isMeta":true` and `"origin":{"kind":"peer"}` (2.1.356). It starts a turn.
+  One that arrives in the middle of a turn is a record with `attachment.type` = `"queued_command"` instead (2.1.358); do not count its `queue-operation` lines.
+- `SendMessage` refuses a `to` with an `@` anywhere, does not expand `~`, and refuses a socket that is a symlink; a hard link is taken (2.1.358). Every
+  address RSAP prints for a session must pass this: `peers.AliasSocket`, `GroupSocket`, `SocketFor` (`daemon/address_test.go`).
 - A session that stopped in the middle of a turn to ask its user something (a permission) has `"status":"waiting"` and `"waitingFor"` in
   `~/.claude/sessions/<pid>.json`. One that ended its turn with a question is `"state":"blocked"` in `claude agents`.
 - `claude agents --json` takes seconds on a busy machine: cache it briefly and share one call between threads.

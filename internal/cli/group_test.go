@@ -43,7 +43,7 @@ func TestFanOutAndGroupCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(0, []string{"g-1 {one} on", "reply to: say two", "group g: 2 session(s)", "rsap wait @group:g"}, "spawn", "local", "--name", "g", "--wait", "20", "--each-file", items, "say {item}")
-	want(0, []string{"group:   uds:", "@group:g.sock"}, "spawn", "local", "--name", "solo", "--wait", "20", "--group", "g", "x")
+	want(0, []string{"group:   uds:", "/group:g.sock"}, "spawn", "local", "--name", "solo", "--wait", "20", "--group", "g", "x")
 	want(ExitGeneric, []string{"not started: g-1: [alias_taken]", "g-3 on", "[partly_started] 1 of 3"}, "spawn", "local", "--name", "g", "--wait", "20", "--count", "3", "x")
 	want(ExitAuth, []string{"fan_out_limit"}, "spawn", "local", "--name", "many", "--count", "1000", "x")
 	want(ExitGeneric, []string{"none_started"}, "spawn", "local", "--name", "g", "--count", "2", "x")
@@ -76,7 +76,7 @@ func TestFanOutRepliesOfTheDaemon(t *testing.T) {
 		if op == "wait" {
 			return map[string]any{"results": []map[string]any{{"code": "not_found", "error": "nobody"}}}
 		}
-		return daemon.SpawnReply{Code: "partly_started", Error: "1 of 2 sessions started", Group: "g", GroupAddress: "uds:/p/@group:g.sock", Sessions: []daemon.SpawnReply{
+		return daemon.SpawnReply{Code: "partly_started", Error: "1 of 2 sessions started", Group: "g", GroupAddress: "uds:/p/group:g.sock", Sessions: []daemon.SpawnReply{
 			{OK: true, Alias: "g-1", Label: "REMOTE", Machine: "b", ID: "b/00000001", Placement: "most free", Branch: "rsap/g-1", Cwd: "/w", Note: "mind"},
 			{Alias: "g-2", Code: "machine_full", Error: "full"}}}
 	})
@@ -84,7 +84,7 @@ func TestFanOutRepliesOfTheDaemon(t *testing.T) {
 	if code := Run([]string{"spawn", "remote", "--count", "2", "--name", "g", "x"}, strings.NewReader(""), &so, &se); code != ExitGeneric {
 		t.Errorf("exits %d", code)
 	}
-	for _, w := range []string{"g-1 on b", "placed:  most free", "branch:  rsap/g-1", "note:    mind", "group g: 1 session(s), uds:/p/@group:g.sock"} {
+	for _, w := range []string{"g-1 on b", "placed:  most free", "branch:  rsap/g-1", "note:    mind", "group g: 1 session(s), uds:/p/group:g.sock"} {
 		if !strings.Contains(so.String(), w) {
 			t.Errorf("no %q in %s", w, so.String())
 		}

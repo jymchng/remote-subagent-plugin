@@ -58,10 +58,6 @@ const (
 	sessionOrGroup = `"session":{"type":"string","description":"alias, ID or @group:<name>"}`
 )
 
-func isGroup(addr string) bool {
-	return strings.HasPrefix(addr, "@group:") || strings.HasPrefix(addr, "group:") || strings.Contains(addr, "/@group:")
-}
-
 var readOnly = map[string]any{"readOnlyHint": true, "openWorldHint": false}
 
 func run[A any](f func(context.Context, A) (string, any, error)) func(context.Context, json.RawMessage) (string, any, error) {
@@ -276,7 +272,7 @@ func (e Env) result(ctx context.Context, a struct {
 	bySession
 	Turn int `json:"turn"`
 }) (string, any, error) {
-	if isGroup(a.Session) {
+	if daemon.IsGroup(a.Session) {
 		if a.Turn != 0 {
 			return "", nil, errors.New("[bad_request] turn is for one session, not for a group")
 		}

@@ -19,6 +19,10 @@ All notable changes to RSAP are recorded here. Format:
 - A broadcast (`@all`, `@machine:<name>`) whose messages were all queued says `queued` and no longer `partial`, and one that reached only some says which it missed and why.
 
 ### Fixed
+- `SendMessage` to an alias, to `@all` or to `@machine:<name>` never worked from a Claude Code session, although RSAP recommended the first: Claude Code refuses an
+  address with an `@`, one that begins with `~`, and a symlink. These sockets now have names that it takes, `alias:<alias>.sock`, `all.sock` and `machine:<name>.sock`, as
+  groups have with `group:<name>.sock`. Every address that RSAP prints is one of these, with its whole path. The names with `@` stay for scripts.
+- An answer to a notice from RSAP itself could not be sent, for the same reason.
 - `rsap msg` never said `seen` for a message from `rsap send`, or any other without an ID of its own, to a session of another machine. The other machine had given it a new ID.
 - `rsap spawn local`, and `--machine auto` when it chose this machine, failed with `not_trusted` in a shell without `--cwd`, unless `~/.rsap/work` had been
   trusted by hand. Such a session now gets a trusted directory of its own, `~/.rsap/work/<alias>`, as sessions of other machines do.

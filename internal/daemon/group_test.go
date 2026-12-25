@@ -600,11 +600,11 @@ func TestSpawnOpWithSeveral(t *testing.T) {
 	}
 	file.CallerID = string(boss.ID)
 	s := r.d.spawnLocal(ctx, file)
-	if !s.OK || len(s.Sessions) != 2 || s.Sessions[1].Item != "two" || !strings.HasPrefix(s.Sessions[1].FirstReply, "reply to: say two") || !strings.HasSuffix(s.GroupAddress, "/@group:w.sock") {
+	if !s.OK || len(s.Sessions) != 2 || s.Sessions[1].Item != "two" || !strings.HasPrefix(s.Sessions[1].FirstReply, "reply to: say two") || !strings.HasSuffix(s.GroupAddress, "/group:w.sock") {
 		t.Errorf("%+v", s)
 	}
 	s = r.d.spawnLocal(ctx, adminRequest{Prompt: "x", Alias: "one", Wait: 20, Fan: hook.Fan{Group: "w"}})
-	if !s.OK || s.Group != "w" || s.ID == "" || !strings.HasSuffix(s.GroupAddress, "/@group:w.sock") {
+	if !s.OK || s.Group != "w" || s.ID == "" || !strings.HasSuffix(s.GroupAddress, "/group:w.sock") {
 		t.Errorf("%+v", s)
 	}
 	liveBG(t, r.d, "aaaaaaaa", "p-1")

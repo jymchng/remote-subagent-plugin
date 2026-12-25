@@ -4,9 +4,10 @@ usage: rsap group ls [<group>] [--json]
 
 Groups of sessions, on any machines: list them, put sessions in one (it is made when there
 is none) or take them out, which does not stop them. `rsap send`, `wait`, `result` and
-`stop` take @group:<name>; a session writes to uds:~/.rsap/peers/@group:<name>.sock, and the
-message goes to every member but itself. The same name on two machines is one group. A group
-is forgotten group.gc_after (default 24h) after its last session is gone.
+`stop` take @group:<name>; a session writes with SendMessage to the address that this
+command shows, uds:<RSAP_HOME>/peers/group:<name>.sock, and the message goes to every member
+but itself. The same name on two machines is one group. A group is forgotten group.gc_after
+(default 24h) after its last session is gone.
 
 exit codes:
   0  ok

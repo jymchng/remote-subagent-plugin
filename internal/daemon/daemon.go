@@ -314,6 +314,7 @@ func New(cfg Config) (*Daemon, error) {
 		Spawner: spawnerAdapter{d}, Machine: cfg.Machine,
 		Live:     d.liveEntities,
 		PeerPath: d.Peers.SocketFor,
+		PeersDir: cfg.PeersDir(),
 		Session:  d.sessionByClaudeID,
 		Agents:   func() []string { return d.Inventory.Current().AgentNames() },
 	}
@@ -662,7 +663,7 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	}
 	if e, ok := a.d.Registry.Get(res.ID); ok {
 		a.d.Peers.Ensure(*e) // the reply names the socket: it must exist before the model reads it
-		out.Peer = a.d.Peers.SocketFor(*e)
+		out.Peer, out.AliasPeer = a.d.Peers.SocketFor(*e), a.d.Peers.AliasSocket(e.Alias)
 		out.Status = e.Status
 	}
 	if res.ReplyError {

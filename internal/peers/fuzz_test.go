@@ -27,7 +27,7 @@ func FuzzNames(f *testing.F) {
 	p := New(Config{Dir: dir, Machine: "a"}, registry.New("a"), &fakeHandler{})
 
 	f.Fuzz(func(t *testing.T, a, b string) {
-		names := []string{entityName(entity.ID(a)), aliasName(a), machineName(a), aliasName(b), machineName(b), entityName(entity.ID(b))}
+		names := []string{entityName(entity.ID(a)), aliasName(a), machineName(a), aliasName(b), machineName(b), entityName(entity.ID(b)), plainAlias(a), plainAlias(b)}
 		for _, n := range names {
 			if n == "" {
 				continue
@@ -50,6 +50,9 @@ func FuzzNames(f *testing.F) {
 			if _, err := entity.MakeID(m, s); err != nil {
 				t.Fatalf("entityName accepted %q", a)
 			}
+		}
+		if pn := plainAlias(a); pn != "" && (entFileRe.MatchString(pn) || strings.Contains(pn, "@")) {
+			t.Fatalf("%q can be the socket of an entity, or is refused by SendMessage", pn)
 		}
 		if an, tn := aliasName(a), entityName(entity.ID(b)); an != "" && tn != "" {
 			if err := p.makeLink(an, tn); err != nil {

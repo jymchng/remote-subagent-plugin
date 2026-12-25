@@ -215,7 +215,7 @@ var isTerminal = func(r io.Reader) bool {
 // stopTree is `rsap stop --tree` (P29-R5) and `rsap stop @group:<name>` (P30-R5).
 func stopTree(addr string, yes, asJSON bool, stdin io.Reader, stdout, stderr io.Writer) int {
 	op := func(dry bool) (r daemon.StopReply, code int) {
-		if err := adminRPCTimeout(map[string]any{"op": "stop", "to": addr, "tree": !isGroup(addr), "dry_run": dry}, &r, 5*time.Minute); err != nil {
+		if err := adminRPCTimeout(map[string]any{"op": "stop", "to": addr, "tree": !daemon.IsGroup(addr), "dry_run": dry}, &r, 5*time.Minute); err != nil {
 			if !running() {
 				return r, notRunning("stop", stderr)
 			}
@@ -284,12 +284,12 @@ func cmdStop(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return ExitUsage
 	}
-	if len(pos) != 1 || *keep && *tree || isGroup(pos[0]) && (*keep || *tree) {
+	if len(pos) != 1 || *keep && *tree || daemon.IsGroup(pos[0]) && (*keep || *tree) {
 		fmt.Fprintln(stderr, "usage: rsap stop [--tree | --keep-workdir] <addr> | @group:<name> [--yes] [--json]")
 		return ExitUsage
 	}
 	addr := pos[0]
-	if *tree || isGroup(addr) {
+	if *tree || daemon.IsGroup(addr) {
 		return stopTree(addr, *yes, *asJSON, stdin, stdout, stderr)
 	}
 	report := func(r daemon.StopReply, exit int) int {

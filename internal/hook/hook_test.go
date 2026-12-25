@@ -68,6 +68,7 @@ func newHandler(sp Spawner) *Handler {
 			return entity.Entity{}, false
 		},
 		PeerPath: func(e entity.Entity) string { return "/home/u/.rsap/peers/" + e.ID.FileSafe() + ".sock" },
+		PeersDir: "/home/u/.rsap/peers",
 	}
 }
 
@@ -82,6 +83,7 @@ var goodResult = SpawnResult{
 	Label: entity.LabelLocal, Machine: "box", Alias: "builder", ID: "box/9f8e7d6c",
 	Model: "claude-sonnet-5-5", Agent: "Explore", Status: entity.StatusIdle,
 	Peer:       "/home/u/.rsap/peers/box-9f8e7d6c.sock",
+	AliasPeer:  "/home/u/.rsap/peers/alias:builder.sock",
 	FirstReply: "PONG: ready.\nSecond line.",
 }
 
@@ -369,7 +371,7 @@ func TestSessionStartGolden(t *testing.T) {
 		t.Fatalf("envelope: %s", out)
 	}
 	for _, must := range []string{"LocalClaudeSession", "--name", "--mode", "--model", "--agent", "--cwd", "--wait", "SendMessage(to=\"uds:",
-		"uds:~/.rsap/peers/@<alias>.sock", "[DO NOT BE ALARMED]", "sonnet|opus|haiku|fable", "rsap up", "uds:/home/u/.rsap/peers/box-0a1b2c3d.sock",
+		"uds:/home/u/.rsap/peers/alias:<alias>.sock", "[DO NOT BE ALARMED]", "sonnet|opus|haiku|fable", "rsap up", "uds:/home/u/.rsap/peers/box-0a1b2c3d.sock",
 		"worker-0", "main"} {
 		if !strings.Contains(ctx, must) {
 			t.Errorf("context lacks %q", must)

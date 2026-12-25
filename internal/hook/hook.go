@@ -74,6 +74,7 @@ type SpawnResult struct {
 	Agent      string
 	With       string // the coding agent, "" for Claude Code
 	Peer       string // peer socket path on the caller's machine; the reply shows "uds:"+Peer
+	AliasPeer  string // the same by its alias, "" when there is none
 	Status     entity.Status
 	FirstReply string
 	Placement  string // Remote auto: why this machine
@@ -129,6 +130,7 @@ type Handler struct {
 	// socket on this machine ("" when it has none).
 	Live     func() []entity.Entity
 	PeerPath func(entity.Entity) string
+	PeersDir string // where the sockets are: SendMessage takes whole paths only, without ~
 	// Session finds the caller's entity by Claude session id (for Parent and "you are").
 	Session func(sessionID string) (entity.Entity, bool)
 
@@ -368,11 +370,13 @@ func resultText(kind Kind, r SpawnResult) string {
 	}
 	if r.Peer != "" {
 		fmt.Fprintf(&b, "  address: uds:%s\n", r.Peer)
-		fmt.Fprintf(&b, "  also: uds:~/.rsap/peers/@%s.sock\n", r.Alias)
+		if r.AliasPeer != "" {
+			fmt.Fprintf(&b, "  also: uds:%s\n", r.AliasPeer)
+		}
 		fmt.Fprintf(&b, "Message it: SendMessage(to=\"uds:%s\", message=\"...\"). Its replies arrive as "+
 			"<cross-session-message from=\"uds:...\">; answer to that same address. It keeps running after this call.\n", r.Peer)
 	} else {
-		fmt.Fprintf(&b, "Message it: SendMessage(to=\"uds:~/.rsap/peers/@%s.sock\", message=\"...\"). It keeps running after this call.\n", r.Alias)
+		fmt.Fprintf(&b, "It keeps running after this call. The prompt /list shows its address for SendMessage as soon as this machine knows it.\n")
 	}
 	if r.Group != "" {
 		fmt.Fprintf(&b, "It is in the group %s: a message to uds:%s goes to all of its sessions.\n", r.Group, r.GroupPeer)

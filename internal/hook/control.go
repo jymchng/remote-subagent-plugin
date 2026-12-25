@@ -48,11 +48,12 @@ type Control interface {
 // DefaultWaitFor is how long "/wait a b" waits when it names no time.
 const DefaultWaitFor = 10 * time.Minute
 
-// controlRe matches "@<target> /kill": target is "[REMOTE]machine/id", "[LOCAL]machine/id", "machine/id" or an alias.
-var controlRe = lazyre.New(`^@\s*((?:\[(?:REMOTE|LOCAL)\]\s*|group:)?[A-Za-z0-9_./-]+)\s+/(kill|result|peek|fetch|move)(?:\s+([a-z0-9][a-z0-9-]*))?\s*$`)
+// controlRe matches "@<target> /kill": target is "[REMOTE]machine/id", "[LOCAL]machine/id", "machine/id" or an alias, or
+// without the "@" the path of a socket.
+var controlRe = lazyre.New(`^(?:@\s*((?:\[(?:REMOTE|LOCAL)\]\s*|group:)?[A-Za-z0-9_./-]+)|@?((?:uds:)?~?/\S*\.sock))\s+/(kill|result|peek|fetch|move)(?:\s+([a-z0-9][a-z0-9-]*))?\s*$`)
 
 // waitRe matches "/wait [any] [SECONDS|DURATION] <target>...".
-var waitRe = lazyre.New(`^/wait((?:[ \t]+(?:@group:)?[@A-Za-z0-9_./\[\]-]+)+)$`)
+var waitRe = lazyre.New(`^/wait((?:[ \t]+(?:(?:@group:)?[@A-Za-z0-9_./\[\]-]+|(?:uds:)?~?/\S*\.sock))+)$`)
 
 // controlReply returns (reply, true) when prompt is a control command.
 func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt, cwd string, caller entity.ID) (string, bool) {
@@ -66,9 +67,9 @@ func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt, cwd strin
 	case "/list":
 		return deny(controlText(kind, h.Control.List(ctx))), true
 	}
-	if m := controlRe.FindStringSubmatch(p); m != nil && (m[2] == "move") == (m[3] != "") {
-		addr := strings.TrimSpace(m[1])
-		switch m[2] {
+	if m := controlRe.FindStringSubmatch(p); m != nil && (m[3] == "move") == (m[4] != "") {
+		addr := strings.TrimSpace(m[1]) + m[2]
+		switch m[3] {
 		case "result":
 			return deny(controlText(kind, h.Control.Result(ctx, addr))), true
 		case "peek":
@@ -76,7 +77,7 @@ func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt, cwd strin
 		case "fetch":
 			return deny(controlText(kind, h.Control.Fetch(ctx, addr, cwd))), true
 		case "move":
-			return deny(controlText(kind, h.Control.Move(ctx, addr, m[3]))), true
+			return deny(controlText(kind, h.Control.Move(ctx, addr, m[4]))), true
 		}
 		return deny(controlText(kind, h.Control.Stop(ctx, addr, caller))), true
 	}

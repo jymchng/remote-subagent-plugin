@@ -129,7 +129,7 @@ rsap result @group:reviewers             # the last answer of each
 rsap stop @group:reviewers               # asks first; what they started themselves goes on
 ```
 
-A session writes to `uds:~/.rsap/peers/@group:<name>.sock`. The message goes to every session of the group that runs, once, and not to the
+A session writes to `uds:/<path to your home>/.rsap/peers/group:<name>.sock`; `rsap group ls` shows the address. The message goes to every session of the group that runs, once, and not to the
 sender. Each answers for itself. A stopped session does not get it and is not woken. Sessions you opened yourself can be in a group:
 they get its messages, and `wait`, `result` and `stop` leave them out.
 
@@ -353,7 +353,10 @@ session that started them work as described here, between machines and on SSH ho
 ## Messages
 
 Every session has an address, `uds:…/<machine>-<id>.sock`, which the spawn's reply and `rsap ls` show. Claude passes it to
-`SendMessage`. In a shell, `rsap send` takes the address, the ID (`box2/6a6dc353`) or the alias (`@builder`). A message to a
+`SendMessage`. In the same directory, `alias:<alias>.sock` leads to the session with that alias, `group:<name>.sock` to a group,
+`machine:<name>.sock` to every session of a machine and `all.sock` to every session of the mesh. Claude Code refuses an address with an `@`,
+one that begins with `~`, and one that is a symlink. So give the whole path, and use these names instead of the older ones with an `@`,
+which are for scripts. If the path of your home itself has an `@`, set `RSAP_HOME` to a directory without one. In a shell, `rsap send` takes the address, the ID (`box2/6a6dc353`) or the alias (`@builder`). A message to a
 stopped session starts it again. A shell has no address of its own, so a session answers it as text: `rsap send --wait 60`
 prints that answer.
 

@@ -386,7 +386,7 @@ func (d *Daemon) remoteResult(machine string, reason rpc.Reason, resp meshproto.
 		out.Cwd = resp.Entity.Cwd
 	}
 	if e, ok := d.Registry.Get(resp.Entity.ID); ok {
-		out.Peer = d.Peers.SocketFor(*e)
+		out.Peer, out.AliasPeer = d.Peers.SocketFor(*e), d.Peers.AliasSocket(e.Alias)
 	}
 	if resp.ReplyError && out.Note == "" {
 		out.Note = "the session's first turn ended with an API error, not an answer"
@@ -455,8 +455,8 @@ func (d *Daemon) aliasRenamed(e entity.Entity, old string) {
 	})
 }
 
-// controlSocket is the peer socket of @rsap.
-func (d *Daemon) controlSocket() string { return filepath.Join(d.cfg.PeersDir(), "@rsap.sock") }
+// controlSocket is the peer socket of @rsap, by the name that a session can answer to.
+func (d *Daemon) controlSocket() string { return filepath.Join(d.cfg.PeersDir(), "rsap.sock") }
 
 // messageLine is a cross-session message as Claude Code writes it. msgID may be "".
 func messageLine(msgID, from, name, text string) []byte {

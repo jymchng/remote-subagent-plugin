@@ -28,6 +28,15 @@ SID=11111111-1111-4111-8111-111111111111 # the session that calls; RSAP does not
 agent() { # machine, type, prompt: what the model reads
   python3 -c 'import json,sys
 print(json.dumps({"session_id":sys.argv[4],"cwd":sys.argv[3],"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":sys.argv[1],"description":"t","prompt":sys.argv[2]}}))' "$2" "$3" "$E" "$SID" | m "$1" hook pretooluse; }
+takes() { # text: every address in it is one that SendMessage of Claude Code (2.1.358) takes
+  python3 - "$1" <<'PY' || fail "an address that SendMessage refuses"
+import os, re, stat, sys
+for a in re.findall(r"uds:(/[^\s\"'`,;)\\]+)", sys.argv[1]) + re.findall(r"uds:(~[^\s]*)", sys.argv[1]):
+    if "@" in a: sys.exit(a + ": to must be a bare teammate name \u2014 there is only one team per session")
+    if "<" in a: continue
+    if not os.path.isabs(a) or not stat.S_ISSOCK(os.lstat(a).st_mode): sys.exit(a + ": not the path of a socket")
+PY
+}
 members() { m "$1" group ls "$2" --json 2>/dev/null | python3 -c 'import json,sys
 print(" ".join(m.get("alias") or m["id"] for g in json.load(sys.stdin)["groups"] for m in g["members"]))'; }
 sorted() { members "$1" "$2" | tr ' ' '\n' | sort | xargs; }
@@ -51,6 +60,7 @@ await "a knows the machines" 3 known a
 
 say "one Agent call: four sessions, three machines, one reply with four addresses and the group's"
 OUT=$(agent a RemoteClaudeSession $'--count 4 --spread machine --group review --name r --wait 15\nreview the change')
+takes "$OUT"
 has "$OUT" "Started 4 of 4 sessions, in the group review" || fail "fan-out: $OUT"
 [ "$(python3 -c 'import json,re,sys
 t=json.loads(sys.argv[1])["hookSpecificOutput"]["permissionDecisionReason"]
@@ -67,7 +77,7 @@ if [ -n "$OLD" ]; then
 fi
 
 say "a message to the group is seen by each member once, and not by the member that sends it"
-await "the socket of the group on b" yes sh -c "[ -S '$E/b/.rsap/peers/@group:review.sock' ] && echo yes"
+await "the socket of the group on b" yes sh -c "[ -S '$E/b/.rsap/peers/group:review.sock' ] && echo yes"
 OUT=$(m a send @group:review "to-all-of-you" 2>&1) || fail "send: $OUT"
 ID=$(echo "$OUT" | awk '$1=="msg_id" {print $2}')
 seen() { m a msg "$ID" --json | python3 -c 'import json,sys
@@ -82,9 +92,9 @@ import json, os, socket, sys
 e, r = sys.argv[1], json.loads(sys.argv[2])
 w, short = r["id"].split("/")
 own = next(s["messagingSocketPath"] for s in (json.load(open(f"{e}/{w}/.claude/sessions/{f}")) for f in os.listdir(f"{e}/{w}/.claude/sessions")) if s["sessionId"].startswith(short))
-if not os.path.exists(f"{e}/{w}/.rsap/peers/@group:review.sock"):
+if not os.path.exists(f"{e}/{w}/.rsap/peers/group:review.sock"):
     sys.exit(0)  # an older machine has no such socket
-s = socket.socket(socket.AF_UNIX); s.connect(f"{e}/{w}/.rsap/peers/@group:review.sock")
+s = socket.socket(socket.AF_UNIX); s.connect(f"{e}/{w}/.rsap/peers/group:review.sock")
 s.sendall((json.dumps({"msgV": 1, "type": "user", "from": "uds:" + own, "message": {"role": "user", "content": f'<cross-session-message from="uds:{own}">from-a-member</cross-session-message>'}}) + "\n").encode()); s.shutdown(socket.SHUT_WR); s.recv(1)
 PY
 W1=$(m a resolve r-1 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"].split("/")[0])')
@@ -99,12 +109,16 @@ OUT=$(m b wait @group:review --all --timeout 30s) || fail "wait: $OUT"
 [ "$(echo "$OUT" | grep -c '^== r-[1-4]: done')" = 4 ] || fail "wait --all: $OUT"
 m b wait @group:review --any --timeout 30s >/dev/null || fail "wait --any"
 [ "$(m b result @group:review | grep -c '^== ')" = 4 ] || fail "result of the group"
+takes "$(m b group ls; m b ls; echo '{"session_id":"x","hook_event_name":"SessionStart","source":"startup"}' | m b hook sessionstart)"
+MCP=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mesh_sessions","arguments":{}}}' | m b mcp --all)
+has "$MCP" "peers/" || fail "mcp: $MCP"; takes "$MCP"
 OUT=$(agent b LocalClaudeSession "@group:review /result"); has "$OUT" "r-4 (" || fail "/result: $OUT"
 if m b wait @group:nobody >/dev/null 2>&1; then fail "waited for a group that does not exist"; fi
 
 say "one session per item"
 printf 'linux\n\n{index} $(touch %s/pwned)\n' "$E" > "$E/items"
 OUT=$(agent a LocalClaudeSession $'--name port --each-file items --wait 15\n{index}: port to {item}.')
+takes "$OUT"
 has "$OUT" "reply to: 1: port to linux." && has "$OUT" "reply to: 2: port to {index} \$(touch" || fail "--each-file: $OUT"
 [ ! -e "$E/pwned" ] || fail "an item reached a shell"
 OUT=$(m a spawn local --name os --each "linux|darwin" --wait 15 "build for {item}") || fail "--each: $OUT"

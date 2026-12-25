@@ -20,10 +20,16 @@ import (
 
 const groupPrefix = "@group:"
 
+// isPath tells the path of a socket from the other forms of an address.
+func isPath(addr string) bool { return strings.HasPrefix(addr, "/") || strings.HasPrefix(addr, "~/") }
+
+// IsGroup reports whether addr is the address of a group.
+func IsGroup(addr string) bool { _, ok := groupOf(addr); return ok }
+
 // groupOf is the name in the address of a group: @group:x, group:x or its socket.
 func groupOf(addr string) (name string, ok bool) {
 	addr = strings.TrimPrefix(addr, "uds:")
-	if strings.HasPrefix(addr, "/") {
+	if isPath(addr) {
 		addr = strings.TrimSuffix(filepath.Base(addr), ".sock")
 	}
 	return strings.CutPrefix(strings.TrimPrefix(addr, "@"), "group:")
@@ -52,6 +58,7 @@ type GroupReply struct {
 }
 
 func (d *Daemon) groupInfo(v registry.GroupView) GroupInfo {
+	d.Peers.Ensure(entity.Entity{}) // the answer names the socket of the group, which may be new
 	g := GroupInfo{Name: v.Name, Address: "uds:" + d.Peers.GroupSocket(v.Name), Members: []GroupMember{}, Starting: v.Starting}
 	for _, e := range byAlias(v.Members) {
 		g.Members = append(g.Members, GroupMember{ID: string(e.ID), Alias: e.Alias, Role: string(e.Role), Status: string(e.Status)})

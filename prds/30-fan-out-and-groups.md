@@ -26,7 +26,7 @@ wait and stop.
 - P30-R3. **Groups.** `--group <name>` puts the spawned sessions in a group; a fan-out spawn without `--group` makes
   one named after its alias. `rsap group add|rm <group> <addr>...` edits membership. Groups are mesh-wide
   registry objects (PRD-07), named like aliases.
-- P30-R4. **Group address.** `SendMessage(to="uds:~/.rsap/peers/@group:<name>.sock")` delivers to every live member,
+- P30-R4. **Group address.** `SendMessage(to="uds:<peers directory>/group:<name>.sock")` delivers to every live member,
   each through its paced inbox (PRD-23). Replies come from each member individually.
 - P30-R5. **Group operations.** `rsap wait @group:<name> --all|--any`, `rsap stop @group:<name>`, `rsap result
   @group:<name>` (one result per member), and the same via control (`@group:<name> /result`) and MCP (PRD-28).
@@ -72,7 +72,7 @@ wait and stop.
   whose name says that it has moved and whose `Cwd` holds what this machine says of the group, one line per session: in, or out,
   with a stamp of the hybrid clock.
 - **What an older machine sees.** A version that knows `rsap move` takes the record for the trace of a moved session: it does not show it, and passes
-  it on with its signature. There is no `@group:x.sock` on that machine, so `SendMessage` to it fails there, and `rsap send @group:x` answers
+  it on with its signature. There is no `group:x.sock` on that machine, so `SendMessage` to it fails there, and `rsap send @group:x` answers
   `unknown_destination`. Its sessions can be members, get the group's messages, and be started by a fan-out, because each session of one is
   an ordinary spawn. Checked with 2.14.0 and 2.15.0 as one of three machines (`GROUPS_OLD` of `tests/groups_e2e.sh`), and once by hand with
   2.14.0 between two new machines. Older versions were not tried.
@@ -119,6 +119,12 @@ wait and stop.
 - A stopped member gets no message and is not woken. A member whose machine cannot be reached gets it later, from the spool.
 - **Seen.** A line without an ID, as `rsap send` writes it, got a new ID on the machine that delivered it, so `rsap msg` never said `seen` for a session of another
   machine. It keeps its ID now. A machine that has no direct link to the member's still says `written`, as before.
+- **The address of a group.** Claude Code 2.1.358 refuses an address with an `@`, does not expand `~` and refuses a symlink. So every socket whose name begins with `@`, and
+  every alias, has a second name in the same directory: `group:<name>.sock`, `machine:<name>.sock`, `all.sock`, `rsap.sock` and `alias:<alias>.sock`. They are hard links to the socket, which
+  Claude Code takes, and cost neither a listener nor a file descriptor: 1,000 of them take about 50 ms to make. Where the file system has no hard links to
+  sockets (tried once, when the daemon starts), each gets a listener instead. No name of a session's socket has a colon or lacks the ID at its end, so none can be the same.
+  Every address in a reply, a notice or the text at the start of a session is of this kind, with its whole path. `@group:<name>` stays the form for the command line and for
+  `/kill`, `/result` and `/wait`, which take the path of either socket too.
 - **Cost for other messages.** The router compares a name with `@group:` where it does with `@all`. A message costs 85 allocations, as before (`BenchmarkPeerMessage`).
 - **Tests.** `registry/groups_test.go`, `router/group_test.go`, `rpc/batch_test.go`, `hook/fan_test.go`, `daemon/group_test.go`, `cli/group_test.go`, `mcp/tools_test.go`,
-  `tests/groups_e2e.sh`. With real Claude Code nothing was run.
+  `daemon/address_test.go`, `peers/peers_test.go`, `tests/groups_e2e.sh`. With real Claude Code only the forms of an address were tried; `tests/w12_groups_e2e.sh` has not passed yet.

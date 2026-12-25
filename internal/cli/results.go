@@ -62,7 +62,7 @@ func cmdResult(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: rsap result <addr> [--turn N] [--json]")
 		return ExitUsage
 	}
-	if isGroup(pos[0]) {
+	if daemon.IsGroup(pos[0]) {
 		if *turn != 0 {
 			fmt.Fprintln(stderr, "rsap result: --turn is for one session")
 			return ExitUsage

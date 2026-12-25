@@ -20,7 +20,7 @@ const tabs = [
       "  alias:   shortener",
       "  id:      box2/6a6dc353",
       "  model:   claude-opus-5-5",
-      "  address: uds:~/.rsap/peers/box2-6a6dc353.sock",
+      "  address: uds:/…/.rsap/peers/box2-6a6dc353.sock",
     ].join("\n"),
   },
   {
@@ -31,12 +31,12 @@ const tabs = [
     body: "The model sends with Claude Code's own SendMessage to the uds: address. RSAP rewrites the from field to a socket on the receiver's machine, so the other Claude can reply to it directly. No Claude Code setting is changed.",
     code: [
       "SendMessage(",
-      '  to="uds:~/.rsap/peers/box2-6a6dc353.sock",',
+      '  to="uds:/…/.rsap/peers/box2-6a6dc353.sock",',
       '  message="Build it with tests and tell me when it starts."',
       ")",
       "",
       "→ ordered delivery over the mesh",
-      "← the session replies to uds:~/.rsap/peers/box1-1e992553.sock",
+      "← the session replies to uds:/…/.rsap/peers/box1-1e992553.sock",
     ].join("\n"),
   },
   {
