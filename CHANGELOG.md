@@ -6,7 +6,7 @@ All notable changes to RSAP are recorded here. Format:
 ## [Unreleased]
 
 ### Changed
-- A message to another machine costs the daemons less CPU and arrives sooner (PRD-39; numbers in `docs/PERFORMANCE.md`). Machines that both have
+- A message to another machine costs the daemons less than half the CPU (303 to 133 µs, both ends; PRD-39, `docs/PERFORMANCE.md`). Machines that both have
   this version exchange batches in a binary form; with an older one they use the form it knows.
 
 ### Fixed

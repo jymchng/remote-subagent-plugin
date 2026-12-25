@@ -1,6 +1,6 @@
 # PRD-39: Delivery between machines: less CPU per message, a shorter tail
 
-Status: scheduled (Wave 6). Extends PRD-06, PRD-09 and PRD-19. Starts from the S6 redesign in `docs/PERFORMANCE.md`.
+Status: built (2026-12-25) except P39-R3, which is missed; see "As built". Extends PRD-06, PRD-09 and PRD-19. Starts from the S6 redesign in `docs/PERFORMANCE.md`.
 
 ## Summary
 
@@ -77,3 +77,14 @@ No path writes "delivered" before the session's socket took the line, so no mess
   opened (`TestSpoolOfAnOlderBuild`).
 - "Delivered" records of an older build, without the destination, still stop a repetition (`TestDedupRecordOfAnOlderBuild`). After a downgrade the
   older build does not know the new ones: a message whose answer was lost just before may be delivered twice.
+
+### Requirements
+
+| ID | Result |
+|---|---|
+| P39-R1 | CPU, block and mutex profiles came first; builds that leave one step out show what each kept step is worth (`docs/PERFORMANCE.md`). |
+| P39-R2 | Met: 303.3 to 133.0 µs per message (-56%). |
+| P39-R3 | **Missed**: S3's p99 is 3.71 ms at the fork point and 3.58 ms now, no measurable difference. Delivering before the origin's fsync gave -47% and was dropped, because a session could then get a message that was never accepted, and traces would show it sent before it was spooled. |
+| P39-R4 | The simulation, the fault tests and the earlier power-cut tests pass unchanged; new ones are in the table above. |
+| P39-R5 | `deliver_bin` (`meshproto/deliverbin.go`) goes only to a peer whose hello lists it under `features`: `TestBinaryBatchOnlyToAPeerThatKnowsIt`, both directions. |
+| P39-R6 | `DeliverBin`, `WriteSocket`, `Pending` and `Delivered` are in `tools/benchgate.sh`. |
