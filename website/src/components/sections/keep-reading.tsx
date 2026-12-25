@@ -13,8 +13,7 @@ export function KeepReading() {
     <section aria-labelledby="reading-title" className="border-b border-border py-16 sm:py-20">
       <div className="mx-auto max-w-6xl px-5">
         <SectionHeading
-          eyebrow="Keep reading"
-          title="Where to go next."
+          title="Where to go next"
           id="reading-title"
           description="The repository is the source of truth for everything on this page."
         />
@@ -36,10 +35,10 @@ export function KeepReading() {
                       aria-hidden="true"
                     />
                   </span>
-                  <span className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+                  <span className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
                     {step.body}
                   </span>
-                  <span className="mt-3 font-mono text-[11px] text-brand">{step.label}</span>
+                  <span className="mt-3 text-sm text-brand">{step.label}</span>
                 </Link>
               </Reveal>
             </li>

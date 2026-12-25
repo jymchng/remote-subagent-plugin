@@ -2,8 +2,7 @@
 
 The marketing and documentation site for RSAP, built with Next.js (App Router), Tailwind CSS
 v4 and shadcn/ui components. Two components come from the CPNUI registry through its MCP server
-(`@cpnui`): `navigation-header` and `copy-button`; `agent-presence-indicator` is a small CPNUI
-component carried in the same style. All are themed to the site's tokens.
+(`@cpnui`): `navigation-header` and `copy-button`, themed to the site's tokens.
 
 Live at <https://rsap.cc-plugins.uvwx.ai>, deployed by Netlify from `main`.
 
@@ -22,11 +21,12 @@ npm run lint
 | path | what |
 |---|---|
 | `src/app/page.tsx` | the one page; sections are composed here, and its `metadata` sets the canonical URL |
-| `src/components/sections/` | hero, how it works, commands, evidence, install, design (with the FAQ), limits, keep reading, final CTA |
+| `src/components/sections/` | hero (a recording), recordings, how it works, install, commands, evidence, limits, design (with the FAQ), keep reading, final CTA |
 | `src/components/ui/` | shadcn/ui primitives plus the CPNUI components |
 | `src/components/blocks/navigation-header.tsx` | the CPNUI navigation header, themed |
 | `src/lib/site.ts` | the site URL, name and description — the only place that names the domain |
 | `src/lib/site-data.ts` | copy that has to match the repository (commands, limits, evidence, FAQ) |
+| `public/install.sh` | the installer users pipe to `sh`; `npm run dev` and `npm run build` copy it from `scripts/install.sh`, and Git ignores it |
 | `public/evidences/` | the README's screenshots, re-encoded as WebP |
 | `public/brand/` | logo, favicon sizes and the 180 px Apple touch icon |
 

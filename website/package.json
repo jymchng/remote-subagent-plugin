@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "cp ../scripts/install.sh public/install.sh",
     "dev": "next dev",
+    "prebuild": "cp ../scripts/install.sh public/install.sh",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
