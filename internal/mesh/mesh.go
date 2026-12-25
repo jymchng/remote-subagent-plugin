@@ -178,6 +178,8 @@ type Config struct {
 
 	// Tracer records the span events of messages that cross machines (PRD-18 P18-R5); nil: none.
 	Tracer *obs.Tracer
+
+	noDeliverBin bool // tests: play a build from before deliver_bin
 }
 
 // Mesh owns the links. Create with New, run with Start, stop with Close.
@@ -211,7 +213,8 @@ type Mesh struct {
 	regsync regSync // digest anti-entropy counters and the test drop switch (regsync.go)
 	epoch   int64   // unix nanos at New: orders our registry frames across daemon restarts
 	rr      relayedRegistries
-	notify  chan struct{} // wakes the sender loop (spool append, link up)
+	notify  chan struct{} // wakes the sender loop (link up, a new session)
+	lanes   lanes         // the delivery workers (deliver.go)
 	noBatch sync.Map      // machine → the *link.Conn whose peer refused deliver_batch (an older build)
 
 	stats Stats
@@ -227,7 +230,8 @@ type Mesh struct {
 // Stats are counters for status output and tests.
 type Stats struct {
 	Delivered, Duplicates, Retries, LinksUp, LinksDown atomic.Int64
-	BatchesIn                                          atomic.Int64 // deliver_batch frames served
+	BatchesIn                                          atomic.Int64 // deliver_batch and deliver_bin frames served
+	BinBatchesIn                                       atomic.Int64 // of these, deliver_bin
 }
 
 type peerState struct {
@@ -277,11 +281,17 @@ type discard struct{}
 
 func (discard) Write(p []byte) (int, error) { return len(p), nil }
 
+// offersBin: a build from before deliver_bin, or from before deliver_batch, does not have it (tests play them).
+func (m *Mesh) offersBin() bool { return offerBatch && !m.cfg.noDeliverBin }
+
 func (m *Mesh) linkOptions() link.Options {
 	o := m.cfg.LinkOptions
 	o.Machine, o.MeshID, o.Build, o.PeerName = m.cfg.Machine, m.cfg.MeshID, m.cfg.Build, m.cfg.PeerName
 	o.Dialer = dialer(o.Dialer)
 	o.OnDialError = m.dialFailed
+	if m.offersBin() {
+		o.Features = []string{meshproto.FeatureDeliverBin}
+	}
 	return o
 }
 
@@ -323,6 +333,7 @@ func (m *Mesh) Start(ctx context.Context) error {
 		}
 		m.dialPeer(ctx, p)
 	}
+	m.lanes.ctx = ctx
 	m.goRun(func() { m.senderLoop(ctx) })
 	m.goRun(func() { m.housekeeping(ctx) })
 	m.goRun(func() { m.watchRegistry(ctx) })
@@ -503,6 +514,9 @@ func (m *Mesh) handleMember(peer string, c *link.Conn) {
 	c.Handle(meshproto.KindDeliver, m.handleDeliver(peer))
 	if offerBatch {
 		c.Handle(meshproto.KindDeliverBatch, m.handleDeliverBatch(peer))
+	}
+	if m.offersBin() {
+		c.Handle(meshproto.KindDeliverBin, m.handleDeliverBin(peer))
 	}
 	c.Handle(meshproto.KindInventory, m.handleRPC(peer, meshproto.KindInventory))
 	c.Handle(meshproto.KindSpawn, m.handleRPC(peer, meshproto.KindSpawn))
