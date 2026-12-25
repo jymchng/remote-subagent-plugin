@@ -6,9 +6,8 @@ All notable changes to RSAP are recorded here. Format:
 ## [Unreleased]
 
 ### Changed
-- A message to another machine costs the daemons less CPU and arrives sooner (PRD-39; numbers in `docs/PERFORMANCE.md`). The sender is still told
-  "queued" only when the message is on disk, but the delivery no longer waits for that. Machines that both have this version exchange batches in
-  a binary form; with an older one they use the form it knows.
+- A message to another machine costs the daemons less CPU and arrives sooner (PRD-39; numbers in `docs/PERFORMANCE.md`). Machines that both have
+  this version exchange batches in a binary form; with an older one they use the form it knows.
 
 ### Fixed
 - One message ID sent to several sessions of the same remote machine reached only the first of them.

@@ -588,15 +588,14 @@ type pending struct {
 func (s *Spool) process(group []*op) {
 	bs := s.newBatch()
 	var out []pending
-	// Persist before ack: Append returns only when its batch is on disk. The batch is in the
-	// memtable, and the messages are visible to Pending, before that: delivery does not wait for
-	// the fsync, only the answer to the sender does. A power cut in between forgets a message that
-	// nobody was told about, delivered or not.
+	// Persist before ack: Append returns only when its batch is on disk, and Pending returns its
+	// messages only then. syncLoop waits for that, while the next batch is put together here.
 	//
 	// A batch of deletes only (Ack, Expire) is not synced: losing it in a power cut brings the
 	// message back, the sender delivers it again and the receiver's durable dedup record answers
 	// "delivered" without a second delivery. The next synced batch (WAL order) makes the deletes
-	// durable too. So a delete is answered as soon as it is applied.
+	// durable too. A delete is answered in its turn, behind the fsyncs already under way: a busy
+	// delivery lane that did not wait for them would send its messages one by one.
 	flush := func() {
 		var err error
 		b := bs.b
@@ -621,8 +620,8 @@ func (s *Spool) process(group []*op) {
 			if err != nil {
 				p.r = result{err: err}
 			}
-			if p.o.kind == opAppend && p.r.err == nil {
-				// Also a repeated MsgID: the batch that holds the original may still be syncing.
+			if p.r.err == nil {
+				// Also for a repeated MsgID: the batch that holds the original may still be syncing.
 				wait = append(wait, p)
 				continue
 			}
