@@ -95,7 +95,13 @@ func (e Env) spawn(ctx context.Context, a struct {
 		secs = min(max(*a.Seconds, 0), maxWait)
 	}
 	req := map[string]any{"op": "spawn", "prompt": a.Prompt, "alias": a.Name, "model": a.Model, "mode": a.Mode, "with": a.With,
-		"cwd": a.Cwd, "repo": a.Repo, "worktree": a.Worktree, "allow_spawn": a.AllowSpawn, "wait": secs, "timeout": a.Timeout, "idle_stop": a.IdleStop}
+		"cwd": a.Cwd, "repo": a.Repo, "worktree": a.Worktree, "allow_spawn": a.AllowSpawn, "wait": secs}
+	if a.Timeout != "" {
+		req["timeout"] = a.Timeout
+	}
+	if a.IdleStop != "" {
+		req["idle_stop"] = a.IdleStop
+	}
 	if a.MaxTurns != 0 {
 		req["max_turns"] = strconv.Itoa(a.MaxTurns)
 	}

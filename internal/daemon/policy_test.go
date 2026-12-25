@@ -384,7 +384,8 @@ func TestPoliciesAcrossTheMesh(t *testing.T) {
 	<-b.settled
 	ctx := context.Background()
 	boss, inbox := bossOf(t, a)
-	until(t, long, "beta knows the parent", func() bool { _, ok := b.Registry.Get(boss.ID); return ok })
+	// bossOf registers it first and then takes its label away: beta refuses a parent it still knows by the first version
+	until(t, long, "beta knows the parent", func() bool { e, ok := b.Registry.Get(boss.ID); return ok && !e.Spawned() })
 	res, err := a.spawnRemote(ctx, hook.SpawnRequest{Kind: hook.KindRemote, Machine: "beta", Alias: "far", Task: "go", Wait: long, Parent: boss.ID,
 		Policy: entity.Policy{MaxTurns: 1, Timeout: time.Hour}})
 	if err != nil {
