@@ -2,6 +2,7 @@
 # Statement coverage (PRD-38), the same command for CI and for a developer:
 #   tools/coverage.sh                       the whole module: every Go test, then the end-to-end scripts
 #   tools/coverage.sh ./internal/pki ...    the Go tests of these packages, counted over these packages only
+#                                           (add ./cmd/rsap: only an instrumented main package writes counters)
 #   tools/coverage.sh --report [DIR]        print the report of an earlier run again (used to test the threshold)
 #
 # Processes that tests start count too: with GOFLAGS every `go build` a test or a script runs is a `go build -cover`,
@@ -73,7 +74,9 @@ rm -rf "$OUT"; mkdir -p "$OUT/raw"/{tests,procs,scripts}; OUT=$(cd "$OUT" && pwd
 COVERPKG=$(go list "${PKGS[@]}" | paste -sd, -)
 export GOFLAGS="${GOFLAGS:-} -cover -covermode=atomic -coverpkg=$COVERPKG"
 
-GOCOVERDIR="$OUT/raw/procs" go test -count=1 "${PKGS[@]}" -args -test.gocoverdir="$OUT/raw/tests"
+# This one test times the start of rsap, which counters make slower; the CI job `go` runs it. What it runs still counts.
+SKIP='^TestStartupSpeed$'
+GOCOVERDIR="$OUT/raw/procs" go test -count=1 -skip "$SKIP" "${PKGS[@]}" -args -test.gocoverdir="$OUT/raw/tests"
 text "$OUT/tests.txt" "$OUT/raw/tests"
 RAW=("$OUT/raw/tests")
 [ -z "$(ls "$OUT/raw/procs")" ] || RAW+=("$OUT/raw/procs")
