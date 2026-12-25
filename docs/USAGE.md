@@ -31,6 +31,9 @@ The new session does not see your conversation, so put everything it needs into 
 | `--wait <secs>` | how long to wait for the first reply: default 20, 0 returns at once, at most 1,700 |
 | `--allow-spawn <n>` | let the session start sessions itself, `n` levels deep; default 0, it cannot |
 | `--notify <when>` | when the session that started it is told what became of the work: `auto` (default) once the first turn ends, unless the reply already had the answer; `every` after every turn; `off` |
+| `--timeout <time>` | stop the session this long after its start, whatever it does, e.g. `2h`; default never ([more](#sessions-that-stop-by-themselves)) |
+| `--idle-stop <time>` | stop it when it has had no work for this long, e.g. `30m`; a message wakes it; default never |
+| `--max-turns <n>` | stop it after `n` turns, and refuse messages after that; default no limit |
 | `--worktree <base>` | give the session a Git worktree and branch of its own, made from `<base>` (`HEAD`, `main`, a commit) of the repository at `--cwd` |
 | `--repo <dir>` | give the session a copy of your Git repository, with your uncommitted changes, on whichever machine it runs; `.` is the directory you are in. See [Your repository on another machine](#your-repository-on-another-machine) |
 | `--repo-untracked <true\|false>` | with `--repo`: send untracked files too, except those Git ignores. On the command line it takes no value |
@@ -191,6 +194,53 @@ session both check, each with its own settings.
 - Sessions on hosts reached by SSH cannot be given the right: the plugin is not there.
 - The limits guard against runaway trees. They are not a security boundary: a session can run any command its user can.
 
+## Sessions that stop by themselves
+
+RSAP never stops a session or deletes anything unless you ask for it, with a flag, with `rsap policy`, or with a setting.
+
+```bash
+rsap spawn local --name builder --idle-stop 30m "Build it."   # stopped when idle; the next message wakes it
+rsap spawn remote --machine auto --timeout 2h --max-turns 5 "Fix the flaky test."
+rsap policy show builder
+rsap policy set builder --idle-stop 0 --timeout 1h            # 0: never
+```
+
+- `--timeout` counts from the start of the session, by the clock on the wall. `--idle-stop` counts from the end of its last turn. A
+  session in the middle of a turn, or one that waits for a permission, is not idle.
+- After an idle stop the conversation is kept, and a message wakes the session as after `rsap stop`. What it had only in memory, such as
+  background shells and watchers, is gone.
+- After a time limit or the last turn it takes no more messages: the sender gets `time_limit_reached` or `turn_budget_exhausted`, and
+  `rsap resume` fails, until `rsap policy set` gives it more. A new `--timeout` counts from that moment, a new `--max-turns` from the turns
+  there have been. A message that arrives while the last turn runs may go unanswered.
+- The session that started it gets a message that says why it stopped, unless it was started with `--notify off`. After an idle stop, a
+  parent that is itself stopped is not woken for that.
+- `rsap ls` shows when a session will be stopped. The policy survives a restart of the daemon, `rsap resume` and `rsap move`.
+- `session.default_timeout` and `session.default_idle_stop` are for new sessions started without the flag; the settings of the machine where
+  the session runs count. `--timeout 0` and `--idle-stop 0` opt out.
+- `session.max_running` limits how many sessions started by RSAP may run on a machine. One more, or one that a message wakes, stops the
+  session that has been idle longest. If none is idle it is refused with `machine_full`; with `--machine auto` the next machine is tried.
+  Sessions you opened yourself do not count, and one started with `--idle-stop 0` is never stopped for this.
+- When the computer slept, the sleep counts for `--timeout` but is not idle time. When its clock is set, all deadlines move along.
+- All of this works for the [other coding agents](#other-coding-agents) too.
+- A machine with RSAP 2.14.0 or older refuses these flags; upgrade it first.
+
+### Cleaning up
+
+`rsap gc` removes what sessions of this machine left that have been stopped for more than 7 days: their entry in `rsap ls` with the name, and
+the work directory.
+
+```bash
+rsap gc --dry-run
+rsap gc --older-than 30d
+```
+
+It deletes only a directory that RSAP itself made for the session under `~/.rsap/work`. It never deletes a directory you gave with `--cwd`,
+a transcript, or the directory of a session you stopped with `rsap stop --keep-workdir`. A session whose directory has files that are not
+committed, or commits that you have not brought home with `rsap fetch`, is kept, and `rsap gc` names it with the reason. The same goes for
+files in a directory without a Git repository. Directories of sessions started by RSAP 2.14.0 or older stay where they are.
+
+`session.gc_after = "14d"` does this once a day.
+
 ## Other coding agents
 
 A session can be one of Codex, fdx, onlybash or OpenCode instead of Claude Code. The program must be installed and logged in
@@ -338,6 +388,8 @@ A refused Agent call answers `[RSAP ERROR <code>]`, `rsap spawn` prints `[<code>
 | `alias_taken` | another session of the mesh has this name: choose another |
 | `depth_exceeded` | the caller may not start sessions, or not this deep: see [above](#sessions-that-start-sessions) |
 | `tree_budget` | the tree is full: stop finished sessions, or let the caller do the rest itself |
+| `machine_full` | the machine runs as many sessions as `session.max_running` allows, and none is idle: wait, stop one, or use another machine |
+| `time_limit_reached`, `turn_budget_exhausted` | the session has used up its `--timeout` or `--max-turns`: `rsap policy set` gives it more |
 | `workspace_too_large`, `workspace_excluded`, `no_repository`, `git_missing` | the repository of `--repo` cannot be sent; the message says why |
 | `fetch_conflict`, `unrelated_repository` | `rsap fetch` would overwrite work, or this is another repository: use `--branch` or `--into` |
 | `bad_path` | `rsap cp` takes only paths inside the working directory of the session |
@@ -347,4 +399,4 @@ A refused Agent call answers `[RSAP ERROR <code>]`, `rsap spawn` prints `[<code>
 | `caller_unknown` | the calling session is too new to be known here: try again in a few seconds |
 
 `rsap status` and `rsap doctor` check the daemon, the links and the installed Claude Code version; `rsap tail` shows messages
-and spawns as they happen, and `~/.rsap/audit.log` records every spawn, stop, move, hand-off, fetch, copy, join, revocation and alias change.
+and spawns as they happen, and `~/.rsap/audit.log` records every spawn, stop, move, hand-off, fetch, copy, join, revocation, alias change, policy change and clean-up.

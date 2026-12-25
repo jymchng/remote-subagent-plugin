@@ -1,6 +1,6 @@
 # PRD-26: Session lifecycle policies: time limits, idle stop and clean-up
 
-Status: scheduled (Wave 6). Builds on PRD-11 (stop, wake), PRD-24 (turn state) and PRD-25 (work dirs).
+Status: built (2026-12-25), see "As built". Builds on PRD-11 (stop, wake), PRD-24 (turn state) and PRD-25 (work dirs).
 
 ## Summary
 
@@ -71,3 +71,28 @@ stop-when-idle, a cap on concurrent sessions, and garbage collection of what sto
 ## Open questions
 
 - None. The defaults proposed first (2 h, 14 d, a cap by RAM) would have ended sessions and deleted files unasked (D35).
+
+## As built
+
+2026-12-25, R1 to R8. `daemon/policy.go` holds the policies and the loop, `daemon/gc.go` the clean-up, `spawn/policy.go` what a session is doing
+and a stop that can be called off, `workspace/unsaved.go` the check for work that is nowhere else.
+
+- **Where a policy lives.** On the session's machine, in `RSAP_HOME/policies.json`, not in the registry entry: machines with an older rsap
+  reject signed registry frames with fields they do not know. Other machines ask for it (workspace request `policy`), which also tells
+  whether a machine knows policies: one that does not refuses the flags. `rsap ls` asks all machines at once and waits a second at most.
+- **One loop, no wheel.** One timer per daemon looks at the sessions with an idle stop or a turn budget twice a second, and sleeps until the
+  next deadline otherwise, at most a minute. No goroutine per session.
+- **Idle** is: the last turn has ended and Claude Code does not say busy or waiting. A turn that was broken off counts as over when the
+  session says idle and its transcript has been quiet for a minute. A message that arrives during an idle stop calls the stop off or wakes
+  the session.
+- **Clocks.** Deadlines are wall-clock times. A jump against the monotonic clock of more than 5 s is split, with the time since boot, into
+  sleep and a clock that was set. Setting the clock moves all deadlines along. Sleep counts for `--timeout`, and not as idle time.
+  Where the time since boot is not known (macOS), a jump forward counts as sleep.
+- **After `--timeout` and `--max-turns`** messages are refused until `rsap policy set` gives more, with `time_limit_reached` (new) and
+  `turn_budget_exhausted`. R1 did not say so; waking the session would have defeated the limit.
+- **R4** counts a session that is being started. `--idle-stop 0` also exempts a session from making room. A move to a full machine follows the same rule.
+- **R5** deletes only directories that RSAP recorded when it made them. `rsap fetch` tells the session's machine which commit has arrived. Files
+  in a directory without a repository count as work that is nowhere else. A session with such work keeps its entry too, so that it can still be
+  fetched. A dry run and a real one use the same code.
+- **For later.** A token budget (PRD-42) is one more entry of the table `limits`; a queue (PRD-31) replaces the refusal in `makeRoom`.
+- **Tests.** `daemon/policy_test.go`, `daemon/gc_test.go`, `spawn/policy_test.go`, `workspace/unsaved_test.go`, `tests/lifecycle_e2e.sh`.

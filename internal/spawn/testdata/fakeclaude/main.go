@@ -373,6 +373,9 @@ func session(args []string) {
 				}
 				b, _ := io.ReadAll(c)
 				c.Close()
+				if len(b) == 0 { // only a look whether somebody listens
+					continue
+				}
 				write(map[string]any{"type": "user", "sessionId": uuid, "message": map[string]any{"role": "user", "content": string(b)}})
 				write(map[string]any{"type": "system", "subtype": "turn_duration", "sessionId": uuid})
 			}

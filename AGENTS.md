@@ -52,6 +52,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `sshhost`, `guest` | sessions on SSH hosts that are not in the mesh (PRD-35): host table, probe script and binary delivery; the far end (`rsap guest serve\|attach`). The mesh side is `mesh/guest.go`, the daemon side `daemon/guests.go` (sponsor) and `daemon/guestmode.go` (guest) |
 | `obs`, `audit` | metrics, trace IDs and span events, the JSON log with rotation and redaction; the append-only audit trail (`~/.rsap/audit.log`) |
 | `daemon` | wires everything; `results.go` waits for sessions and tells the parent when one is done (PRD-24); `workspace.go` serves files and `move.go` moves sessions (PRD-25); the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
+| `daemon/policy.go`, `daemon/gc.go` | what ends a session by itself (PRD-26): the table `limits` is the one place for a new limit, `makeRoom` the one that says `machine_full`. Policies stay on the session's machine (`RSAP_HOME/policies.json`), not in the `Entity`: an older rsap rejects registry frames with fields it does not know. `gc.go` deletes directories: read the rules at its top first |
 | `config` | `RSAP_HOME/config.toml` (strict TOML subset), defaults, `RSAP_<SECTION>_<KEY>` overrides, what reloads |
 | `lazyre` | package-level regular expressions compiled on first use (start-up time, P16-R11) |
 | `cli` | every `rsap` command, each with `--help` (`help.go`, golden files); `MachineName()` is `machine.name` (`RSAP_MACHINE`), else the mesh identity's name, else the hostname |
@@ -229,6 +230,7 @@ Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-ma
 - `tests/nested_e2e.sh`: sessions that start sessions, on two daemons with a fake claude: rights, budgets, `stop --tree`.
 - `tests/results_e2e.sh`: results, waiting, notices to the parent and worktrees, on two daemons with a fake claude;
   `tests/w9_results_e2e.sh` is the same with real Claude Code.
+- `tests/lifecycle_e2e.sh`: time limits, idle stops, turn budgets, `session.max_running` and `rsap gc`, on two daemons with a fake claude.
 - `tests/workspace_e2e.sh`: `--repo`, fetch, cp, move and the MCP server, on two daemons with a fake claude.
 - `tests/agents_e2e.sh`: sessions of the other coding agents on two daemons, with fakes of the four programs.
 - `tests/ssh_e2e.sh`: sessions on SSH hosts without RSAP, from the first copy to purge and promotion (needs `sshd`).

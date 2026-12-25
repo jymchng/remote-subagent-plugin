@@ -932,7 +932,7 @@ func (d *Daemon) listPolicies(ctx context.Context, all []Listed) {
 	wg.Wait()
 	for i := range all {
 		if p, ok := got[all[i].ID]; ok {
-			all[i].TimeoutAt, all[i].IdleStopAt, all[i].TurnsLeft, all[i].Refuses = p.TimeoutAt, p.IdleStopAt, p.TurnsLeft, p.Refuses
+			all[i].TimeoutAt, all[i].IdleStop, all[i].IdleStopAt, all[i].TurnsLeft, all[i].Refuses = p.TimeoutAt, p.IdleStop, p.IdleStopAt, p.TurnsLeft, p.Refuses
 		}
 	}
 }

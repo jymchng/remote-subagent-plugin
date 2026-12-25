@@ -90,7 +90,8 @@ type Listed struct {
 
 	// What ends it by itself (PRD-26), when it was asked for and its machine has answered.
 	TimeoutAt  *time.Time `json:"timeout_at,omitempty"`
-	IdleStopAt *time.Time `json:"idle_stop_at,omitempty"`
+	IdleStop   string     `json:"idle_stop,omitempty"`
+	IdleStopAt *time.Time `json:"idle_stop_at,omitempty"` // missing while it works
 	TurnsLeft  *int       `json:"turns_left,omitempty"`
 	Refuses    string     `json:"refuses,omitempty"` // it takes no more messages, and why
 }

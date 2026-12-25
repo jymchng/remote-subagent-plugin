@@ -44,7 +44,7 @@ SID=$(sid a boss)
 
 say "--idle-stop on the other machine: stopped, the parent hears of it, a message wakes it"
 m a spawn remote --machine b --name idler --idle-stop 3s --wait 10 "x" >/dev/null || fail "spawn idler"
-has "$(m a ls)" "[idle stop in " || fail "ls shows no deadline: $(m a ls)"
+has "$(m a ls)" "[idle stop " || fail "ls shows no deadline: $(m a ls)"
 stopped a idler 20
 told "stopped: idle 3s"
 OUT=$(m a send --wait 30 idler "are you there?" 2>"$E/err") || fail "send: $OUT $(cat "$E/err")"

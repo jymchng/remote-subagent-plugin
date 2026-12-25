@@ -50,6 +50,7 @@ type rig struct {
 	sp      *spawn.Spawner
 	srv     *Server
 	trusted []string
+	starts  []spawn.Request
 	mu      sync.Mutex
 }
 
@@ -71,6 +72,11 @@ func newRig(t *testing.T, env map[string]string) *rig {
 		Env:   []string{"FAKE_STATE=" + r.state, "FAKE_CLAUDE_HOME=" + chome},
 		Guard: func() error { return nil }, PollInterval: 20 * time.Millisecond,
 		StopTimeout: 5 * time.Second, FileGrace: 400 * time.Millisecond, StopSettle: 100 * time.Millisecond,
+	}
+	cfg.OnStart = func(_ entity.ID, req spawn.Request) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.starts = append(r.starts, req)
 	}
 	for k, v := range env {
 		cfg.Env = append(cfg.Env, k+"="+v)

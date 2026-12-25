@@ -220,3 +220,33 @@ func TestDailyGC(t *testing.T) {
 		return r.status(e.ID) == "" && !exists(e.Cwd)
 	})
 }
+
+// Which directories count as made for a session.
+func TestClaim(t *testing.T) {
+	r := newRig(t, nil)
+	l := r.d.life
+	l.madeDir("/w/a", false)
+	l.madeDir("/w/b/repo", true)
+	l.madeDir("/w/c/repo", true)
+	l.discarded("/w/c/repo")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, c := range []struct {
+		cwd  string
+		own  bool
+		want string
+	}{
+		{"", true, ""},
+		{"/w/b/repo/sub", false, "/w/b/repo"}, // the session starts in a directory of the repository it was given
+		{"/w/c/repo", false, ""},
+		{"/w/x", true, ""}, // it was there before RSAP wrote down what it makes
+		{"/w/a", true, "/w/a"},
+		{"/w/a", true, "/w/a"}, // the same name again
+		{"/w/a/deeper", false, ""},
+		{"/w/a", true, ""}, // somebody has named it since
+	} {
+		if got := l.claim(c.cwd, c.own); got != c.want {
+			t.Errorf("claim(%q, %v) = %q, want %q", c.cwd, c.own, got, c.want)
+		}
+	}
+}

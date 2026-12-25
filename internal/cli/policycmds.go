@@ -118,6 +118,8 @@ func deadlines(e daemon.Listed, now time.Time) string {
 	} else if e.Status != "stopped" && e.Status != "orphaned" {
 		if e.IdleStopAt != nil {
 			l = append(l, "idle stop "+in(*e.IdleStopAt, now))
+		} else if e.IdleStop != "" && e.IdleStop != "0" {
+			l = append(l, "idle stop after "+e.IdleStop)
 		}
 		if e.TimeoutAt != nil {
 			l = append(l, "time limit "+in(*e.TimeoutAt, now))

@@ -15,6 +15,7 @@ Options. Put flag lines FIRST in `prompt`, then the task text; or use the native
   --notify <when>  message you when its work is done: auto (default: after the first turn, if the reply here had no answer yet), every (turn), off
   --worktree <base> give it a Git worktree and branch of its own, made from <base> (HEAD, main), so sessions can edit one repository in parallel
   --repo <dir>     give it a copy of your Git repository, uncommitted changes included, on any machine ("." = this one; --repo-untracked true adds untracked files)
+  --timeout <2h>, --idle-stop <30m>, --max-turns <n>  stop it by itself: after this time, when idle this long (a message wakes it), after n turns; default never
 Example: prompt="--name builder --model claude-sonnet-5-5 --mode auto\nBuild X."; --machine is an error on a Local call.
 Prompts that start nothing: `@<alias> /result` (its last answer), `/wait [any] [secs] <alias>...` (until they are done, with answers), `@<alias> /peek` (what it is doing), `@<alias> /fetch` (its commits and changes, as branch rsap/<alias> of your repository), `@<alias> /move <machine|auto>`, `@<alias> /kill`, `/list`, `/machines`. The mesh_*, session_* and workspace_fetch tools of the rsap MCP server do the same.
 
