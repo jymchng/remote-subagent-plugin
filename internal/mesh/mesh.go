@@ -334,7 +334,6 @@ func (m *Mesh) Start(ctx context.Context) error {
 		m.dialPeer(ctx, p)
 	}
 	m.lanes.ctx = ctx
-	m.cfg.Spool.OnAppend(m.kick)
 	m.goRun(func() { m.senderLoop(ctx) })
 	m.goRun(func() { m.housekeeping(ctx) })
 	m.goRun(func() { m.watchRegistry(ctx) })
@@ -374,7 +373,6 @@ func (m *Mesh) Close() {
 	if !m.closed.CompareAndSwap(false, true) {
 		return
 	}
-	m.cfg.Spool.OnAppend(nil)
 	m.announceLeave()
 	if m.cancel != nil {
 		m.cancel()

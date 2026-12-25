@@ -3,8 +3,6 @@ package mesh
 import (
 	"context"
 	"fmt"
-	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,47 +10,6 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 )
-
-// A power cut on the origin forgets a message that was delivered before it was on disk. Nobody was
-// told that it was accepted, so its sender may send it again: under the same ID the session does not get it
-// twice, under a new one it does, as any message sent twice. What follows comes in order.
-func TestOriginForgetsADeliveredMessage(t *testing.T) {
-	w, b, a := pair(t) // a, the origin, is the side that dials: it finds b again after its restart
-	b.reg.Put(ent("alpha", "bbbbbbbb", "tester"))
-	to, _ := entity.MakeID("alpha", "bbbbbbbb")
-	from, _ := entity.MakeID("beta", "aaaaaaaa")
-	eventually(t, 5*time.Second, "the origin knows tester", func() bool { _, ok := a.reg.Get(to); return ok })
-	send := func(n *node, id, body string) {
-		t.Helper()
-		if res, d := n.m.Send(to, from, line(id, body), 0); res != ResultQueued {
-			t.Fatal(res, d)
-		}
-	}
-	send(a, "m1", "body-1")
-	send(a, "m2", "body-2")
-	eventually(t, 5*time.Second, "both delivered", func() bool { return len(b.lines()) == 2 && a.sp.Stats().TotalDepth == 0 })
-	// The spool after the cut has no trace of m2 (spool.TestPowerCutBeforeTheFsyncForgetsOnlyTheUnanswered),
-	// not even its sequence number: the same as an empty one.
-	a.stop()
-	if err := os.RemoveAll(a.dir + "/spool"); err != nil {
-		t.Fatal(err)
-	}
-	a = w.start("beta", []Peer{{Machine: "alpha", Addr: b.listenOn}}, false, a)
-	eventually(t, 5*time.Second, "linked again", func() bool { _, ok := a.reg.Get(to); return ok && len(a.m.Peers()) == 1 })
-	send(a, "m2", "body-2") // the same ID
-	send(a, "m2-again", "body-2")
-	send(a, "m3", "body-3")
-	send(a, "m4", "body-4")
-	eventually(t, 5*time.Second, "all of them left the spool", func() bool { return a.sp.Stats().TotalDepth == 0 })
-	var got []string
-	for _, l := range b.lines() {
-		i := strings.Index(l, "body-")
-		got = append(got, l[i:i+6])
-	}
-	if s := strings.Join(got, " "); s != "body-1 body-2 body-2 body-3 body-4" {
-		t.Fatalf("the session got %q", s)
-	}
-}
 
 // The owner writes nothing about a message before the session has it: what a crash at that moment leaves in
 // the filter lets the message through again. A delivery that fails leaves nothing either.

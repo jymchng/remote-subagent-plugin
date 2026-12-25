@@ -87,6 +87,7 @@ func (m *Mesh) SendID(to, from entity.ID, line []byte, hops int, msgID string) (
 	if trace != "" {
 		m.emit(obs.Event{Name: obs.SpanSpooled, TraceID: trace, MsgID: msgID, Entity: string(to), Peer: owner})
 	}
+	m.kick(to)
 	return ResultQueued, ""
 }
 
@@ -131,9 +132,8 @@ type lanes struct {
 // lane is one running worker. more says that something was queued since it last looked.
 type lane struct{ more bool }
 
-// kick makes sure that what has just been queued for dest is delivered. It is the spool's OnAppend: it
-// runs when the message is visible, which is before its fsync is done, so that the disk delays the
-// answer to the sender and not the delivery (PRD-39).
+// kick makes sure that what has just been queued for dest is delivered: it starts the lane's worker without
+// a detour through senderLoop, which looks at the whole spool.
 func (m *Mesh) kick(dest entity.ID) {
 	if mach := machineOf(dest); mach != "" && mach != m.cfg.Machine {
 		m.startLane(laneKey{mach, laneOf(dest)})
@@ -210,7 +210,6 @@ func (m *Mesh) senderLoop(ctx context.Context) {
 func (m *Mesh) machineWorker(ctx context.Context, key laneKey, l *lane) {
 	machine := key.machine
 	backoff := m.cfg.RetryMin
-	busy := false // this worker has just sent a batch
 	for ctx.Err() == nil {
 		m.lanes.mu.Lock()
 		l.more = false
@@ -219,13 +218,6 @@ func (m *Mesh) machineWorker(ctx context.Context, key laneKey, l *lane) {
 		if len(msgs) == 0 {
 			return
 		}
-		if busy {
-			// The first message in a quiet lane goes at once, before its fsync is done. Those that
-			// follow each other closely wait for it, and so gather into fewer, larger batches.
-			m.cfg.Spool.WaitDurable(msgs)
-			msgs = m.pendingFor(machine, key.lane, 256)
-		}
-		busy = true
 		path := m.pathChange() // before looking, so that a path found meanwhile is not missed
 		c := m.connTo(machine)
 		if c == nil {
@@ -514,6 +506,7 @@ func (m *Mesh) redirect(msg spool.Message, to entity.ID) bool {
 		m.log.Warn("cannot send a message after its session", "to", to, "msg_id", msg.MsgID, "err", err)
 		return false
 	}
+	m.kick(to)
 	return true
 }
 

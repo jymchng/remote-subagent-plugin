@@ -333,11 +333,8 @@ type Spool struct {
 	bs      batchState
 	keyBuf  []byte
 
-	syncs    chan syncJob
-	syncMu   sync.Mutex
-	syncCond *sync.Cond
-	synced   uint64 // every message up to this gseq is on disk (or gone)
-	onAppend atomic.Pointer[func(entity.ID)]
+	syncs  chan syncJob
+	synced atomic.Uint64 // every message up to this gseq is on disk (or gone); Pending returns no later one
 }
 
 // syncJob is a committed batch whose fsync is still under way, and the appends to answer once it is done.
@@ -377,21 +374,10 @@ func Open(dir string, opts Options) (*Spool, error) {
 		return nil, err
 	}
 	s.replayD = time.Since(t0)
-	s.synced = s.gseq
-	s.syncCond = sync.NewCond(&s.syncMu)
+	s.synced.Store(s.gseq)
 	go s.commitLoop()
 	go s.syncLoop()
 	return s, nil
-}
-
-// OnAppend sets what is told the destination of every message that became pending (nil: nobody). It
-// runs on the committer, before the message is on disk and so before Append returns, and must not block.
-func (s *Spool) OnAppend(f func(dest entity.ID)) {
-	if f == nil {
-		s.onAppend.Store(nil)
-		return
-	}
-	s.onAppend.Store(&f)
 }
 
 // SetMinFreeDisk changes the free-disk floor below which appends fail with ErrDiskLow; 0 means
@@ -581,16 +567,13 @@ func (s *Spool) syncLoop() {
 	for j := range s.syncs {
 		if j.b != nil {
 			if err := j.b.SyncWait(); err != nil {
-				// What pebble does when a commit fails. The messages are already visible, perhaps even
-				// delivered, and nothing after them can be made durable.
+				// What pebble does when a commit fails. Nothing after this batch can be made
+				// durable, and nobody has been told that it was accepted.
 				fatalf("pebble: fatal commit error: %v", err)
 			}
 			j.b.Close()
 		}
-		s.syncMu.Lock()
-		s.synced = j.gseq
-		s.syncMu.Unlock()
-		s.syncCond.Broadcast()
+		s.synced.Store(j.gseq) // before the answers: whoever is answered finds the message in Pending
 		for _, p := range j.out {
 			p.o.res <- p.r
 		}
@@ -671,7 +654,8 @@ func (s *Spool) process(group []*op) {
 	bs.b.Close()
 }
 
-// publish makes a committed batch the state everyone reads, then tells OnAppend.
+// publish makes a committed batch the state everyone reads. Pending holds its messages back until they are
+// on disk.
 func (s *Spool) publish(bs *batchState) {
 	s.mu.Lock()
 	for i := range bs.changes {
@@ -698,13 +682,6 @@ func (s *Spool) publish(bs *batchState) {
 		s.pairSeq[p] = q
 	}
 	s.gseq = bs.gseq
-	if f := s.onAppend.Load(); f != nil {
-		for i := range bs.changes {
-			if c := &bs.changes[i]; !c.del {
-				(*f)(c.m.Dest)
-			}
-		}
-	}
 }
 
 // add and remove keep the per-destination state; the caller holds mu.
@@ -1064,11 +1041,16 @@ func (s *Spool) Pending(dest entity.ID, limit int) []Message {
 		return nil
 	}
 	have := len(dq.q)
+	synced := s.synced.Load()
+	for have > 0 && dq.q[have-1].gseq > synced { // still being synced: not ours to deliver yet
+		have--
+	}
+	all := have == len(dq.q)
 	if limit > 0 {
 		have = min(have, limit)
 	}
 	out := slices.Clone(dq.q[:have])
-	inDB := dq.short && (limit <= 0 || have < limit)
+	inDB := dq.short && all && (limit <= 0 || have < limit)
 	s.mu.RUnlock()
 	if !inDB {
 		return out
@@ -1088,23 +1070,13 @@ func (s *Spool) Pending(dest entity.ID, limit int) []Message {
 			if k := it.Key(); len(k) >= 8 {
 				m.gseq, m.size = binary.BigEndian.Uint64(k[len(k)-8:]), int64(len(it.Value()))
 			}
+			if m.gseq > synced {
+				break
+			}
 			out = append(out, m)
 		}
 	}
 	return out
-}
-
-// WaitDurable returns once every one of ms, which Pending returned, is on disk.
-func (s *Spool) WaitDurable(ms []Message) {
-	var last uint64
-	for i := range ms {
-		last = max(last, ms[i].gseq)
-	}
-	s.syncMu.Lock()
-	for s.synced < last { // syncLoop gets to every committed batch, also when the spool is closing
-		s.syncCond.Wait()
-	}
-	s.syncMu.Unlock()
 }
 
 // Dests lists the destinations that have pending messages, sorted.

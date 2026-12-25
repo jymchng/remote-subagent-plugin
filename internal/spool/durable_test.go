@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble/vfs"
-
-	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 )
 
 // gateFS is the strict in-memory filesystem whose log fsyncs can be held back, or made to fail.
@@ -111,49 +109,49 @@ func recv[T any](t *testing.T, what string, ch <-chan T) T {
 	}
 }
 
-// A message can be delivered while its append is still being synced, but the sender is not answered
-// until it is on disk, not even when the message has been delivered and acknowledged by then. The
-// same goes for a sender that repeats the message ID meanwhile.
-func TestAppendAnswersOnlyWhenDurable(t *testing.T) {
-	g := withGateFS(t)
-	s := open(t, "/spool", opts())
-	defer s.Close()
-	visible := make(chan entity.ID, 10)
-	s.OnAppend(func(d entity.ID) { visible <- d })
-	release := g.block()
-	defer release()
-	first, again := make(chan error, 1), make(chan error, 1)
-	go func() { _, err := s.Append(msg("m1", fA, dA)); first <- err }()
-	if d := recv(t, "OnAppend", visible); d != dA {
-		t.Fatal(d)
+// Neither the sender nor a delivery worker sees a message as accepted before it is on disk, and a sender
+// that repeats the message ID meanwhile waits for the same fsync.
+func TestAcceptedOnlyWhenDurable(t *testing.T) {
+	for _, cache := range []int64{32 << 20, 0} { // messages held in memory, and only in the DB
+		t.Run(fmt.Sprint("cache=", cache), func(t *testing.T) {
+			old := cacheMax
+			cacheMax = cache
+			defer func() { cacheMax = old }()
+			g := withGateFS(t)
+			s := open(t, "/spool", opts())
+			defer s.Close()
+			if _, err := s.Append(msg("m0", fA, dA)); err != nil {
+				t.Fatal(err)
+			}
+			release := g.block()
+			defer release()
+			first, again := make(chan error, 1), make(chan error, 1)
+			go func() { _, err := s.Append(msg("m1", fA, dA)); first <- err }()
+			recv(t, "fsync", g.held)
+			if p := s.Pending(dA, 0); len(p) != 1 || p[0].MsgID != "m0" {
+				t.Fatalf("pending while m1 is being synced: %v", p)
+			}
+			go func() { _, err := s.Append(msg("m1", fA, dA)); again <- err }()
+			notYet(t, "Append was answered", first)
+			notYet(t, "a repeated Append was answered", again)
+			release()
+			if err := recv(t, "first Append", first); err != nil {
+				t.Fatal(err)
+			}
+			if p := s.Pending(dA, 0); len(p) != 2 || p[1].MsgID != "m1" {
+				t.Fatalf("an accepted message is not pending: %v", p)
+			}
+			if err := recv(t, "repeated Append", again); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
-	p := s.Pending(dA, 0)
-	if len(p) != 1 || p[0].MsgID != "m1" {
-		t.Fatalf("pending while syncing: %v", p)
-	}
-	go func() { _, err := s.Append(msg("m1", fA, dA)); again <- err }()
-	notYet(t, "a repeated Append was answered", again)
-	if err := s.AckMany([]AckRef{p[0].Ref()}); err != nil { // delivered: it leaves the spool
-		t.Fatal(err)
-	}
-	notYet(t, "Append was answered", first)
-	durable := make(chan bool, 1)
-	go func() { s.WaitDurable(p); durable <- true }()
-	notYet(t, "WaitDurable returned", durable)
-	release()
-	if err := recv(t, "first Append", first); err != nil {
-		t.Fatal(err)
-	}
-	if err := recv(t, "repeated Append", again); err != nil {
-		t.Fatal(err)
-	}
-	recv(t, "WaitDurable", durable)
 }
 
-// The origin loses power after a message went out and before it was on disk. Its sender was told nothing.
-// What was accepted before is still there and in order, the message is forgotten, and the ones
-// accepted after the restart come after the survivors.
-func TestPowerCutBeforeTheFsyncForgetsOnlyTheUnanswered(t *testing.T) {
+// Power cut on the origin while an append is being synced. Its sender was told nothing and nobody could
+// deliver it; what was accepted before is still there and in order, and what is accepted after the restart
+// comes behind it.
+func TestPowerCutDuringTheFsyncForgetsOnlyTheUnanswered(t *testing.T) {
 	g := withGateFS(t)
 	s := open(t, "/spool", opts())
 	for _, id := range []string{"m1", "m2"} {
@@ -161,17 +159,14 @@ func TestPowerCutBeforeTheFsyncForgetsOnlyTheUnanswered(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	visible := make(chan entity.ID, 10)
-	s.OnAppend(func(d entity.ID) { visible <- d })
 	release := g.block()
 	defer release()
 	answered := make(chan error, 1)
 	go func() { _, err := s.Append(msg("m3", fA, dA)); answered <- err }()
-	recv(t, "OnAppend", visible)
-	if n := len(s.Pending(dA, 0)); n != 3 {
-		t.Fatalf("%d pending", n)
-	}
 	recv(t, "fsync", g.held)
+	if n := len(s.Pending(dA, 0)); n != 2 {
+		t.Fatalf("%d messages can be delivered, want the 2 that are on disk", n)
+	}
 	notYet(t, "Append was answered", answered)
 	g.mem.SetIgnoreSyncs(true) // the power is gone: what was not synced never will be
 	release()
@@ -192,8 +187,7 @@ func TestPowerCutBeforeTheFsyncForgetsOnlyTheUnanswered(t *testing.T) {
 	}
 }
 
-// A refused message is refused before anyone can see it: nothing goes out for a sender that is told
-// queue_full.
+// A refused message leaves nothing: "refused" is true.
 func TestRefusedAppendIsNeverVisible(t *testing.T) {
 	withGateFS(t)
 	o := opts()
@@ -205,7 +199,6 @@ func TestRefusedAppendIsNeverVisible(t *testing.T) {
 	if _, err := s.Append(msg("m1", fA, dA)); err != nil {
 		t.Fatal(err)
 	}
-	s.OnAppend(func(d entity.ID) { t.Errorf("a refused message for %s was announced", d) })
 	if _, err := s.Append(msg("m2", fA, dA)); !errors.Is(err, ErrQueueFull) {
 		t.Fatal(err)
 	}
@@ -218,9 +211,9 @@ func TestRefusedAppendIsNeverVisible(t *testing.T) {
 	}
 }
 
-// When the fsync itself fails the message may be out already. The daemon stops, as it does for any
-// failed commit, and the sender is told neither "queued" nor "refused": both could be false.
-func TestFailedFsyncEndsTheDaemonWithoutAnAnswer(t *testing.T) {
+// When the fsync itself fails nobody knows what is on disk. The daemon stops, as it does for any failed
+// commit; the sender is not answered, and no worker gets the message.
+func TestFailedFsyncAnswersNobody(t *testing.T) {
 	g := withGateFS(t)
 	died := make(chan string, 10)
 	old := fatalf
@@ -237,6 +230,9 @@ func TestFailedFsyncEndsTheDaemonWithoutAnAnswer(t *testing.T) {
 		t.Fatal(why)
 	}
 	notYet(t, "Append was answered", answered)
+	if n := len(s.Pending(dA, 0)); n != 0 {
+		t.Fatal("a message that may not be on disk can be delivered")
+	}
 	close(never) // let the test's goroutines end
 	<-answered
 	_ = s.Close()
