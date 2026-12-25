@@ -502,8 +502,8 @@ func TestVersionGuardWarnsNeverFails(t *testing.T) {
 		warn bool
 	}{
 		{"2.1.336 (Claude Code)", nil, false}, {"2.1.332", nil, false}, {"2.1.339", nil, false},
-		{"2.1.340", nil, false}, {"2.1.357", nil, false},
-		{"2.1.331", nil, true}, {"2.1.358", nil, true}, {"2.2.0", nil, true}, {"3.0.0", nil, true},
+		{"2.1.340", nil, false}, {"2.1.358", nil, false},
+		{"2.1.331", nil, true}, {"2.1.359", nil, true}, {"2.2.0", nil, true}, {"3.0.0", nil, true},
 		{"garbage", nil, true}, {"", syscall.ENOENT, true},
 	} {
 		e := newEnv(t, func(cfg *Config) {

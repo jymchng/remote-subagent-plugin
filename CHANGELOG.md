@@ -5,6 +5,8 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.15.0] - 2026-12-25
+
 ### Added
 - Sessions that stop by themselves (PRD-26), when you ask for it: `--timeout 2h`, `--idle-stop 30m` (a message wakes the session again) and
   `--max-turns 5`, for `rsap spawn`, the Agent tool and the MCP server, and for every coding agent. The session that started it is told why.
@@ -21,6 +23,7 @@ All notable changes to RSAP are recorded here. Format:
 - A message to another machine costs the daemons less than half the CPU (303 to 133 µs, both ends; PRD-39, `docs/PERFORMANCE.md`). Machines that both have
   this version exchange batches in a binary form; with an older one they use the form it knows.
 - CI runs of a pull request are cancelled when a newer push replaces them.
+- `rsap doctor` and discovery treat Claude Code 2.1.358 as tested.
 
 ### Fixed
 - One message ID sent to several sessions of the same remote machine reached only the first of them.

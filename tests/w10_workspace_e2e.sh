@@ -75,6 +75,7 @@ echo "iso: $OUT"
 
 say "a session that RSAP started uses the MCP tools"
 m b spawn local --name reader --wait 0 "Use the MCP tools of the server rsap (load them with ToolSearch if needed; do not use Bash or the rsap command). First call mesh_sessions, then session_result with session w1. Answer in one line: the number of sessions, and the bird that w1 named. Plain text." >/dev/null || fail "spawn reader"
+for _ in $(seq 50); do m a ls | grep -q " reader " && break; sleep 0.2; done # b started it: a hears its name a moment later
 OUT=$(m a wait reader --timeout 5m 2>&1) || fail "reader: $OUT"; echo "reader: $OUT"
 [[ $OUT = *HERON* || $OUT = *eron* ]] || fail "reader: $OUT"
 grep -h -o '"name":"mcp__[a-z_]*rsap[a-z_]*"' "$E"/b/.claude/projects/*/*.jsonl | sort | uniq -c | grep session_result || fail "the MCP tool was not called"

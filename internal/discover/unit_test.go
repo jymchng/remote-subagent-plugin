@@ -113,7 +113,7 @@ func TestParseVersionAndRange(t *testing.T) {
 		in, okay bool
 	}{
 		{"2.1.332", true, true}, {"2.1.339", true, true}, {"2.1.336 (Claude Code)", true, true},
-		{"v2.1.335", true, true}, {"2.1.331", false, true}, {"2.1.357", true, true}, {"2.1.358", false, true},
+		{"v2.1.335", true, true}, {"2.1.331", false, true}, {"2.1.358", true, true}, {"2.1.359", false, true},
 		{"2.1.336-beta.1", true, true}, {"1.9.9", false, true}, {"2.1", false, false}, {"x", false, false},
 	} {
 		in, ok := InTestedRange(c.v)

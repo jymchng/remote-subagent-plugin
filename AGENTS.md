@@ -184,7 +184,7 @@ exists only in the owner's main checkout (a new worktree does not have it: read 
 ## Facts about `claude --bg` that the code relies on
 
 Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-machine run) and with
-2.1.356 (moves between two machines; `rsap doctor` warns outside 2.1.332 to 2.1.357):
+2.1.356 (moves between two machines; `rsap doctor` warns outside 2.1.332 to 2.1.358):
 
 - Every session has a messaging socket: `messagingSocketPath` in `~/.claude/sessions/<pid>.json`, and
   `$CLAUDE_CODE_MESSAGING_SOCKET` in its tools. It takes NDJSON lines
