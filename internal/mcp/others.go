@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +37,9 @@ func (e Env) more() []Tool {
 				`"repo":{"type":"string","description":"give it a copy of this Git repository of yours; . is the current one"}`,
 				`"worktree":{"type":"string","description":"give it a Git worktree of cwd made from this branch or commit"}`,
 				`"allow_spawn":{"type":"integer","minimum":0,"description":"levels of sessions it may start itself, default 0"}`,
+				`"timeout":{"type":"string","description":"stop it this long after its start, e.g. 2h; default never"}`,
+				`"idle_stop":{"type":"string","description":"stop it when it has had no work for this long, e.g. 30m; a message wakes it; default never"}`,
+				`"max_turns":{"type":"integer","minimum":1,"description":"stop it for good after this many turns; default no limit"}`,
 				fmt.Sprintf(`"seconds":{"type":"number","minimum":0,"maximum":%d,"description":"wait this long for its first answer, default 20"}`, maxWait)),
 			Run: run(e.spawn)},
 	}
@@ -81,6 +85,9 @@ func (e Env) spawn(ctx context.Context, a struct {
 	Repo       string   `json:"repo"`
 	Worktree   string   `json:"worktree"`
 	AllowSpawn int      `json:"allow_spawn"`
+	Timeout    string   `json:"timeout"`
+	IdleStop   string   `json:"idle_stop"`
+	MaxTurns   int      `json:"max_turns"`
 	Seconds    *float64 `json:"seconds"`
 }) (string, any, error) {
 	secs := 20.0
@@ -89,6 +96,15 @@ func (e Env) spawn(ctx context.Context, a struct {
 	}
 	req := map[string]any{"op": "spawn", "prompt": a.Prompt, "alias": a.Name, "model": a.Model, "mode": a.Mode, "with": a.With,
 		"cwd": a.Cwd, "repo": a.Repo, "worktree": a.Worktree, "allow_spawn": a.AllowSpawn, "wait": secs}
+	if a.Timeout != "" {
+		req["timeout"] = a.Timeout
+	}
+	if a.IdleStop != "" {
+		req["idle_stop"] = a.IdleStop
+	}
+	if a.MaxTurns != 0 {
+		req["max_turns"] = strconv.Itoa(a.MaxTurns)
+	}
 	if a.Machine != "" {
 		req["remote"], req["machine"] = true, a.Machine
 	}

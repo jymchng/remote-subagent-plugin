@@ -27,7 +27,7 @@ import (
 // Claude Code keeps a native Agent field, that field is used as the fallback (R7a).
 
 // Flags is the list of valid flags, in the order the error and the context show them.
-var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude", "allow-spawn", "notify", "worktree", "repo", "repo-untracked"}
+var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude", "allow-spawn", "notify", "worktree", "repo", "repo-untracked", "timeout", "idle-stop", "max-turns"}
 
 // When the session that started another one is told what became of the work (PRD-24).
 const (
@@ -95,6 +95,7 @@ type Call struct {
 	Worktree   string // the branch or commit to base a new Git worktree on; "" = none
 	Repo       string // the Git repository of the caller to give the session a copy of; "" = none
 	Untracked  bool   // with its untracked files
+	Policy     entity.Policy
 }
 
 // ParseOptions carries what the parser needs from outside.
@@ -298,6 +299,17 @@ func ParseCall(kind Kind, in ToolInput, o ParseOptions) (Call, error) {
 			return Call{}, errf(CodeBadValue, "--repo-untracked %q: want true or false, together with --repo", v)
 		}
 		c.Untracked = b
+	}
+	for name, read := range map[string]func(string) error{
+		"timeout":   func(v string) error { return entity.SetSpan(&c.Policy.Timeout, v) },
+		"idle-stop": func(v string) error { return entity.SetSpan(&c.Policy.IdleStop, v) },
+		"max-turns": func(v string) error { return entity.SetTurns(&c.Policy.MaxTurns, v) },
+	} {
+		if v, ok := flags[name]; ok {
+			if err := read(v); err != nil {
+				return Call{}, errf(CodeBadValue, "--%s: %v", name, err)
+			}
+		}
 	}
 	if v, ok := flags["min-ram"]; ok {
 		n, err := parseSize(v)

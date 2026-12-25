@@ -582,6 +582,13 @@ func (s *Spawner) wakeOther(ctx context.Context, o *other, lines [][]byte) error
 	if _, err := s.agentVersion(ctx, o.s.Agent); err != nil {
 		return err
 	}
+	if was {
+		room, err := s.room(ctx, o.id)
+		if err != nil {
+			return err
+		}
+		defer room.Done()
+	}
 	if err := o.d.Wake(ctx, &o.s); err != nil {
 		return otherErr(err, CodeResumeFailed)
 	}
@@ -601,22 +608,31 @@ func (s *Spawner) wakeOther(ctx context.Context, o *other, lines [][]byte) error
 }
 
 func (s *Spawner) stopOther(ctx context.Context, o *other) error {
+	_, err := s.stopOtherIf(ctx, o, nil)
+	return err
+}
+
+// stopOtherIf: see StopIf. A message cannot come in between, because Deliver needs o.mu.
+func (s *Spawner) stopOtherIf(ctx context.Context, o *other, still func(Activity) bool) (bool, error) {
 	if o.found {
-		return newErr(CodeNotSupported, "%s was opened by its user: end it in its own terminal", o.id)
+		return false, newErr(CodeNotSupported, "%s was opened by its user: end it in its own terminal", o.id)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.stopped {
-		return nil
+		return false, nil
 	}
 	if !o.hung {
 		lctx, cancel := context.WithTimeout(ctx, lookTimeout)
-		_ = s.look(lctx, o, true)
+		_ = s.look(lctx, o, still == nil)
 		cancel()
+	}
+	if e, ok := s.reg.Get(o.id); still != nil && (!ok || o.hung || !still(o.activity(*e))) {
+		return false, nil
 	}
 	if !o.hung || !s.closeHung(ctx, o) {
 		if err := o.d.Stop(ctx, &o.s); err != nil {
-			return otherErr(err, CodeSpawnFailed)
+			return false, otherErr(err, CodeSpawnFailed)
 		}
 	}
 	o.stopped, o.st = true, agent.Status{}
@@ -624,7 +640,7 @@ func (s *Spawner) stopOther(ctx context.Context, o *other) error {
 	s.saveOther(o)
 	s.wg.Add(1)
 	go func() { defer s.wg.Done(); s.closeIdle(o.s.Agent) }()
-	return nil
+	return true, nil
 }
 
 // closeHung ends a shared server that does not answer when o is the only session on it. o.mu is held.

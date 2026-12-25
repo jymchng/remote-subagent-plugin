@@ -106,6 +106,7 @@ func (h *Handler) SessionStartContext(p Payload) string {
 	b.WriteString("  --notify <when>  message you when its work is done: auto (default: after the first turn, if the reply here had no answer yet), every (turn), off\n")
 	b.WriteString("  --worktree <base> give it a Git worktree and branch of its own, made from <base> (HEAD, main), so sessions can edit one repository in parallel\n")
 	b.WriteString("  --repo <dir>     give it a copy of your Git repository, uncommitted changes included, on any machine (\".\" = this one; --repo-untracked true adds untracked files)\n")
+	b.WriteString("  --timeout <2h>, --idle-stop <30m>, --max-turns <n>  stop it by itself: after this time, when idle this long (a message wakes it), after n turns; default never\n")
 	if h.RemoteEnabled {
 		b.WriteString("  --machine <name|auto>  host (Remote only; or description \"<machine>: <title>\"); --min-ram 16g --min-disk 50g --tag gpu --exclude m1\n")
 		b.WriteString("Example: --machine auto --name builder --model claude-sonnet-5-5\\nBuild X.\n")

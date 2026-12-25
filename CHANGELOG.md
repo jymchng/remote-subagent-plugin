@@ -6,6 +6,14 @@ All notable changes to RSAP are recorded here. Format:
 ## [Unreleased]
 
 ### Added
+- Sessions that stop by themselves (PRD-26), when you ask for it: `--timeout 2h`, `--idle-stop 30m` (a message wakes the session again) and
+  `--max-turns 5`, for `rsap spawn`, the Agent tool and the MCP server, and for every coding agent. The session that started it is told why.
+  `rsap policy show|set` shows and changes them, and `rsap ls` shows when a session will be stopped.
+- `session.max_running`: how many sessions started by RSAP may run on a machine. One more stops the one idle longest, or fails with
+  `machine_full`; automatic placement then tries the next machine.
+- `rsap gc [--dry-run] [--ignored] [--older-than 7d]` removes what stopped sessions left: their entry, and the work directory if RSAP made it. Work that is
+  not committed or not fetched is kept and named, and so are files that Git ignores, unless you add `--ignored`. `rsap stop --keep-workdir` keeps a directory for good.
+- Settings `session.default_timeout`, `session.default_idle_stop`, `session.max_running` and `session.gc_after`, all off by default.
 - CI measures test coverage over the whole module, processes that tests start included (`tools/coverage.sh`, job `coverage`), and prints it per
   package.
 

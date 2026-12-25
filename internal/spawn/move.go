@@ -214,6 +214,11 @@ func (s *Spawner) Adopt(ctx context.Context, e entity.Entity, alias string, o Op
 		return e, err
 	}
 	defer s.slots.release()
+	room, err := s.room(ctx, id)
+	if err != nil {
+		return e, err
+	}
+	defer room.Done()
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.SpawnTimeout+30*time.Second)
 	defer cancel()
 	if left := s.Forget(ctx, id); left != "" { // a job from an earlier stay here would make this a copy

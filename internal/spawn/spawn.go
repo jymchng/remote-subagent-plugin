@@ -41,6 +41,8 @@ type Request struct {
 	Wait   time.Duration // how long to wait for the first reply; 0 = return at once
 	// Worktree, a branch or commit, gives the session its own Git worktree and branch of Cwd's repository (PRD-36).
 	Worktree string
+	Policy   entity.Policy // what ends it by itself (PRD-26); Config.OnStart takes it up
+	OwnDir   bool          // Cwd is the directory that RSAP keeps for this alias, not one that somebody named
 }
 
 // Result describes the session that now exists.
@@ -121,6 +123,11 @@ type Config struct {
 
 	// OnStop runs when a session has been stopped on request, not for the stop that is part of waking one.
 	OnStop func(id entity.ID)
+
+	// MakeRoom runs before a process is started for a new session (id "") or a stopped one, and may refuse with
+	// machine_full (PRD-26 P26-R4). OnStart runs when a new session is in the registry, before its first turn ends.
+	MakeRoom func(ctx context.Context, id entity.ID) (Room, error)
+	OnStart  func(id entity.ID, req Request)
 
 	// Other coding agents (PRD-37): their sessions' files are in AgentDir ("": none are run), Agents names their programs
 	// ("" or missing: the usual name, "off": not used), AgentEnv is added to their environment, AgentMCP is the command of
@@ -242,6 +249,8 @@ type Spawner struct {
 	wkMu  sync.Mutex
 	wakes map[entity.ID]*wakeState
 	busy  map[entity.ID]chan struct{} // held while a session is woken or moved (move.go)
+	// closing are the sessions that a policy is about to stop (policy.go).
+	closing map[entity.ID]*closing
 }
 
 // New builds a Spawner. It does not run claude; a missing claude shows up at the first Spawn.
@@ -461,6 +470,11 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 		}
 		return res, err
 	}
+	room, err := s.room(ctx, "")
+	if err != nil {
+		return res, err
+	}
+	defer room.Done()
 
 	branch := ""
 	if req.Worktree != "" {
@@ -516,6 +530,7 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 			e.Root = id
 		}
 	}
+	room.Is(id)
 	s.aliasMu.Lock()
 	s.reg.ReleaseAlias(req.Alias, pending)
 	perr := s.reg.Put(e)
@@ -529,7 +544,11 @@ func (s *Spawner) Spawn(ctx context.Context, req Request) (res Result, err error
 		}
 		return res, wrapErr(CodeSpawnFailed, perr, "%v", perr)
 	}
+	room.Done()
 	releaseSlot()
+	if s.cfg.OnStart != nil {
+		s.cfg.OnStart(id, req)
+	}
 	// A fresh session's first reply is turn 0, whatever the transcript already holds: the
 	// first turn may have finished before this point on a loaded machine.
 	const base = 0

@@ -48,6 +48,7 @@ type adoptOrder struct {
 	Log     string        `json:"log,omitempty"`  // transfer: the transcript
 	Side    string        `json:"side,omitempty"` // transfer: the directory beside it
 	Watch   *watch        `json:"watch,omitempty"`
+	Life    *lifeRec      `json:"life,omitempty"` // its policy (PRD-26)
 }
 
 // MoveReply answers "move".
@@ -186,6 +187,11 @@ func (d *Daemon) moveFrom(ctx context.Context, o moveOrder) (r MoveReply) {
 	}
 	if from == o.To {
 		a.Label = entity.LabelLocal
+	}
+	if a.Life = d.life.take(e.ID); a.Life != nil && a.Life.Policy != (entity.Policy{}) {
+		if err := d.needPolicies(ctx, o.To); err != nil { // it would drop the policy without a word
+			return fail(err)
+		}
 	}
 	there, err := p.call(ctx, wsRequest{Op: wsCheck, Adopt: &a}, wsQuick)
 	if err != nil {
@@ -508,6 +514,11 @@ func (d *Daemon) adopt(ctx context.Context, a adoptOrder) (r wsReply, err error)
 	if err != nil {
 		return r, err
 	}
+	life := lifeRec{}
+	if a.Life != nil {
+		life = *a.Life
+	}
+	d.life.add(id, life, e.Cwd, false)
 	d.Peers.Ensure(e)
 	if a.Watch != nil {
 		d.notify.add(id, *a.Watch)

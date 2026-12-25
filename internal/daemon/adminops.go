@@ -276,6 +276,18 @@ func (d *Daemon) resumeOp(ctx context.Context, addr, text string) ResumeReply {
 		r.Result = "not_stopped"
 		return r
 	}
+	code, why := "", ""
+	if e.Machine == d.cfg.Machine {
+		if err := d.life.refuse(e.ID); err != nil {
+			code, why = errCode(err), err.Error()
+		}
+	} else if d.Mesh != nil {
+		code, why = d.refusedThere(ctx, *e)
+	}
+	if code != "" {
+		r.OpError = OpError{Code: code, Error: why}
+		return r
+	}
 	if text == "" {
 		text = DefaultResumeText
 	}

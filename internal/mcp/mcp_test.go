@@ -205,6 +205,11 @@ func TestToolsForOthers(t *testing.T) {
 		if strings.Contains(text, "cannot reach you") != (caller == "") {
 			t.Errorf("caller %q: %s", caller, text)
 		}
+		asked = nil
+		_, _, _ = names["session_spawn"].Run(context.Background(), json.RawMessage(`{"prompt":"p","timeout":"2h","idle_stop":"0","max_turns":3}`))
+		if len(asked) != 1 || asked[0]["timeout"] != "2h" || asked[0]["idle_stop"] != "0" || asked[0]["max_turns"] != "3" {
+			t.Errorf("the policy: %v", asked)
+		}
 		if _, _, err := names["session_send"].Run(context.Background(), json.RawMessage(`{"to":"kid","message":" "}`)); err == nil {
 			t.Error("an empty message is sent")
 		}

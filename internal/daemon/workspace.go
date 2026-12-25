@@ -41,6 +41,8 @@ const (
 	wsMove    wsOp = "move"     // move one of your sessions to another machine (move.go)
 	wsCheck   wsOp = "check"    // could you take this session?
 	wsAdopt   wsOp = "adopt"    // take it
+	wsSaved   wsOp = "saved"    // a commit of a session's repository has arrived in another one
+	wsPolicy  wsOp = "policy"   // show or change what ends a session by itself (policy.go)
 )
 
 type wsRequest struct {
@@ -60,6 +62,8 @@ type wsRequest struct {
 	Key     string             `json:"key,omitempty"` // the same request sent again carries the same key
 	Move    *moveOrder         `json:"move,omitempty"`
 	Adopt   *adoptOrder        `json:"adopt,omitempty"`
+	Tip     string             `json:"tip,omitempty"`
+	Policy  *policyOrder       `json:"policy,omitempty"`
 }
 
 type wsReply struct {
@@ -81,6 +85,7 @@ type wsReply struct {
 	Peek     *spawn.PeekInfo `json:"peek,omitempty"`
 	Moved    *MoveReply      `json:"moved,omitempty"`
 	Entity   *entity.Entity  `json:"entity,omitempty"`
+	Policies []PolicyInfo    `json:"policies,omitempty"`
 }
 
 // wsState is this machine's side.
@@ -201,6 +206,14 @@ func (d *Daemon) serveWorkspace(ctx context.Context, q wsRequest) (r wsReply, er
 		}
 		p, err := d.Spawner.Peek(e.ID)
 		return wsReply{Peek: &p, Cwd: d.Spawner.Dir(e)}, err
+	case wsPolicy:
+		return d.servePolicy(ctx, q)
+	case wsSaved:
+		e, err := d.sessionDir(q.Session)
+		if err != nil {
+			return r, err
+		}
+		return r, workspace.MarkSaved(ctx, e.Cwd, q.Tip)
 	case wsMove:
 		if q.Move == nil {
 			break
@@ -280,6 +293,7 @@ func (d *Daemon) wsUnpack(ctx context.Context, q wsRequest) (r wsReply, err erro
 		_ = workspace.Discard(d.cfg.WorkDir, out.Top)
 		return r, err
 	}
+	d.life.madeDir(out.Top, true)
 	d.goRun(func() { d.ws.cache.Trim(d.wsInt("workspace.cache_bytes")) })
 	r.Top, r.Cwd = out.Top, out.Cwd
 	return r, nil
@@ -303,12 +317,15 @@ func (d *Daemon) wsUnpackDir(q wsRequest) (r wsReply, err error) {
 	}
 	if err != nil {
 		_ = d.wsDiscard(dir)
+	} else {
+		d.life.madeDir(dir, true)
 	}
 	r.Top, r.Cwd = dir, dir
 	return r, err
 }
 
 func (d *Daemon) wsDiscard(dir string) error {
+	d.life.discarded(dir)
 	d.ws.mu.Lock()
 	mine := d.ws.made[dir]
 	delete(d.ws.made, dir)
@@ -731,6 +748,9 @@ func (d *Daemon) fetchOp(ctx context.Context, addr, into, branch string) (r Fetc
 	}
 	r.Repo, r.Branch, r.Commit, r.Commits, r.Changed = top, f.Branch, f.Commit, f.Commits, f.Changed
 	r.Uncommitted, r.Excluded, r.Bytes = w.Dirty, w.Excluded, w.Size
+	if _, err := p.call(ctx, wsRequest{Op: wsSaved, Session: e.ID, Tip: w.Tip}, wsQuick); err != nil && errCode(err) != "unsupported" {
+		d.log.Warn("clean-up of the session will not know that its work was fetched", "id", e.ID, "err", err)
+	}
 	if e.Machine != d.cfg.Machine {
 		d.wsAudit(ctx, audit.OpFetch, string(e.ID), e.Alias, w.Size, w.Excluded, nil)
 	}

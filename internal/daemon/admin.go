@@ -87,6 +87,13 @@ type Listed struct {
 	Root    string `json:"root,omitempty"`   // the top of its spawn tree (PRD-29)
 	Depth   int    `json:"depth,omitempty"`
 	With    string `json:"with,omitempty"` // the coding agent, when it is not Claude Code
+
+	// What ends it by itself (PRD-26), when it was asked for and its machine has answered.
+	TimeoutAt  *time.Time `json:"timeout_at,omitempty"`
+	IdleStop   string     `json:"idle_stop,omitempty"`
+	IdleStopAt *time.Time `json:"idle_stop_at,omitempty"` // missing while it works
+	TurnsLeft  *int       `json:"turns_left,omitempty"`
+	Refuses    string     `json:"refuses,omitempty"` // it takes no more messages, and why
 }
 
 type ListReply struct {
@@ -163,6 +170,15 @@ type adminRequest struct {
 	// ssh, spawn (PRD-35)
 	Host      *sshhost.Host `json:"host"`       // ssh add
 	AgentSock string        `json:"agent_sock"` // the caller's SSH_AUTH_SOCK
+
+	// PRD-26: flags as they were typed; spawn, policy
+	Timeout  string `json:"timeout"`
+	IdleStop string `json:"idle_stop"`
+	MaxTurns string `json:"max_turns"`
+	Older    string `json:"older_than"` // gc
+	Ignored  bool   `json:"ignored"`    // gc: files that Git ignores may be lost
+	Policies bool   `json:"policies"`   // ls: with the deadlines
+	Keep     bool   `json:"keep"`       // stop: the work dir is not for gc to delete
 }
 
 // serveAdmin accepts requests from the `rsap` CLI and from `rsap hook <event>` (PRD-14
@@ -200,7 +216,27 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 	case "status":
 		reply(c, d.status())
 	case "ls":
-		reply(c, d.list())
+		l := d.list()
+		if req.Policies {
+			d.listPolicies(ctx, l.Entities)
+		}
+		reply(c, l)
+	case "gc":
+		reply(c, d.gcOp(ctx, req.Older, req.DryRun, req.Ignored))
+	case "policy":
+		if req.Sub != "set" {
+			reply(c, d.policyOp(ctx, req.To, nil))
+			break
+		}
+		p, err := req.policy()
+		if err == nil && p == (entity.Policy{}) {
+			err = errors.New("nothing to set: give --timeout, --idle-stop or --max-turns")
+		}
+		if err != nil {
+			reply(c, PolicyReply{OpError: opErr("bad_request", "%v", err)})
+			break
+		}
+		reply(c, d.policyOp(ctx, req.To, &policyOrder{Set: &p}))
 	case "send":
 		if req.CallerID != "" {
 			reply(c, d.sendAs(ctx, entity.ID(req.CallerID), req.To, req.Text))
@@ -216,6 +252,12 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 	case "mesh":
 		reply(c, d.meshStatus())
 	case "stop":
+		if req.Keep && !req.DryRun { // first: a clean-up may come right after the stop
+			if r := d.policyOp(ctx, req.To, &policyOrder{Keep: true}); r.Code != "" {
+				reply(c, StopReply{Code: r.Code, Error: r.Error})
+				break
+			}
+		}
 		if req.Tree {
 			reply(c, d.stopTree(ctx, req.To, req.DryRun))
 		} else {
@@ -279,6 +321,26 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 	default:
 		reply(c, map[string]string{"error": "unknown op"})
 	}
+}
+
+// policy reads the flags of a spawn or of `rsap policy set`.
+func (q adminRequest) policy() (p entity.Policy, err error) {
+	if q.Timeout != "" {
+		if err := entity.SetSpan(&p.Timeout, q.Timeout); err != nil {
+			return p, fmt.Errorf("--timeout: %w", err)
+		}
+	}
+	if q.IdleStop != "" {
+		if err := entity.SetSpan(&p.IdleStop, q.IdleStop); err != nil {
+			return p, fmt.Errorf("--idle-stop: %w", err)
+		}
+	}
+	if q.MaxTurns != "" {
+		if err := entity.SetTurns(&p.MaxTurns, q.MaxTurns); err != nil {
+			return p, fmt.Errorf("--max-turns: %w", err)
+		}
+	}
+	return p, nil
 }
 
 // replayConn lets ServeAdminConn re-read a request line that handleAdmin already consumed.
@@ -385,6 +447,9 @@ func (d *Daemon) deliverLine(ctx context.Context, dest string, body []byte, env 
 		Detail string `json:"detail"`
 	}
 	_ = json.Unmarshal(res, &r)
+	if code, why, yes := d.refused(dest, r.Result); yes {
+		r.Result, r.Detail = code, why
+	}
 	return SendReply{Result: r.Result, MsgID: r.MsgID, Detail: r.Detail}
 }
 
@@ -494,6 +559,10 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 	if req.Repo != "" && (req.Cwd != "" || req.Worktree != "" || !filepath.IsAbs(req.Repo) && req.CallerID == "") {
 		return fail(string(spawn.CodeBadRequest), "--repo is an absolute path and cannot go with --cwd or --worktree: it gives the session a directory of its own")
 	}
+	policy, err := req.policy()
+	if err != nil {
+		return fail(string(spawn.CodeBadRequest), "%v", err)
+	}
 	mode := req.Mode
 	if req.With == agent.Claude {
 		req.With = ""
@@ -539,6 +608,7 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		Model: req.Model, Mode: mode, Agent: req.Agent, Cwd: req.Cwd,
 		Task: req.Prompt, Wait: wait, AgentSock: req.AgentSock, FromCLI: req.CallerID == "",
 		MinRAM: parseSize(req.MinRAM), MinDisk: parseSize(req.MinDisk), Tags: req.Tags, Exclude: req.Exclude,
+		Policy: policy,
 	})
 	if err != nil {
 		code := string(spawn.CodeOf(err))
