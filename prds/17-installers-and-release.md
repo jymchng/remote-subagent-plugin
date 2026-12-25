@@ -35,7 +35,7 @@ dependency and makes `curl -fsSL … | bash` reliable (REQUIREMENTS.md #15).
 - P17-R4. **Interactive by default**, `--yes` for silent defaults (REQUIREMENTS.md #16).
   All prompts have a flag equivalent: `--name`, `--seed`, `--token`, `--port`,
   `--home`, `--no-service`, `--no-plugin`.
-- P17-R5. **Pipe-safe.** `curl -fsSL URL | bash -s -- --yes --token …` works with
+- P17-R5. **Pipe-safe.** `curl -fsSL URL | sh -s -- --yes --token …` works with
   no TTY. Prompts read from `/dev/tty` when it exists, else use defaults or fail with
   a clear message.
 - P17-R6. **Idempotent.** Re-running upgrades the binary, never regenerates keys or
@@ -57,13 +57,14 @@ dependency and makes `curl -fsSL … | bash` reliable (REQUIREMENTS.md #15).
 
 ## Design
 
-`install.sh` is POSIX-ish bash, under 300 lines, with all real logic in Go. The script
+`install.sh` is POSIX shell plus `local` (since 2.14.0; bash before), about 330 lines, with all real logic in Go. The script
 knows only how to fetch and verify the binary.
 
 ## Interfaces
 
 Release assets: `rsap_<ver>_<os>_<arch>`, `SHA256SUMS`, `SHA256SUMS.sig`, `sbom.json`.
-README commands remain `curl -fsSL …/scripts/install.sh | bash -s -- …`.
+README commands: `curl -fsSL https://rsap.cc-plugins.uvwx.ai/install.sh | sh -s -- …`. The website serves the script of `main`;
+the older `…/scripts/install.sh | bash -s -- …` keeps working.
 
 ## Acceptance criteria
 

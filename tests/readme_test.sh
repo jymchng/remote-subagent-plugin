@@ -20,9 +20,10 @@ bad() { fail=$((fail+1)); echo "FAIL - $1"; [ -z "${2:-}" ] || sed 's/^/       |
 
 # --- the command under test, taken from the README -------------------------------------------------
 V2="$(awk '/^## Install/{f=1;next} /^## Evidence/{f=0} f' "$ROOT/README.md")"   # the Install and Use sections
-# the first and second ```bash blocks of the Install section, each joined into one line
+# the first three ```bash blocks of the Install section, each joined into one line
 block() { awk -v n="$1" '/^```bash/{c++; b=(c==n); next} /^```/{b=0} b' <<<"$V2" | tr '\n' ' ' | sed 's/\\ / /g'; }
-INSTALL_CMD="$(block 1)"; JOIN_CMD="$(block 2)"
+PLAIN_CMD="$(block 1)"; INSTALL_CMD="$(block 2)"; JOIN_CMD="$(block 3)"
+case "$PLAIN_CMD" in *"/install.sh | sh "|*"/install.sh | sh") ok "README has a plain curl | sh install" ;; *) bad "no plain install command in README" "$PLAIN_CMD" ;; esac
 case "$INSTALL_CMD" in *install.sh*"--host"*) ok "README has a first-machine install command" ;; *) bad "no install command in README" "$INSTALL_CMD"; exit 1 ;; esac
 case "$INSTALL_CMD $JOIN_CMD" in *"--version"*) bad "the README's install commands pin a --version: a stable release takes the latest" ;; *) ok "the README's install commands take the latest release (no --version pin)" ;; esac
 case "$JOIN_CMD" in *install.sh*"--token"*) ok "README has a join command with --token" ;; *) bad "no join command in README" "$JOIN_CMD"; exit 1 ;; esac
@@ -58,7 +59,7 @@ FREE="$(python3 -I -c 'import socket
 a=socket.socket(); a.bind(("127.0.0.1",0)); p=a.getsockname()[1]
 b=socket.socket(); b.bind(("127.0.0.1",p+1)); print(p)' 2>/dev/null || echo 47777)"
 # the README's text, with: the download from this checkout's script, a free mesh port, no service unit
-CMD="$(sed "s#curl -fsSL [^ ]*install.sh#cat $ROOT/scripts/install.sh#; s#<ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>#127.0.0.1#; s#bash -s -- #bash -s -- --no-service --listen 127.0.0.1:$FREE #" <<<"$INSTALL_CMD")"
+CMD="$(sed "s#curl -fsSL [^ ]*install.sh#cat $ROOT/scripts/install.sh#; s#<ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>#127.0.0.1#; s#sh -s -- #sh -s -- --no-service --listen 127.0.0.1:$FREE #" <<<"$INSTALL_CMD")"
 
 OUT="$(setsid -w bash -c "$CMD" </dev/null 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ok "README install command exits 0" || bad "README install command rc=$RC" "$OUT"
@@ -72,13 +73,13 @@ rsap mesh ls 2>&1 | grep -q self && ok "rsap mesh ls shows this machine" || bad 
 rsap ping >/dev/null 2>&1 && ok "rsap ping exits 0" || bad "ping"
 
 # the second step of the README: paste the command the installer printed on another machine
-JOIN_PRINTED="$(grep -m1 'install.sh | bash -s -- --token' <<<"$OUT" | sed 's/^ *//')"
-if [ -z "$JOIN_PRINTED" ]; then bad "the installer printed no 'curl ... | bash -s -- --token' command" "$OUT"; else
+JOIN_PRINTED="$(grep -m1 'install.sh | sh -s -- --token' <<<"$OUT" | sed 's/^ *//')"
+if [ -z "$JOIN_PRINTED" ]; then bad "the installer printed no 'curl ... | sh -s -- --token' command" "$OUT"; else
   FREE2="$(python3 -I -c 'import socket
 a=socket.socket(); a.bind(("127.0.0.1",0)); p=a.getsockname()[1]; a.close()
 print(p if p%2==0 else p+1)' 2>/dev/null || echo 47877)"
   H2="$T/home2"; mkdir -p "$H2"
-  JCMD="$(sed "s#curl -fsSL [^ ]*install.sh#cat $ROOT/scripts/install.sh#; s#<NAME>#box2#; s#bash -s -- #bash -s -- --no-service --listen 127.0.0.1:$FREE2 #" <<<"$JOIN_PRINTED")"
+  JCMD="$(sed "s#curl -fsSL [^ ]*install.sh#cat $ROOT/scripts/install.sh#; s#sh -s -- #sh -s -- --no-service --listen 127.0.0.1:$FREE2 --name box2 #" <<<"$JOIN_PRINTED")"
   JOUT="$(HOME="$H2" RSAP_HOME="$H2/.rsap" RSAP_HOOK_ADDR=127.0.0.1:0 PATH="$H2/.local/bin:$PATH" setsid -w bash -c "$JCMD" </dev/null 2>&1)"; JRC=$?
   [ "$JRC" = 0 ] && ok "the printed join command exits 0 on a second machine" || bad "join command rc=$JRC" "$JOUT"
   for _ in $(seq 1 30); do rsap mesh ls 2>/dev/null | grep -q "box2 *up" && break; sleep 1; done

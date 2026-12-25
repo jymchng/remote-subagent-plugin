@@ -28,6 +28,7 @@ jobs:
           shellcheck -S warning -s sh internal/sshhost/script.sh
           shellcheck -S warning tests/nested_e2e.sh tests/results_e2e.sh tests/workspace_e2e.sh tests/agents_e2e.sh tests/w9_results_e2e.sh tests/w10_workspace_e2e.sh
           bash tests/install_test.sh
+          INSTALL_SH=bash bash tests/install_test.sh
           bash tests/launcher_test.sh
           bash tests/readme_test.sh
           bash tests/pii_test.sh

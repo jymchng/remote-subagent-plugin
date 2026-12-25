@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for scripts/install.sh. No network, no real claude, no real $HOME.
-#   bash tests/install_test.sh
+#   bash tests/install_test.sh          the installer in `sh`; INSTALL_SH=bash (or "busybox sh") for another shell
 set -u
+read -ra SH <<<"${INSTALL_SH:-sh}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL="$ROOT/scripts/install.sh"
 FIXTURE="$ROOT/tests/install/fake_rsap.sh"
@@ -67,7 +68,7 @@ new_case() {
   unset FAKE_FAIL FAKE_COSIGN_FAIL RSAP_UNAME_S RSAP_UNAME_M
 }
 run() { # stdout+stderr into $OUT, exit code into $RC
-  OUT=$(PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w bash "$INSTALL" "$@" </dev/null 2>&1); RC=$?
+  OUT=$(PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w "${SH[@]}" "$INSTALL" "$@" </dev/null 2>&1); RC=$?
 }
 log() { cat "$FAKE_LOG"; }
 export RSAP_UNAME_S=Linux
@@ -88,7 +89,7 @@ up
 mesh ls
 mesh token --host 10.0.0.5"
 [ "$(log)" = "$expected" ] && ok "success: subcommands in order with right args" || bad "argv log" "$(log)"
-contains "$OUT" "bash -s -- --token rsap1.FAKETOKEN --name <NAME> --version v1.2.3" && ok "success: prints next-machine command" || bad "next-machine command" "$OUT"
+contains "$OUT" "curl -fsSL https://rsap.cc-plugins.uvwx.ai/install.sh | sh -s -- --token rsap1.FAKETOKEN --version v1.2.3" && ok "success: prints next-machine command" || bad "next-machine command" "$OUT"
 contains "$OUT" "warning: cosign" && bad "cosign present should not warn" || ok "success: cosign present, no warning"
 grep -q -- "--certificate-identity-regexp ^https://github.com/jymchng/remote-subagent-plugin/\\\\.github/workflows/release\\\\.yml@refs/tags/v" "$COSIGN_LOG" \
   && grep -q -- "--certificate-oidc-issuer https://token.actions.githubusercontent.com" "$COSIGN_LOG" \
@@ -181,11 +182,34 @@ run --yes --version v1.2.3 --prefix "$PFX" --name a
 
 # 11. piped mode, no TTY ----------------------------------------------------------------------
 new_case piped
-OUT=$(cat "$INSTALL" | PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w bash -s -- --yes --version v1.2.3 --prefix "$PFX" 2>&1); RC=$?
-[ "$RC" = 0 ] && [ -x "$BIN" ] && grep -q '^mesh init --name ' "$FAKE_LOG" && ok "piped: cat install.sh | bash -s -- --yes works without a tty" || bad "piped rc=$RC" "$OUT"
+OUT=$(cat "$INSTALL" | PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w "${SH[@]}" -s -- --yes --version v1.2.3 --prefix "$PFX" 2>&1); RC=$?
+[ "$RC" = 0 ] && [ -x "$BIN" ] && grep -q '^mesh init --name ' "$FAKE_LOG" && ok "piped: cat install.sh | sh -s -- --yes works without a tty" || bad "piped rc=$RC" "$OUT"
 new_case piped2
-OUT=$(cat "$INSTALL" | PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w bash -s -- --version v1.2.3 --prefix "$PFX" 2>&1); RC=$?
+OUT=$(cat "$INSTALL" | PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" setsid -w "${SH[@]}" -s -- --version v1.2.3 --prefix "$PFX" 2>&1); RC=$?
 [ "$RC" = 0 ] && contains "$OUT" "no terminal to ask on" && ok "piped without --yes: uses defaults, says so" || bad "piped2 rc=$RC" "$OUT"
+
+# 11b. curl | sh in a terminal: it asks, and prints the command for the next machine ------------
+new_case tty
+cat > "$T/tty.py" <<'PY'
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("bash", ["bash", "-c", sys.argv[1]])
+out, answers = b"", [(b"Machine name", b"Desk\n"), (b"background service", b"n\n"), (b"reach this one", sys.argv[2].encode() + b"\n")]
+while True:
+    try: d = os.read(fd, 4096)
+    except OSError: break
+    if not d: break
+    out += d
+    if answers and answers[0][0] in out and out.rstrip().endswith(b"]:"): os.write(fd, answers.pop(0)[1])
+sys.stdout.buffer.write(out); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+PY
+tty_run() { OUT=$(PATH="$CPATH" RSAP_RELEASE_BASE="$BASE" timeout 30 python3 -I "$T/tty.py" "cat '$INSTALL' | ${SH[*]} -s -- --prefix '$PFX'" "$1" 2>&1); RC=$?; }
+tty_run 10.9.8.7
+[ "$RC" = 0 ] && grep -q '^mesh init --name desk$' "$FAKE_LOG" && ! grep -q install-service "$FAKE_LOG" && ok "terminal: the answers are used" || bad "tty rc=$RC" "$OUT"
+grep -q '^mesh token --host 10.9.8.7$' "$FAKE_LOG" && contains "$OUT" "| sh -s -- --token rsap1.FAKETOKEN" && ok "terminal: prints the next machine's command" || bad "tty token" "$OUT"
+new_case tty-none; tty_run none
+[ "$RC" = 0 ] && ! grep -q '^mesh token' "$FAKE_LOG" && contains "$OUT" "re-run with --host" && ok "terminal: 'none' makes no token" || bad "tty none rc=$RC" "$OUT"
 
 # 12. service sandbox (PRD-22 P22-R5) ----------------------------------------------------------
 new_case harden; mkdir -p "$CASE/my proj%1"

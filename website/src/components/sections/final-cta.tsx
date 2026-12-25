@@ -1,15 +1,10 @@
 import { CommandLine } from "@/components/command-line";
 import { Reveal } from "@/components/reveal";
-import { ArrowRight } from "lucide-react";
 import { REPO } from "@/lib/site-data";
 
 export function FinalCta() {
   return (
-    <section className="relative overflow-hidden">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
-        <div className="grid-lines absolute inset-0 opacity-[0.22]" />
-        <div className="absolute inset-x-0 bottom-0 h-64 glow-brand" />
-      </div>
+    <section>
       <div className="mx-auto max-w-6xl px-5 py-20 sm:py-24">
         <Reveal>
           <div className="grid gap-10 rounded-2xl border border-border bg-card/50 p-7 sm:p-10 lg:grid-cols-[1fr_1fr] lg:items-center lg:gap-16">
@@ -27,7 +22,6 @@ export function FinalCta() {
                   className="inline-flex h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors duration-200 hover:bg-primary/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
                   Source on GitHub
-                  <ArrowRight className="size-4" aria-hidden="true" />
                 </a>
                 <a
                   href="#install"
@@ -39,8 +33,8 @@ export function FinalCta() {
             </div>
 
             <div className="min-w-0">
-              <div className="mb-2 flex items-center gap-2 font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
-                from a checkout
+              <div className="mb-2 text-sm text-muted-foreground">
+                From a checkout
               </div>
               <CommandLine
                 code="claude --plugin-dir /path/to/remote-subagent-plugin"

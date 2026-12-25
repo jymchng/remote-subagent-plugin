@@ -6,8 +6,8 @@
 - To see how a tool call is rendered, run interactive `claude` inside `tmux` and use `tmux capture-pane`.
   `-p` output does not show tool labels.
 - Publishing: the public repo is <https://github.com/jymchng/remote-subagent-plugin> (push with `gh`/`git`). The
-  README's `curl -fsSL` commands download from its `main` branch, so a change to `scripts/` reaches users only
-  after a push.
+  README's `curl -fsSL` commands download from the website, which Netlify builds from `main`, so a change to
+  `scripts/install.sh` reaches users only after a merge into `main`.
 - Never run `claude --bg` with `-p`: Claude Code refuses the combination.
 
 ## Go specifics

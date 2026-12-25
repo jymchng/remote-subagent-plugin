@@ -62,7 +62,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 
 | other | role |
 |---|---|
-| `scripts/install.sh` | downloads a signed GitHub release binary, joins or creates a mesh, installs plugin and service |
+| `scripts/install.sh` | downloads a signed GitHub release binary, joins or creates a mesh, installs plugin and service. POSIX shell (`curl … \| sh`); the website's build copies it to `/install.sh` |
 | `tests/*.sh` | installer, launcher and README-command tests (run in CI); `w1_*`/`w2_*` are live runs against a gateway |
 | `tools/loadtest` | load test: real daemons, sessions as threads of stub hosts, network shaper, S3 to S12 report; `benchgate` for CI |
 | `tools/` | `termshot.py` (terminal capture to PNG), `termrec.py` (recorded screens to the data in `website/src/recordings/`), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends), `benchgate.sh` (the benchmark gate of CI and the release), `release-notes.sh` (a version's CHANGELOG section, the release notes) |

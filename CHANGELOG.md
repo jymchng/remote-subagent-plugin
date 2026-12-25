@@ -5,6 +5,24 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-25
+
+### Added
+- `curl -fsSL https://rsap.cc-plugins.uvwx.ai/install.sh | sh` installs RSAP; the website serves `scripts/install.sh`. The commands with the
+  GitHub address and `bash` still work.
+- In a terminal the installer asks for the address other machines use, suggests the one it finds, and prints the command for the next machine.
+
+### Changed
+- The installer runs in any POSIX shell (dash, busybox, bash, macOS `sh`) and no longer needs bash. The command it prints for the next machine
+  can be pasted as it is: the machine is named after its hostname unless `--name` is given.
+- The recordings on the website play at twice the speed, and its install section is one panel.
+- The website opens with a recording of eight machines that all hear each other. The other recordings and the captures of the earlier run are
+  choosers instead of long lists, installing comes before the commands, and text is larger. `website-screenshots/` re-rendered.
+- The website states what was tested as it is now: eight machines on four computers, and fdx and onlybash with a real model.
+
+### Fixed
+- The website's opening raised a script error for visitors who prefer reduced motion.
+
 ## [2.13.2] - 2026-12-25
 
 ### Added
