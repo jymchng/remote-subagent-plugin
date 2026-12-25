@@ -127,7 +127,7 @@ func usage(w io.Writer) {
                    --keep-workdir: rsap gc never deletes its work dir
   policy show <addr>             what stops a session by itself, and when
   policy set <addr> [--timeout D] [--idle-stop D] [--max-turns N]   change it
-  gc [--dry-run] [--older-than 7d] [--json]
+  gc [--dry-run] [--ignored] [--older-than 7d] [--json]
                    remove what stopped sessions of this machine left: their entry and the
                    work dir RSAP made. Work that is nowhere else is kept
   resume <addr> [message] [--json]   start a stopped background session again

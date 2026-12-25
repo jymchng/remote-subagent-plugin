@@ -176,6 +176,7 @@ type adminRequest struct {
 	IdleStop string `json:"idle_stop"`
 	MaxTurns string `json:"max_turns"`
 	Older    string `json:"older_than"` // gc
+	Ignored  bool   `json:"ignored"`    // gc: files that Git ignores may be lost
 	Policies bool   `json:"policies"`   // ls: with the deadlines
 	Keep     bool   `json:"keep"`       // stop: the work dir is not for gc to delete
 }
@@ -221,7 +222,7 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		}
 		reply(c, l)
 	case "gc":
-		reply(c, d.gcOp(ctx, req.Older, req.DryRun))
+		reply(c, d.gcOp(ctx, req.Older, req.DryRun, req.Ignored))
 	case "policy":
 		if req.Sub != "set" {
 			reply(c, d.policyOp(ctx, req.To, nil))

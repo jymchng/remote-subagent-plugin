@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/audit"
@@ -99,9 +100,53 @@ func (o *other) activity(e entity.Entity) Activity {
 		AtRest: !o.stopped && !o.read.IsZero() && !o.busy() && o.st.Dialog == "" && n > 0 && len(o.turns) == n}
 }
 
-// quietTime is how long messages already go to Wake before the last look at a session that is to be stopped: one that
-// was written to its socket just before shows by then.
+// quietTime is how long messages already wait before the last look at a session that is to be stopped: one that was
+// written to its socket just before shows by then.
 const quietTime = 300 * time.Millisecond
+
+// closing is a session that is about to be stopped. Only this process knows of it: the registry, and so everybody who
+// waits for the session, counts it, or hears of it from another machine, says stopped only when its process has gone.
+type closing struct {
+	decided chan struct{} // closed when it is certain whether it is stopped
+	stops   bool          // read it after decided
+}
+
+func (s *Spawner) startClosing(socket string) (decide func(stops bool), end func()) {
+	c := &closing{decided: make(chan struct{})}
+	s.wkMu.Lock()
+	defer s.wkMu.Unlock()
+	if s.closing == nil {
+		s.closing = map[string]*closing{}
+	}
+	s.closing[socket] = c
+	var once sync.Once
+	decide = func(stops bool) { once.Do(func() { c.stops = stops; close(c.decided) }) }
+	return decide, func() {
+		decide(false)
+		s.wkMu.Lock()
+		defer s.wkMu.Unlock()
+		if s.closing[socket] == c {
+			delete(s.closing, socket)
+		}
+	}
+}
+
+// Closing reports whether the session with this messaging socket is being stopped by a policy. A message must then go
+// to Wake. While that is not decided it waits, a fraction of a second.
+func (s *Spawner) Closing(ctx context.Context, socket string) bool {
+	s.wkMu.Lock()
+	c := s.closing[socket]
+	s.wkMu.Unlock()
+	if c == nil {
+		return false
+	}
+	select {
+	case <-c.decided:
+		return c.stops
+	case <-ctx.Done():
+		return true
+	}
+}
 
 // StopIf stops a session for the reason why, which goes into the audit trail. With still, only if that holds for what
 // the session does at the last moment. A message that arrives meanwhile waits, and then wakes the session. Unlike Stop
@@ -136,31 +181,25 @@ func (s *Spawner) StopIf(ctx context.Context, id entity.ID, why string, still fu
 		}
 		return s.stopOtherIf(ctx, o, still)
 	}
+	decide, end := s.startClosing(e.Socket)
+	defer end()
 	if still != nil {
 		f := s.Follow(id)
 		if a, ok := f.Look(); !ok || !still(a) {
 			return false, nil
 		}
-		_ = s.reg.Update(id, func(x *entity.Entity) { x.Status, x.Socket = entity.StatusStopped, "" })
 		_ = sleepCtx(ctx, quietTime)
-		a, _ := f.Look()
-		a.Running, a.AtRest = true, f.rest(e, a)
-		if !still(a) {
-			s.unstop(e)
+		if a, ok := f.Look(); !ok || !still(a) {
 			return false, nil
 		}
 	}
+	decide(true)
 	if err := s.stopAndWait(ctx, e, short); err != nil {
-		s.unstop(e)
 		return false, err
 	}
 	s.cancelTrack(id)
 	_ = s.reg.Update(id, func(x *entity.Entity) { x.Status, x.Socket, x.PID = entity.StatusStopped, "", 0 })
 	return true, nil
-}
-
-func (s *Spawner) unstop(e entity.Entity) {
-	_ = s.reg.Update(e.ID, func(x *entity.Entity) { x.Status, x.Socket, x.PID = e.Status, e.Socket, e.PID })
 }
 
 // Alive reports whether the session has a process, whatever the registry says.

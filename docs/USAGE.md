@@ -239,7 +239,11 @@ a transcript, or the directory of a session you stopped with `rsap stop --keep-w
 committed, or commits that you have not brought home with `rsap fetch`, is kept, and `rsap gc` names it with the reason. The same goes for
 files in a directory without a Git repository. Directories of sessions started by RSAP 2.14.0 or older stay where they are.
 
-`session.gc_after = "14d"` does this once a day.
+Files that Git ignores, such as a `.env`, a local database or `node_modules`, are in no commit, and `rsap fetch` does not bring them either.
+They keep a session too, and `rsap gc` names one of them. If you do not need them, `rsap gc --ignored` deletes them with the directory; it gives
+up nothing else. Compare `rsap gc --dry-run` with `rsap gc --dry-run --ignored` first.
+
+`session.gc_after = "14d"` does this once a day, never with `--ignored`.
 
 ## Other coding agents
 

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/audit"
@@ -46,6 +47,11 @@ type lifeRec struct {
 	Quiet bool   `json:"quiet,omitempty"` // --notify off
 	Dir   string `json:"dir,omitempty"`   // the directory that RSAP made for it (gc.go)
 	Keep  bool   `json:"keep,omitempty"`  // and that stays (rsap stop --keep-workdir)
+
+	// End is why the session is being stopped, and Code the limit's code, from just before the stop until its parent has
+	// been told. After a crash in between, resume tells it.
+	End  string `json:"end,omitempty"`
+	Code string `json:"code,omitempty"`
 
 	touched  int64 // ms: a message was handed to it
 	stopping bool
@@ -239,7 +245,7 @@ func (l *life) take(id entity.ID) *lifeRec {
 		return nil
 	}
 	c := *r
-	c.Dir, c.touched, c.stopping, c.retry = "", 0, false, 0
+	c.Dir, c.touched, c.stopping, c.retry, c.End, c.Code = "", 0, false, 0, "", ""
 	return &c
 }
 
@@ -268,6 +274,7 @@ func (l *life) run(ctx context.Context) {
 	case <-ctx.Done():
 		return
 	}
+	l.ended()
 	t := time.NewTimer(0)
 	defer t.Stop()
 	for {
@@ -378,7 +385,8 @@ func (l *life) enforce(id entity.ID) (left time.Duration) {
 		if now < r.retry {
 			return time.Duration(r.retry-now) * time.Millisecond
 		}
-		r.stopping = true
+		r.stopping, r.End, r.Code = true, m.why(r), m.code
+		l.save()
 		c := *r
 		l.d.goRun(func() { l.stop(id, m, c) })
 		return 0
@@ -409,6 +417,10 @@ func (l *life) stop(id entity.ID, m limit, was lifeRec) {
 		r.stopping, r.retry = false, 0
 		if err != nil || !stopped {
 			r.retry = l.now() + stopRetry.Milliseconds()
+			if l.d.ctx.Err() == nil { // else the next daemon finds out what has become of it
+				r.End, r.Code = "", ""
+				l.save()
+			}
 		}
 	}
 	l.mu.Unlock()
@@ -424,11 +436,40 @@ func (l *life) stop(id entity.ID, m limit, was lifeRec) {
 	}
 }
 
+// ended is what stopped has to tell when the daemon ended before it could.
+func (l *life) ended() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id, r := range l.recs {
+		if r.End == "" {
+			continue
+		}
+		if e, ok := l.d.Registry.Get(id); ok && !running(e) {
+			why, code := r.End, r.Code
+			l.d.goRun(func() { l.stopped(id, why, code) })
+		} else {
+			r.End, r.Code = "", "" // it runs: what is due is due again
+		}
+	}
+}
+
 // stopped tells the parent (P26-R6). code: see limit.
 func (l *life) stopped(id entity.ID, why, code string) {
+	if l.tell(id, why, code) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if r := l.recs[id]; r != nil && r.End != "" && !r.stopping {
+			r.End, r.Code = "", ""
+			l.save()
+		}
+	}
+}
+
+// tell reports false when the daemon ended first.
+func (l *life) tell(id entity.ID, why, code string) bool {
 	e, ok := l.d.Registry.Get(id)
 	if !ok {
-		return
+		return true
 	}
 	name := firstNonEmpty(e.Alias, string(id))
 	text := fmt.Sprintf("[RSAP] %s (%s) stopped: %s.", name, id, why)
@@ -446,13 +487,13 @@ func (l *life) stopped(id entity.ID, why, code string) {
 	quiet := l.recs[id] != nil && l.recs[id].Quiet
 	l.mu.Unlock()
 	if e.Parent == "" || quiet {
-		return
+		return true
 	}
 	parent := l.d.nowID(e.Parent)
 	if p, ok := l.d.Registry.Get(parent); !ok || code == "" && !running(p) {
-		return // a session that is stopped itself is not woken to hear that another one rests
+		return true // a session that is stopped itself is not woken to hear that another one rests
 	}
-	l.d.notify.send(l.d.ctx, id, parent, name, "uds:"+l.d.Peers.SocketFor(*e), text)
+	return l.d.notify.send(l.d.ctx, id, parent, name, "uds:"+l.d.Peers.SocketFor(*e), text)
 }
 
 // shift compares the clocks. The wall clock moves against the others when it is set, and when the machine sleeps.
@@ -554,6 +595,9 @@ func (l *life) deliver(ctx context.Context, id entity.ID, line []byte) error {
 }
 
 func (l *life) dial(ctx context.Context, socket string) (net.Conn, error) {
+	if l.d.Spawner.Closing(ctx, socket) {
+		return nil, fmt.Errorf("the session is being stopped: %w", syscall.ECONNREFUSED) // the router then wakes it
+	}
 	if id := l.bySocket(socket); id != "" {
 		if err := l.refuse(id); err != nil {
 			return nil, err
@@ -667,6 +711,15 @@ func (l *life) occupied(but entity.ID) (out []entity.Entity) {
 	return out
 }
 
+func (l *life) ending(id entity.ID, why string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.recs[id]; r != nil && !r.stopping {
+		r.End, r.Code = why, ""
+		l.save()
+	}
+}
+
 func (l *life) evict(ctx context.Context, from []entity.Entity, limit int) bool {
 	type idler struct {
 		id    entity.ID
@@ -697,6 +750,7 @@ func (l *life) evict(ctx context.Context, from []entity.Entity, limit int) bool 
 	slices.SortFunc(idle, func(a, b idler) int { return cmp.Or(cmp.Compare(a.since, b.since), cmp.Compare(a.id, b.id)) })
 	why := fmt.Sprintf("idle, and its machine may run %d session(s) (session.max_running)", limit)
 	for _, x := range idle {
+		l.ending(x.id, why)
 		stopped, err := l.d.Spawner.StopIf(ctx, x.id, why, func(a spawn.Activity) bool { return a.AtRest && a.Turns == x.turns })
 		if err != nil {
 			l.d.log.Warn("cannot stop an idle session to make room", "id", x.id, "err", err)
@@ -706,6 +760,7 @@ func (l *life) evict(ctx context.Context, from []entity.Entity, limit int) bool 
 			l.d.goRun(func() { l.stopped(x.id, why, "") })
 			return true
 		}
+		l.ending(x.id, "")
 	}
 	return false
 }

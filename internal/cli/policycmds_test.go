@@ -12,7 +12,7 @@ import (
 func TestPolicyAndGCCommands(t *testing.T) {
 	e := newEnv(t)
 	for _, args := range [][]string{{"policy"}, {"policy", "frob"}, {"policy", "show"}, {"policy", "set", "a", "b"}, {"policy", "show", "a", "--timeout", "1h"},
-		{"gc", "x"}, {"stop", "x", "--tree", "--keep-workdir"}} {
+		{"gc", "x"}, {"gc", "--ignored", "x"}, {"stop", "x", "--tree", "--keep-workdir"}} {
 		if _, _, code := e.run(nil, args...); code != ExitUsage {
 			t.Errorf("%v exits %d", args, code)
 		}

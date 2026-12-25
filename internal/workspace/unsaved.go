@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -31,7 +32,8 @@ func CopyTop(top string) bool {
 }
 
 // Unsaved says what would be lost with the directory dir, "" for nothing: files that are in no repository, changes that
-// are not committed, and commits that no other repository is known to have.
+// are not committed, and commits that no other repository is known to have. Files that Git ignores are not looked at:
+// see Ignored.
 func Unsaved(ctx context.Context, dir string) string {
 	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
 		return unsavedRepo(ctx, dir)
@@ -89,15 +91,9 @@ func unsavedRepo(ctx context.Context, top string) string {
 	}
 	trees = strings.Fields(saved)
 
-	list, err := r.list(ctx, "worktree", "list", "--porcelain", "-z")
+	where, err := worktrees(ctx, r)
 	if err != nil {
 		return unknown(err)
-	}
-	var where []string
-	for _, l := range list {
-		if p, ok := strings.CutPrefix(l, "worktree "); ok && isDir(p) {
-			where = append(where, p)
-		}
 	}
 	args := []string{"rev-list", "--count", "--branches", "--tags"}
 	for _, w := range where {
@@ -129,6 +125,97 @@ func unsavedRepo(ctx context.Context, top string) string {
 		return "it has " + n + " commit(s) that no other repository is known to have"
 	}
 	return ""
+}
+
+// Ignored names a file or directory below dir that Git ignores, "" when there is none. Such files are in no commit and
+// `rsap fetch` does not bring them, so the one in dir may be the only copy. A directory that is ignored as a whole is
+// not walked.
+func Ignored(ctx context.Context, dir string) (string, error) {
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		return ignoredRepo(ctx, dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if _, err := os.Lstat(filepath.Join(p, ".git")); err != nil || !e.IsDir() {
+			continue // Unsaved has looked at all of it
+		}
+		if name, err := ignoredRepo(ctx, p); name != "" || err != nil {
+			return filepath.Join(e.Name(), name), err
+		}
+	}
+	return "", nil
+}
+
+func ignoredRepo(ctx context.Context, top string) (string, error) {
+	where, err := worktrees(ctx, repo{dir: top})
+	if err != nil {
+		return "", err
+	}
+	for _, w := range where {
+		if name, err := ignoredIn(ctx, w, where); name != "" || err != nil {
+			if rel, rerr := filepath.Rel(top, w); rerr == nil && filepath.IsLocal(rel) {
+				name = filepath.Join(rel, name)
+			}
+			return name, err
+		}
+	}
+	return "", nil
+}
+
+// IgnoredWorktree is Ignored for one worktree of a repository that stays.
+func IgnoredWorktree(ctx context.Context, dir string) (string, error) {
+	return ignoredIn(ctx, dir, nil)
+}
+
+func ignoredIn(ctx context.Context, dir string, nested []string) (string, error) {
+	list, err := repo{dir: dir}.list(ctx, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory")
+	if err != nil {
+		return "", err
+	}
+	for _, name := range list {
+		p := filepath.Join(dir, name)
+		inside := false // a worktree, which is looked at by itself, lies in this ignored directory, or is it
+		for _, n := range nested {
+			if rel, err := filepath.Rel(p, n); err == nil && filepath.IsLocal(rel) {
+				inside = true
+			}
+		}
+		if !inside {
+			return strings.TrimSuffix(name, "/"), nil
+		}
+		found := ""
+		err := filepath.WalkDir(p, func(f string, e fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return err
+			case e.IsDir() && slices.Contains(nested, f):
+				return filepath.SkipDir
+			case !e.IsDir():
+				found, _ = filepath.Rel(dir, f)
+				return filepath.SkipAll
+			}
+			return nil
+		})
+		if found != "" || err != nil {
+			return found, err
+		}
+	}
+	return "", nil
+}
+
+// worktrees are the working trees of a repository that exist, the main one included.
+func worktrees(ctx context.Context, r repo) (where []string, err error) {
+	list, err := r.list(ctx, "worktree", "list", "--porcelain", "-z")
+	for _, l := range list {
+		if p, ok := strings.CutPrefix(l, "worktree "); ok && isDir(p) {
+			where = append(where, p)
+		}
+	}
+	return where, err
 }
 
 // UnsavedWorktree is Unsaved for one worktree of a repository that stays: its commits are safe when another branch has

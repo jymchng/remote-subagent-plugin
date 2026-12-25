@@ -51,6 +51,26 @@ OUT=$(m a send --wait 30 idler "are you there?" 2>"$E/err") || fail "send: $OUT 
 has "$OUT" "are you there?" || fail "it was not woken: $OUT"
 stopped a idler 20
 
+say "the daemon is killed while it stops a session: the next one stops it, or tells the parent"
+m a spawn remote --machine b --name crash --idle-stop 2s --wait 10 "x" >/dev/null || fail "spawn crash"
+python3 - "$E/b/.rsap" <<'PY' || fail "no stop was seen to begin"
+import json, os, signal, sys, time
+home, end = sys.argv[1], time.time() + 20
+while time.time() < end:
+    try:
+        if any(r.get("end") == "idle 2s" for r in json.load(open(home + "/policies.json"))["sessions"].values()):
+            os.kill(int(open(home + "/rsapd.pid").read().split()[0]), signal.SIGKILL)
+            sys.exit(0)
+    except (OSError, ValueError):
+        pass
+    time.sleep(0.01)
+sys.exit(1)
+PY
+if grep -rqF "stopped: idle 2s" "$E/a/.claude/projects"; then fail "the parent was told before the stop"; fi
+m b up >/dev/null
+stopped a crash 20
+told "stopped: idle 2s"
+
 say "policy set and show, and a restart of the daemon keeps them"
 m a policy set idler --idle-stop 0 --timeout 1h --max-turns 7 >/dev/null || fail "policy set"
 m b down >/dev/null; m b up >/dev/null
@@ -97,7 +117,7 @@ R="$E/repo"; git init -q -b main "$R"; echo one > "$R/f"; git -C "$R" add .
 git -C "$R" config user.name t; git -C "$R" config user.email t@localhost; git -C "$R" commit -q -m x
 m a spawn remote --machine b --name fixer --repo "$R" --wait 10 x >/dev/null || fail "spawn --repo"
 COPY=$(find "$E/b/.rsap/work/fixer" -mindepth 1 -maxdepth 1 -type d)
-echo two >> "$COPY/f"
+echo two >> "$COPY/f"; echo secret.env >> "$COPY/.git/info/exclude"; echo x > "$COPY/secret.env"
 mkdir "$E/named"; m a spawn remote --machine b --name named --cwd "$E/named" --wait 10 x >/dev/null || fail "spawn --cwd"
 m a spawn remote --machine b --name kept --wait 10 x >/dev/null || fail "kept"
 m a stop fixer --yes >/dev/null; m a stop named --yes >/dev/null; m a stop kept --yes --keep-workdir >/dev/null || fail "--keep-workdir"
@@ -113,7 +133,9 @@ m b gc --older-than 0 >/dev/null || fail "gc"
 [ "$(status b idler) $(status b named) $(status b fixer)" = "gone gone stopped" ] || fail "the entries after gc: $(m b ls)"
 [ "$(find "$E/b/.claude/projects" -name '*.jsonl' | wc -l)" -ge 9 ] || fail "a transcript is gone"
 m a fetch fixer --into "$R" >/dev/null || fail "fetch"
-OUT=$(m b gc --older-than 0); has "$OUT" "removed" && has "$OUT" "(fixer)" || fail "gc after the fetch: $OUT"
+OUT=$(m b gc --older-than 0); has "$OUT" "Git ignores and no other place has, such as secret.env" && [ -e "$COPY/secret.env" ] || fail "gc of ignored files: $OUT"
+OUT=$(m b gc --older-than 0 --dry-run --ignored); has "$OUT" "would remove" && has "$OUT" "such as secret.env" && [ -e "$COPY/secret.env" ] || fail "gc --dry-run --ignored: $OUT"
+OUT=$(m b gc --older-than 0 --ignored); has "$OUT" "removed" && has "$OUT" "(fixer)" || fail "gc after the fetch: $OUT"
 [ ! -e "$COPY" ] || fail "$COPY is still there"
 git -C "$R" show rsap/fixer:f | grep -qx two || fail "the work that was fetched"
 [ "$(status b third)" != gone ] || fail "third"

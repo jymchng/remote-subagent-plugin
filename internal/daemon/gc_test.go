@@ -111,17 +111,17 @@ func TestGC(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if g := r.d.gcOp(ctx, "", true); g.Code != "" || len(g.Removed)+len(g.Kept) != 0 {
+	if g := r.d.gcOp(ctx, "", true, false); g.Code != "" || len(g.Removed)+len(g.Kept) != 0 {
 		t.Fatalf("they have only just stopped: %+v", g)
 	}
-	if g := r.d.gcOp(ctx, "soon", true); g.Code != "bad_request" {
+	if g := r.d.gcOp(ctx, "soon", true, false); g.Code != "bad_request" {
 		t.Fatalf("%+v", g)
 	}
-	dry := r.d.gcOp(ctx, "0", true)
+	dry := r.d.gcOp(ctx, "0", true, false)
 	if !exists(empty.Cwd) || r.status(empty.ID) == "" {
 		t.Fatal("a dry run removed something")
 	}
-	g := r.d.gcOp(ctx, "0", false)
+	g := r.d.gcOp(ctx, "0", false, false)
 	if names(dry.Removed) != names(g.Removed) || names(dry.Kept) != names(g.Kept) {
 		t.Errorf("the dry run said %v, kept %v; it was %v, kept %v", names(dry.Removed), names(dry.Kept), names(g.Removed), names(g.Kept))
 	}
@@ -248,5 +248,117 @@ func TestClaim(t *testing.T) {
 		if got := l.claim(c.cwd, c.own); got != c.want {
 			t.Errorf("claim(%q, %v) = %q, want %q", c.cwd, c.own, got, c.want)
 		}
+	}
+}
+
+// What Git ignores is in no commit and `rsap fetch` does not bring it: only --ignored gives it up, and nothing else.
+func TestGCKeepsIgnoredFiles(t *testing.T) {
+	r := policyRig(t)
+	ctx := context.Background()
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	put := func(p, s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	from := filepath.Join(r.root, "from")
+	git(r.root, "init", "-q", from)
+	put(filepath.Join(from, ".gitignore"), ".env\n")
+	git(from, "add", ".")
+	git(from, "commit", "-q", "-m", "x")
+	clone := func(alias string) entity.Entity { // a repository in a subdirectory of the work dir, all of it saved
+		e := r.gone(alias, "")
+		git(e.Cwd, "clone", "-q", from, "repo")
+		return e
+	}
+	env := clone("env")
+	put(filepath.Join(env.Cwd, "repo", ".env"), "SECRET")
+	both := clone("both")
+	put(filepath.Join(both.Cwd, "repo", ".env"), "SECRET")
+	put(filepath.Join(both.Cwd, "repo", "new"), "work")
+	clean := clone("clean")
+
+	if g := r.d.gcOp(ctx, "0", true, false); names(g.Removed) != "clean" || !has(g.Kept, "env", "Git ignores and no other place has, such as repo/.env") || !has(g.Kept, "both", "not committed") {
+		t.Fatalf("%+v", g)
+	}
+	g := r.d.gcOp(ctx, "0", true, true)
+	if len(g.Removed) != 2 || len(g.Kept) != 1 || !has(g.Kept, "both", "not committed") {
+		t.Fatalf("%+v", g)
+	}
+	for _, x := range g.Removed {
+		if (x.Alias == "env") != (x.Ignored == "repo/.env") {
+			t.Errorf("%+v", x)
+		}
+	}
+	if d := r.d.life.gc(ctx, 0, false, false); names(d.Removed) != "clean" || exists(clean.Cwd) || !exists(filepath.Join(env.Cwd, "repo", ".env")) {
+		t.Fatalf("%+v", d)
+	}
+	// The daily clean-up does not take it either.
+	r.session("gc_after = \"1s\"")
+	until(t, long, "the daily clean-up", func() bool {
+		r.d.life.wakeUp()
+		b, _ := os.ReadFile(filepath.Join(r.d.cfg.Home, "audit.log"))
+		return strings.Count(string(b), "kept: it has files that Git ignores") >= 2
+	})
+	if !exists(filepath.Join(env.Cwd, "repo", ".env")) || r.status(env.ID) == "" {
+		t.Fatal("the daily clean-up deleted ignored files")
+	}
+	if g := r.d.gcOp(ctx, "0", false, true); names(g.Removed) != "env" || exists(env.Cwd) || !exists(both.Cwd) {
+		t.Fatalf("%+v", g)
+	}
+}
+
+// The worktree that `claude rm` deletes, in a repository of the user, gets the same questions.
+func TestGCAsksAboutTheWorktreeOfClaudeCode(t *testing.T) {
+	r := policyRig(t)
+	ctx := context.Background()
+	repo := filepath.Join(r.root, "repo")
+	wt := filepath.Join(repo, ".claude", "worktrees", "w")
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git(r.root, "init", "-q", repo)
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".env\n.claude/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(repo, "add", ".")
+	git(repo, "commit", "-q", "-m", "x")
+	git(repo, "worktree", "add", "-q", "-b", "w", wt)
+	e := r.gone("w", repo)
+	_, short, _ := e.ID.Split()
+	job := filepath.Join(r.cfg.ClaudeHome, "jobs", short)
+	if err := os.MkdirAll(job, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(job, "state.json"), []byte(`{"worktreePath":"`+wt+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ file, why string }{{".env", "Git ignores"}, {"new", "not committed"}} {
+		p := filepath.Join(wt, c.file)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if g := r.d.gcOp(ctx, "0", false, false); !has(g.Kept, "w", c.why) || g.Kept[0].Dir != wt || r.status(e.ID) == "" {
+			t.Fatalf("%s: %+v", c.file, g)
+		}
+		ignored := c.file == ".env"
+		if g := r.d.gcOp(ctx, "0", true, true); has(g.Removed, "w", "") != ignored {
+			t.Fatalf("%s with --ignored: %+v", c.file, g)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g := r.d.gcOp(ctx, "0", false, false); !has(g.Removed, "w", "") || !exists(filepath.Join(repo, ".gitignore")) {
+		t.Fatalf("%+v", g)
 	}
 }

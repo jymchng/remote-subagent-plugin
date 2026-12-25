@@ -34,7 +34,7 @@ var commandTree = map[string]struct {
 	"resume":          {flags: []string{"--json"}},
 	"tail":            {flags: []string{"-n", "--json"}},
 	"policy":          {subs: []string{"show", "set"}, flags: []string{"--timeout", "--idle-stop", "--max-turns", "--json"}},
-	"gc":              {flags: []string{"--dry-run", "--older-than", "--json"}},
+	"gc":              {flags: []string{"--dry-run", "--ignored", "--older-than", "--json"}},
 	"alias":           {subs: []string{"ls", "set", "rm"}, flags: []string{"--json"}},
 	"resolve":         {flags: []string{"--json"}},
 	"msg":             {flags: []string{"--from", "-n", "--json"}},

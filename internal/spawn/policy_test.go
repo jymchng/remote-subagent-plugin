@@ -92,13 +92,45 @@ func TestStopIf(t *testing.T) {
 	}
 	w.rests(w.sp.Follow(r.ID))
 	before, _ := w.reg.Get(r.ID)
+	for end := time.Now().Add(10 * time.Second); before.Status != entity.StatusIdle && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		before, _ = w.reg.Get(r.ID)
+	}
 	asked := 0
-	done, err := w.sp.StopIf(ctx, r.ID, "idle", func(a Activity) bool { asked++; return asked == 1 }) // work arrives in between
+	during := make(chan bool, 1)
+	done, err := w.sp.StopIf(ctx, r.ID, "idle", func(a Activity) bool { // work arrives in between
+		if e, _ := w.reg.Get(r.ID); *e != *before {
+			t.Errorf("nobody may take it for stopped yet: %+v", e)
+		}
+		if asked++; asked == 2 {
+			go func() { during <- w.sp.Closing(ctx, before.Socket) }()
+			select {
+			case x := <-during:
+				t.Errorf("a message did not wait for the decision: %v", x)
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		return asked == 1
+	})
+	if <-during {
+		t.Error("the stop was called off, and the message goes to Wake all the same")
+	}
 	if e, _ := w.reg.Get(r.ID); done || err != nil || asked != 2 || !w.sp.Alive(r.ID) || e.Status != before.Status || e.PID != before.PID || e.Socket != before.Socket {
 		t.Fatalf("called off: %v %v, asked %d, %+v", done, err, asked, e)
 	}
-	if done, err := w.sp.StopIf(ctx, r.ID, "idle", atRest); !done || err != nil {
+	if done, err := w.sp.StopIf(ctx, r.ID, "idle", func(a Activity) bool {
+		if e, _ := w.reg.Get(r.ID); *e != *before {
+			t.Errorf("%+v", e)
+		}
+		if asked++; asked == 4 {
+			go func() { during <- w.sp.Closing(ctx, before.Socket) }()
+		}
+		time.Sleep(50 * time.Millisecond)
+		return a.AtRest
+	}); !done || err != nil {
 		t.Fatal(done, err)
+	}
+	if !<-during || w.sp.Closing(ctx, before.Socket) {
+		t.Error("a message during the stop belongs to Wake, and later the socket is free")
 	}
 	if e, _ := w.reg.Get(r.ID); e.Status != entity.StatusStopped || w.sp.Alive(r.ID) {
 		t.Fatalf("%+v", e)

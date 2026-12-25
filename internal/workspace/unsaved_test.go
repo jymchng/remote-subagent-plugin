@@ -164,3 +164,70 @@ func TestUnsavedSubmodule(t *testing.T) {
 		t.Fatal(why)
 	}
 }
+
+func TestIgnoredFiles(t *testing.T) {
+	root := isolate(t)
+	ctx := context.Background()
+	repo := newRepo(t, filepath.Join(root, "repo"))
+	write(t, repo, map[string]string{".gitignore": "ignored\n.env\nout/\n.claude/\n"})
+	git(t, repo, "commit", "-q", "-am", "ignore")
+	c := &Cache{Dir: filepath.Join(root, "cache")}
+	out, _, _ := handoff(t, c, repo, filepath.Join(root, "work"), SnapshotOptions{Always: true, Message: "m"})
+	top, parent := out.Top, filepath.Dir(out.Top)
+	want := func(dir, name string) {
+		t.Helper()
+		if why := Unsaved(ctx, dir); why != "" {
+			t.Fatalf("Unsaved: %s", why)
+		}
+		if got, err := Ignored(ctx, dir); got != name || err != nil {
+			t.Fatalf("Ignored = %q %v, want %q", got, err, name)
+		}
+	}
+	want(top, "")
+	want(parent, "")
+	if err := os.MkdirAll(filepath.Join(top, "out", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want(top, "") // nothing is lost with an empty directory
+	write(t, top, map[string]string{".env": "SECRET"})
+	want(top, ".env")
+	want(parent, filepath.Join(filepath.Base(top), ".env")) // the repository is in a subdirectory
+	if err := os.Remove(filepath.Join(top, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, top, map[string]string{"out/deep/a": "x"})
+	want(top, "out") // not walked
+	if err := os.RemoveAll(filepath.Join(top, "out")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A worktree in a directory that is ignored is looked at by itself.
+	git(t, top, "worktree", "add", "-q", "-b", "side", ".claude/worktrees/w")
+	wt := filepath.Join(top, ".claude", "worktrees", "w")
+	want(top, "")
+	if got, err := IgnoredWorktree(ctx, wt); got != "" || err != nil {
+		t.Fatal(got, err)
+	}
+	write(t, wt, map[string]string{"out/db": "x"})
+	want(top, ".claude/worktrees/w/out")
+	if got, err := IgnoredWorktree(ctx, wt); got != "out" || err != nil {
+		t.Fatal(got, err)
+	}
+	if err := os.RemoveAll(filepath.Join(wt, "out")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, top, map[string]string{".claude/settings.local.json": "{}"})
+	want(top, ".claude/settings.local.json")
+
+	if _, err := Ignored(ctx, filepath.Join(root, "none")); err == nil {
+		t.Fatal("a directory that cannot be read")
+	}
+	if err := os.WriteFile(filepath.Join(top, ".git", "HEAD"), []byte("rubbish"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{top, parent} {
+		if _, err := Ignored(ctx, d); err == nil {
+			t.Fatal("a repository that Git cannot read has no ignored files")
+		}
+	}
+}

@@ -470,3 +470,81 @@ func TestPolicyMovesWithTheSession(t *testing.T) {
 		t.Fatalf("%s", j)
 	}
 }
+
+// A message that comes while an idle stop is being decided, and calls it off, reaches the session as it runs.
+func TestMessageCallsOffAStop(t *testing.T) {
+	t.Setenv("FAKE_LISTEN", "1")
+	r := policyRig(t)
+	boss, _ := bossOf(t, r.d)
+	e := r.mustSpawn(hook.SpawnRequest{Alias: "w", Wait: long, Parent: boss.ID})
+	until(t, long, "at rest", func() bool { a, ok := r.d.Spawner.Follow(e.ID).Look(); return ok && a.AtRest })
+	before, _ := r.d.Registry.Get(e.ID)
+	sent := make(chan SendReply, 1)
+	n := 0
+	done, err := r.d.Spawner.StopIf(context.Background(), e.ID, "idle", func(spawn.Activity) bool {
+		if n++; n == 1 {
+			go func() {
+				sent <- r.d.deliverLine(context.Background(), string(e.ID), messageLine("", "uds:"+boss.Socket, "boss", "just in time"), router.Envelope{Local: boss.ID})
+			}()
+		}
+		return n == 1
+	})
+	if s := <-sent; done || err != nil || s.Result != "delivered" {
+		t.Fatal(done, err, s)
+	}
+	until(t, long, "it has the message", func() bool { return strings.Contains(transcriptOf(r.d, e.SessionID), "just in time") })
+	if x, _ := r.d.Registry.Get(e.ID); x.PID != before.PID || strings.Contains(transcriptOf(r.d, e.SessionID), "reply to: <cross") {
+		t.Fatalf("it was stopped and started again: %+v", x)
+	}
+}
+
+// The daemon ends between the decision to stop a session and the message to its parent.
+func TestStopInterruptedByACrash(t *testing.T) {
+	r := policyRig(t)
+	boss, _ := bossOf(t, r.d)
+	gone := r.mustSpawn(hook.SpawnRequest{Alias: "gone", Wait: long, Parent: boss.ID, Policy: entity.Policy{IdleStop: time.Hour}})
+	runs := r.mustSpawn(hook.SpawnRequest{Alias: "runs", Wait: long, Parent: boss.ID, Policy: entity.Policy{IdleStop: 2 * time.Second}})
+	if _, err := r.d.Spawner.StopIf(context.Background(), gone.ID, "idle 1h", nil); err != nil {
+		t.Fatal(err)
+	}
+	r.d.life.mu.Lock()
+	r.d.life.recs[gone.ID].End = "idle 1h"
+	r.d.life.recs[runs.ID].End = "idle 2s"
+	r.d.life.save()
+	saved, _ := os.ReadFile(r.d.life.path)
+	r.d.life.mu.Unlock()
+	reg := *mustGet(t, r.d, runs.ID)
+	r.d.Close()
+	if err := os.WriteFile(r.d.life.path, saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(r.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	r.d = d
+	boss, inbox := bossOf(t, d)
+	<-d.settled
+	if e := mustGet(t, d, runs.ID); !running(e) || e.PID != reg.PID {
+		t.Fatalf("the session that runs: %+v", e)
+	}
+	got := bodyOf(t, inbox.next(t)) + bodyOf(t, inbox.next(t))
+	if !strings.Contains(got, "gone (") || !strings.Contains(got, "stopped: idle 1h") || !strings.Contains(got, "runs (") || !strings.Contains(got, "stopped: idle 2s") {
+		t.Errorf("%s", got)
+	}
+	until(t, long, "stopped", r.stopped(runs.ID))
+	until(t, long, "nothing more to tell", func() bool { return r.rec(gone.ID).End == "" && r.rec(runs.ID).End == "" })
+}
+
+func mustGet(t *testing.T, d *Daemon, id entity.ID) *entity.Entity {
+	t.Helper()
+	e, ok := d.Registry.Get(id)
+	if !ok {
+		t.Fatalf("%s is not registered", id)
+	}
+	return e
+}

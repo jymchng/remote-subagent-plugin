@@ -84,7 +84,10 @@ and a stop that can be called off, `workspace/unsaved.go` the check for work tha
   next deadline otherwise, at most a minute. No goroutine per session.
 - **Idle** is: the last turn has ended and Claude Code does not say busy or waiting. A turn that was broken off counts as over when the
   session says idle and its transcript has been quiet for a minute. A message that arrives during an idle stop calls the stop off or wakes
-  the session.
+  the session. In the 300 ms before the last look only the daemon knows that a stop is under way, and holds messages back: the registry says
+  `stopped` when the process has gone, so no waiter, budget or other machine takes a stop that is called off for a real one.
+- **A crash** during a stop. The reason is written to `policies.json` before the stop. The next daemon tells the parent if the session has
+  stopped, and otherwise looks at the policy again.
 - **Clocks.** Deadlines are wall-clock times. A jump against the monotonic clock of more than 5 s is split, with the time since boot, into
   sleep and a clock that was set. Setting the clock moves all deadlines along. Sleep counts for `--timeout`, and not as idle time.
   Where the time since boot is not known (macOS), a jump forward counts as sleep.
@@ -92,7 +95,9 @@ and a stop that can be called off, `workspace/unsaved.go` the check for work tha
   `turn_budget_exhausted`. R1 did not say so; waking the session would have defeated the limit.
 - **R4** counts a session that is being started. `--idle-stop 0` also exempts a session from making room. A move to a full machine follows the same rule.
 - **R5** deletes only directories that RSAP recorded when it made them. `rsap fetch` tells the session's machine which commit has arrived. Files
-  in a directory without a repository count as work that is nowhere else. A session with such work keeps its entry too, so that it can still be
+  in a directory without a repository count as work that is nowhere else. So do files that Git ignores (`.env`, a local database), because
+  `rsap fetch` does not bring them; `rsap gc --ignored` accepts the loss of those and of nothing else, and `session.gc_after` never does. This
+  also holds for the worktree that `claude rm` deletes. An ignored directory such as `node_modules` is named and not walked. A session with such work keeps its entry too, so that it can still be
   fetched. A dry run and a real one use the same code.
 - **For later.** A token budget (PRD-42) is one more entry of the table `limits`; a queue (PRD-31) replaces the refusal in `makeRoom`.
 - **Tests.** `daemon/policy_test.go`, `daemon/gc_test.go`, `spawn/policy_test.go`, `workspace/unsaved_test.go`, `tests/lifecycle_e2e.sh`.

@@ -137,14 +137,15 @@ func deadlines(e daemon.Listed, now time.Time) string {
 func cmdGC(args []string, stdout, stderr io.Writer) int {
 	fs, asJSON := newFlags("gc", stderr)
 	dry := fs.Bool("dry-run", false, "only show what would be removed")
+	ignored := fs.Bool("ignored", false, "also delete files that Git ignores (.env, databases, build output); without it they keep a session")
 	older := fs.String("older-than", "7d", "only sessions stopped for longer than this")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil || len(pos) != 0 {
-		fmt.Fprintln(stderr, "usage: rsap gc [--dry-run] [--older-than 7d] [--json]")
+		fmt.Fprintln(stderr, "usage: rsap gc [--dry-run] [--ignored] [--older-than 7d] [--json]")
 		return ExitUsage
 	}
 	var r daemon.GCReply
-	if err := adminRPCTimeout(map[string]any{"op": "gc", "dry_run": *dry, "older_than": *older}, &r, 30*time.Minute); err != nil {
+	if err := adminRPCTimeout(map[string]any{"op": "gc", "dry_run": *dry, "ignored": *ignored, "older_than": *older}, &r, 30*time.Minute); err != nil {
 		if running() {
 			fmt.Fprintln(stderr, "rsap gc:", err)
 			return ExitGeneric
@@ -166,6 +167,9 @@ func cmdGC(args []string, stdout, stderr io.Writer) int {
 		what := "its entry"
 		if x.Dir != "" {
 			what += " and " + x.Dir
+		}
+		if x.Ignored != "" {
+			what += ", with files that Git ignores, such as " + x.Ignored
 		}
 		fmt.Fprintf(stdout, "%s %s (%s), stopped %s: %s\n", verb, x.ID, x.Alias, x.StoppedAt.Local().Format("2006-01-02 15:04"), what)
 	}

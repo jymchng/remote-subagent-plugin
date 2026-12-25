@@ -24,6 +24,9 @@ import (
 //   - No other session works in it.
 //   - It holds nothing that is not in another repository (workspace.Unsaved). Otherwise the session stays as it is, and
 //     is named, so that `rsap fetch` and `rsap cp` can still get the work.
+//   - It holds nothing that Git ignores (workspace.Ignored), such as a .env or a database: that is in no commit, and
+//     `rsap fetch` does not bring it. Only `rsap gc --ignored` accepts the loss, and only of such files; the daily
+//     clean-up never does.
 //
 // Transcripts are Claude Code's and are never touched.
 
@@ -113,8 +116,9 @@ type GCItem struct {
 	ID        string    `json:"id"`
 	Alias     string    `json:"alias,omitempty"`
 	StoppedAt time.Time `json:"stopped_at"`
-	Dir       string    `json:"dir,omitempty"` // removed with it; of one that is kept, where the work is
-	Why       string    `json:"why,omitempty"` // it is kept
+	Dir       string    `json:"dir,omitempty"`     // removed with it; of one that is kept, where the work is
+	Why       string    `json:"why,omitempty"`     // it is kept
+	Ignored   string    `json:"ignored,omitempty"` // removed: a file or directory that Git ignored, lost with it
 }
 
 // GCReply answers "gc". With DryRun, Removed is what would be removed.
@@ -125,7 +129,7 @@ type GCReply struct {
 	Kept    []GCItem `json:"kept"`
 }
 
-func (l *life) gc(ctx context.Context, older time.Duration, dry bool) GCReply {
+func (l *life) gc(ctx context.Context, older time.Duration, dry, ignored bool) GCReply {
 	out := GCReply{DryRun: dry, Removed: []GCItem{}, Kept: []GCItem{}}
 	cut := l.now() - older.Milliseconds()
 	gone := map[entity.ID]bool{}
@@ -142,7 +146,7 @@ func (l *life) gc(ctx context.Context, older time.Duration, dry bool) GCReply {
 			return out
 		}
 		it := GCItem{ID: string(e.ID), Alias: e.Alias, StoppedAt: time.UnixMilli(e.UpdatedAt).UTC()}
-		dir, err := l.clean(ctx, e, cut, dry, gone)
+		dir, lost, err := l.clean(ctx, e, cut, dry, ignored, gone)
 		var k *keptErr
 		switch {
 		case errors.Is(err, errRunsAgain):
@@ -154,12 +158,15 @@ func (l *life) gc(ctx context.Context, older time.Duration, dry bool) GCReply {
 			it.Why = err.Error()
 			out.Kept = append(out.Kept, it)
 		default:
-			it.Dir = dir
+			it.Dir, it.Ignored = dir, lost
 			gone[e.ID] = true
 			out.Removed = append(out.Removed, it)
 		}
 		if !dry {
 			ev := audit.Event{Op: audit.OpGC, ActorMachine: l.d.cfg.Machine, Target: it.ID, Alias: it.Alias, Detail: "removed " + firstNonEmpty(dir, "its entry only")}
+			if lost != "" {
+				ev.Detail += ", with files that Git ignored, such as " + lost
+			}
 			if err != nil {
 				ev.Result, ev.Detail = audit.ResultRefused, "kept: "+it.Why
 			}
@@ -180,20 +187,21 @@ func (k *keptErr) Error() string { return k.why }
 
 var errRunsAgain = errors.New("the session runs again")
 
-// clean removes one session. gone are those that were (or, in a dry run, would be) removed before it.
-func (l *life) clean(ctx context.Context, e entity.Entity, cut int64, dry bool, gone map[entity.ID]bool) (dir string, err error) {
+// clean removes one session. gone are those that were (or, in a dry run, would be) removed before it. ignored: files
+// that Git ignores may be lost, and lost names one.
+func (l *life) clean(ctx context.Context, e entity.Entity, cut int64, dry, ignored bool, gone map[entity.ID]bool) (dir, lost string, err error) {
 	sp := l.d.Spawner
 	if !dry { // a message that comes now waits, and then finds the session or does not
 		hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		release, err := sp.Hold(hctx, e.ID)
 		cancel()
 		if err != nil {
-			return "", errRunsAgain
+			return "", "", errRunsAgain
 		}
 		defer release()
 	}
 	if cur, ok := l.d.Registry.Get(e.ID); !ok || !stoppedSince(cur, l.d.cfg.Machine, cut) || sp.Alive(e.ID) {
-		return "", errRunsAgain
+		return "", "", errRunsAgain
 	}
 	if dir = l.workDir(e.ID); dir != "" {
 		if _, err := os.Lstat(dir); os.IsNotExist(err) {
@@ -205,11 +213,11 @@ func (l *life) clean(ctx context.Context, e entity.Entity, cut int64, dry bool, 
 	if dir != "" {
 		root, _, err := ownPath(l.d.cfg.WorkDir, dir)
 		if err != nil {
-			return "", &keptErr{dir, err.Error()}
+			return "", "", &keptErr{dir, err.Error()}
 		}
 		root.Close()
 		if why := workspace.Unsaved(ctx, dir); why != "" {
-			return "", &keptErr{dir, why}
+			return "", "", &keptErr{dir, why}
 		}
 	}
 	// `claude rm` deletes the worktree that Claude Code made for the session. In a repository of the user that is no
@@ -218,28 +226,45 @@ func (l *life) clean(ctx context.Context, e entity.Entity, cut int64, dry bool, 
 	if d := sp.Dir(e); e.With() == "" && d != e.Cwd && (dir == "" || !within(dir, d)) {
 		if wt = d; workspaceExists(d) {
 			if why := workspace.UnsavedWorktree(ctx, d); why != "" {
-				return "", &keptErr{d, "in its worktree: " + why}
+				return "", "", &keptErr{d, "in its worktree: " + why}
 			}
 		}
 	}
+	for _, x := range []struct {
+		dir string
+		in  func(context.Context, string) (string, error)
+	}{{dir, workspace.Ignored}, {wt, workspace.IgnoredWorktree}} {
+		if x.dir == "" || x.dir == wt && !workspaceExists(wt) {
+			continue
+		}
+		name, err := x.in(ctx, x.dir)
+		switch {
+		case err != nil:
+			return "", "", &keptErr{x.dir, "it is not known which files Git ignores: " + err.Error()}
+		case name != "" && !ignored:
+			return "", "", &keptErr{x.dir, "it has files that Git ignores and no other place has, such as " + name + " (rsap gc --ignored deletes them)"}
+		case name != "":
+			lost = firstNonEmpty(lost, name)
+		}
+	}
 	if dry {
-		return dir, nil
+		return dir, lost, nil
 	}
 	left := ""
 	if e.With() == "" {
 		left = sp.Forget(ctx, e.ID)
 	}
 	if left != "" && (dir == "" || !within(dir, left)) {
-		return "", &keptErr{firstNonEmpty(wt, left), "Claude Code keeps its worktree, because of changes that are not committed"}
+		return "", "", &keptErr{firstNonEmpty(wt, left), "Claude Code keeps its worktree, because of changes that are not committed"}
 	}
 	if dir != "" {
 		root, rel, err := ownPath(l.d.cfg.WorkDir, dir)
 		if err != nil {
-			return "", &keptErr{dir, err.Error()}
+			return "", "", &keptErr{dir, err.Error()}
 		}
 		defer root.Close()
 		if err := root.RemoveAll(rel); err != nil {
-			return "", &keptErr{dir, "it cannot be deleted: " + err.Error()}
+			return "", "", &keptErr{dir, "it cannot be deleted: " + err.Error()}
 		}
 		if up := filepath.Dir(rel); up != "." && !l.shared(filepath.Join(l.d.cfg.WorkDir, up), e.ID, gone) {
 			_ = root.Remove(up) // the directory of the alias, when nothing else is in it
@@ -252,11 +277,11 @@ func (l *life) clean(ctx context.Context, e entity.Entity, cut int64, dry bool, 
 		}
 	}
 	if err := sp.Drop(e.ID); err != nil {
-		return "", err
+		return "", "", err
 	}
 	l.d.notify.stopped(e.ID)
 	l.forget(e.ID)
-	return dir, nil
+	return dir, lost, nil
 }
 
 func workspaceExists(dir string) bool {
@@ -276,7 +301,7 @@ func (l *life) shared(dir string, but entity.ID, gone map[entity.ID]bool) bool {
 
 const gcDefault = 7 * 24 * time.Hour
 
-func (d *Daemon) gcOp(ctx context.Context, older string, dry bool) GCReply {
+func (d *Daemon) gcOp(ctx context.Context, older string, dry, ignored bool) GCReply {
 	t := gcDefault
 	if older != "" {
 		var err error
@@ -284,7 +309,7 @@ func (d *Daemon) gcOp(ctx context.Context, older string, dry bool) GCReply {
 			return GCReply{OpError: opErr("bad_request", "--older-than: %v", err)}
 		}
 	}
-	return d.life.gc(ctx, t, dry)
+	return d.life.gc(ctx, t, dry, ignored)
 }
 
 const gcEvery = 24 * time.Hour
@@ -301,7 +326,7 @@ func (l *life) dailyGC() {
 	l.lastGC = now
 	l.save()
 	l.d.goRun(func() {
-		r := l.gc(l.d.ctx, after, false)
+		r := l.gc(l.d.ctx, after, false, false)
 		if len(r.Removed)+len(r.Kept) > 0 {
 			l.d.log.Info("clean-up of stopped sessions", "removed", len(r.Removed), "kept", len(r.Kept))
 		}
