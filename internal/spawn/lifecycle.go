@@ -342,6 +342,12 @@ func (s *Spawner) deliver(ctx context.Context, id entity.ID, lines [][]byte) err
 		if s.currentPID(e) != 0 {
 			return newErr(CodeResumeFailed, "session %s is still running after claude stop", id)
 		}
+	} else {
+		room, err := s.room(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer room.Done()
 	}
 	s.cancelTrack(id)
 

@@ -28,6 +28,7 @@
 //	FAKE_BAD_MODEL      a model name `--bg` rejects with an error exit
 //	FAKE_API_ERROR=1    the first turn ends with an API-error reply and no turn_duration
 //	FAKE_LISTEN=1       sessions take messages on their socket and record them in the transcript
+//	FAKE_STATUS=1       the session file says "idle" when the turn has ended
 //	FAKE_REPLY          the final assistant text (default "reply to: <prompt>")
 package main
 
@@ -379,15 +380,18 @@ func session(args []string) {
 	}
 
 	sfile := filepath.Join(home, "sessions", strconv.Itoa(pid)+".json")
-	if os.Getenv("FAKE_NO_SESSION_FILE") != "1" {
+	status := func(st string) {
 		_ = os.MkdirAll(filepath.Dir(sfile), 0o755)
 		b, _ := json.Marshal(map[string]any{"pid": pid, "sessionId": uuid, "cwd": r.Cwd,
-			"startedAt": r.Started, "kind": "bg", "name": r.Name, "status": "busy",
+			"startedAt": r.Started, "kind": "bg", "name": r.Name, "status": st,
 			"messagingSocketPath": filepath.Join(state, "sock-"+strconv.Itoa(pid)+".sock"),
 			"updatedAt":           time.Now().UnixMilli(), "version": "2.1.339"})
 		tmp := sfile + ".tmp"
 		_ = os.WriteFile(tmp, b, 0o644)
 		_ = os.Rename(tmp, sfile)
+	}
+	if os.Getenv("FAKE_NO_SESSION_FILE") != "1" {
+		status("busy")
 	}
 
 	if args[1] == "false" && r.Agent != "" {
@@ -438,6 +442,9 @@ func session(args []string) {
 	write(final)
 	write(map[string]any{"type": "system", "subtype": "turn_duration", "durationMs": 120,
 		"messageCount": 3, "sessionKind": "bg", "sessionId": uuid, "isMeta": false})
+	if os.Getenv("FAKE_STATUS") == "1" {
+		status("idle")
+	}
 	event("turn-done " + r.Short)
 	select {}
 }
