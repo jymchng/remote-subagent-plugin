@@ -50,10 +50,10 @@ type regSync struct {
 // entities for.
 func (m *Mesh) digestBody() []byte {
 	d := m.cfg.Registry.Digests()
-	if m.ready() { // else our own set is incomplete: say nothing about it
-		d[m.cfg.Machine] = registry.DigestOf(m.ownEntities())
-	} else {
+	if !m.ready() { // our own set is incomplete: say nothing about it
 		delete(d, m.cfg.Machine)
+	} else if d[m.cfg.Machine] == "" {
+		d[m.cfg.Machine] = m.cfg.Registry.DigestFor(m.cfg.Machine) // we have no sessions, which the others must hear too
 	}
 	b, _ := json.Marshal(meshproto.RegDigest{Machine: m.cfg.Machine, Digests: d, Links: m.Peers()})
 	return b

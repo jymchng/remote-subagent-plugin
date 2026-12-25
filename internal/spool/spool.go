@@ -217,7 +217,9 @@ func (quiet) Fatalf(f string, a ...interface{}) {
 var testFS vfs.FS
 
 func pebbleOptions() *pebble.Options {
-	o := &pebble.Options{Logger: quiet{}}
+	// Without an FS of ours pebble adds one that watches for slow disk operations with a ticker for each open file, three
+	// wake-ups a second for good (PRD-40), and tells an EventListener that we do not have.
+	o := &pebble.Options{Logger: quiet{}, FS: vfs.Default}
 	if testFS != nil {
 		o.FS = testFS
 	}

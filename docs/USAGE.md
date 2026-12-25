@@ -402,5 +402,7 @@ A refused Agent call answers `[RSAP ERROR <code>]`, `rsap spawn` prints `[<code>
 | `unsupported` | a machine runs an older RSAP: `rsap upgrade` there |
 | `caller_unknown` | the calling session is too new to be known here: try again in a few seconds |
 
-`rsap status` and `rsap doctor` check the daemon, the links and the installed Claude Code version; `rsap tail` shows messages
+`rsap status` and `rsap doctor` check the daemon, the links and the installed Claude Code version. `wakeups_per_second` in `rsap status --json`
+is how often the daemon's threads went to sleep and were woken again (voluntary context switches, as the system counts them), averaged over the
+last one to two minutes. One job that runs costs several, and so does every message. `rsap tail` shows messages
 and spawns as they happen, and `~/.rsap/audit.log` records every spawn, stop, move, hand-off, fetch, copy, join, revocation, alias change, policy change and clean-up.

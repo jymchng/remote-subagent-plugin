@@ -24,6 +24,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/pki"
 	"github.com/jymchng/remote-subagent-plugin/internal/sshconn"
 	"github.com/jymchng/remote-subagent-plugin/internal/sshhost"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // The sponsor's side of SSH guests (PRD-35): this daemon starts a guest on a registered host when a session is to
@@ -290,7 +291,7 @@ func (g *guests) detach(name string) {
 func (g *guests) run(ctx context.Context) {
 	next := map[string]time.Time{}
 	wait := map[string]time.Duration{}
-	t := time.NewTicker(2 * time.Second)
+	t := wheel.NewTicker(2 * time.Second)
 	defer t.Stop()
 	for {
 		for _, h := range g.table.All() {

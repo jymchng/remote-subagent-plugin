@@ -155,7 +155,8 @@ func newLife(d *Daemon) *life {
 	return l
 }
 
-func (l *life) now() int64 { return l.read().wall.UnixMilli() }
+// now does not use read, which opens a file: a tick asks several times per session.
+func (l *life) now() int64 { return time.Now().UnixMilli() }
 
 func (l *life) load() {
 	b, err := os.ReadFile(l.path)

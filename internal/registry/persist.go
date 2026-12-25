@@ -137,6 +137,11 @@ func (r *Registry) Load(path string) error {
 		delete(r.tombs, e.ID)
 	}
 	r.publish(next)
+	for _, e := range p.Entities { // a watcher needs one to look at the snapshot; more than fit are dropped
+		if cur, ok := next.Get(e.ID); ok {
+			r.notify(Event{Kind: Added, Entity: *cur})
+		}
+	}
 	return nil
 }
 

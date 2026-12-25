@@ -23,6 +23,8 @@ type inotifyWatcher struct {
 	f      *os.File
 	notify chan struct{}
 	done   chan struct{}
+	dir    string
+	is     os.FileInfo
 
 	mu    sync.Mutex
 	names map[string]bool
@@ -31,6 +33,11 @@ type inotifyWatcher struct {
 }
 
 func newWatcher(dir string) (watcher, error) {
+	// Before the watch is set: a directory that is replaced in between counts as replaced.
+	is, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
 	fd, err := syscall.InotifyInit1(syscall.IN_NONBLOCK | syscall.IN_CLOEXEC)
 	if err != nil {
 		return nil, err
@@ -40,6 +47,7 @@ func newWatcher(dir string) (watcher, error) {
 		return nil, err
 	}
 	w := &inotifyWatcher{
+		dir: dir, is: is,
 		f:      os.NewFile(uintptr(fd), "inotify"),
 		notify: make(chan struct{}, 1),
 		done:   make(chan struct{}),
@@ -112,6 +120,13 @@ func (w *inotifyWatcher) Take() (names []string, full, lost bool) {
 	full, lost = w.full, w.lost
 	w.full = false
 	return names, full, lost
+}
+
+// Replaced finds what inotify does not tell: that a directory further up was renamed, so that the path leads to another
+// directory now, or to none.
+func (w *inotifyWatcher) Replaced() bool {
+	is, err := os.Stat(w.dir)
+	return err != nil || !os.SameFile(is, w.is)
 }
 
 func (w *inotifyWatcher) Close() {

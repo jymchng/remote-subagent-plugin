@@ -35,6 +35,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Config is everything the daemon needs. Only Machine and Home are required.
@@ -113,10 +114,11 @@ func (c Config) RegistryFile() string { return filepath.Join(c.Home, "registry.d
 
 // Daemon is a running instance. Create with New, start with Start, stop with Close.
 type Daemon struct {
-	agents atomic.Pointer[[]inventory.Agent] // see agentLoop
-	tree   treeState
-	cfg    Config
-	log    *slog.Logger
+	agents  atomic.Pointer[[]inventory.Agent] // see agentLoop
+	tree    treeState
+	wakeups obs.Wakeups // PRD-40
+	cfg     Config
+	log     *slog.Logger
 
 	Registry  *registry.Registry
 	Spawner   *spawn.Spawner
@@ -329,6 +331,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	ctx, d.cancel = context.WithCancel(ctx)
 	d.ctx = ctx
 	d.started = time.Now()
+	d.wakeups.Mark(d.started)
 
 	// A second daemon must fail fast (P02-R1): probe the admin socket now, but only LISTEN on it
 	// at the very end of Start. `rsap up` treats a connectable admin socket as "the daemon is
@@ -419,6 +422,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.goRun(func() { d.agentLoop(ctx) })
 	d.goRun(func() { d.Inventory.Run(ctx) })
 	d.goRun(func() { d.sampleLookups(ctx) })
+	context.AfterFunc(ctx, wheel.Every(time.Minute, func() { d.wakeups.Mark(time.Now()) }))
 	d.goRun(func() { d.auditLoop(ctx) })
 	d.goRun(func() { d.life.run(ctx) })
 	if d.hookSrv != nil {
@@ -464,7 +468,7 @@ func (d *Daemon) listenHook() (err error) {
 
 // sampleLookups feeds rsap_registry_lookup_seconds from outside the message path.
 func (d *Daemon) sampleLookups(ctx context.Context) {
-	t := time.NewTicker(registry.SampleLookupsEvery)
+	t := wheel.NewTicker(registry.SampleLookupsEvery)
 	defer t.Stop()
 	for {
 		select {
@@ -564,13 +568,9 @@ func (d *Daemon) sessionByClaudeID(id string) (entity.Entity, bool) {
 
 func (d *Daemon) sessionCounts() inventory.SessionCounts {
 	var c inventory.SessionCounts
-	for _, e := range d.Registry.Snapshot().All() {
-		switch e.Status {
-		case entity.StatusBusy:
-			c.Busy++
-		case entity.StatusIdle:
-			c.Idle++
-		}
+	for _, t := range d.Registry.Tally() {
+		c.Busy += t.Busy
+		c.Idle += t.Idle
 	}
 	return c
 }

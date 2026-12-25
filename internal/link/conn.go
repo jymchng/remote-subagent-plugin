@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Handler serves one request kind (or one-way kind). For one-way frames the returned body and
@@ -91,8 +92,10 @@ type dispatcher struct {
 	idle    atomic.Int32 // workers waiting for a frame
 }
 
-// workerIdle is how long a handler worker waits for a frame before it exits (a variable for tests).
-var workerIdle = 2 * time.Second
+// workerIdle is how long a handler worker waits for a frame before it exits (a variable for tests). It is longer than the
+// pause between the frames of a quiet link (a probe every second, a digest every five), so that those do not start and
+// end a worker each time.
+var workerIdle = 15 * time.Second
 
 // Conn is one established, authenticated link to a peer machine.
 type Conn struct {
@@ -637,7 +640,7 @@ func (c *Conn) writeLoop() {
 
 func (c *Conn) pingLoop() {
 	defer c.wg.Done()
-	t := time.NewTicker(c.opts.PingInterval)
+	t := wheel.NewTicker(c.opts.PingInterval)
 	defer t.Stop()
 	for {
 		select {

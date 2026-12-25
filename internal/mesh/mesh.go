@@ -29,6 +29,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Peer is one machine we dial. Addr is host:port of its mesh listener.
@@ -741,7 +742,7 @@ func (m *Mesh) handleRegistry(peer string) link.Handler {
 func (m *Mesh) watchRegistry(ctx context.Context) {
 	ev, cancel := m.cfg.Registry.Watch()
 	defer cancel()
-	t := time.NewTicker(m.cfg.RegistryEach)
+	t := wheel.NewTicker(m.cfg.RegistryEach)
 	defer t.Stop()
 	dirty := false
 	flush := time.NewTimer(time.Hour)
@@ -777,7 +778,7 @@ func (m *Mesh) watchRegistry(ctx context.Context) {
 }
 
 func (m *Mesh) housekeeping(ctx context.Context) {
-	t := time.NewTicker(m.cfg.ExpireEvery)
+	t := wheel.NewTicker(m.cfg.ExpireEvery)
 	defer t.Stop()
 	for {
 		select {

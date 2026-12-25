@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Defaults from PRD-15 P15-R3.
@@ -74,7 +76,7 @@ func (c *Config) fill() {
 	}
 	if c.NewTicker == nil {
 		c.NewTicker = func(d time.Duration) (<-chan time.Time, func()) {
-			t := time.NewTicker(d)
+			t := wheel.NewTicker(d)
 			return t.C, t.Stop
 		}
 	}

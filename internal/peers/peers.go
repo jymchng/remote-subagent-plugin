@@ -18,6 +18,7 @@ import (
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Handler receives every NDJSON line written to a peer socket and returns the bytes to
@@ -67,7 +68,8 @@ var ErrSocketInUse = errors.New("peers: socket is served by another process")
 const (
 	maxSunPath    = 104 // the smallest sun_path limit we support (macOS)
 	retryBackoff  = 2 * time.Second
-	tickInterval  = 250 * time.Millisecond
+	retryEvery    = 250 * time.Millisecond // while something failed
+	safetyEvery   = 30 * time.Second
 	writeDeadline = 10 * time.Second
 )
 
@@ -89,6 +91,7 @@ type Peers struct {
 	lastVersion uint64
 	haveVersion bool
 	failedAt    map[string]time.Time
+	failed      chan struct{} // the last sync left something undone
 
 	mu      sync.Mutex // guards socks, links, started, closed
 	socks   map[string]*sock
@@ -131,6 +134,7 @@ func New(cfg Config, reg *registry.Registry, h Handler) *Peers {
 		reg:      reg,
 		h:        h,
 		failedAt: map[string]time.Time{},
+		failed:   make(chan struct{}, 1),
 		socks:    map[string]*sock{},
 		links:    map[string]string{},
 	}
@@ -260,8 +264,12 @@ func (p *Peers) run(events <-chan registry.Event, cancelWatch func()) {
 	defer p.runWG.Done()
 	defer p.shutdown()
 	defer cancelWatch()
-	tick := time.NewTicker(tickInterval)
+	// Every change to the registry that concerns us comes with an event, and a full channel still wakes us, so there is
+	// nothing to poll for. What failed is tried again: Ensure may have been the one to fail, hence the channel.
+	tick := wheel.NewTicker(safetyEvery)
 	defer tick.Stop()
+	retry := time.NewTimer(time.Hour)
+	defer retry.Stop()
 	for {
 		select {
 		case <-p.ctx.Done():
@@ -283,6 +291,10 @@ func (p *Peers) run(events <-chan registry.Event, cancelWatch func()) {
 				}
 			}
 		case <-tick.C:
+		case <-p.failed:
+			retry.Reset(retryEvery)
+			continue
+		case <-retry.C:
 		}
 		if p.beforeSync != nil {
 			p.beforeSync()
@@ -454,8 +466,14 @@ func (p *Peers) sync(initial bool) error {
 		p.mu.Unlock()
 	}
 
-	// A failure leaves haveVersion false so the next tick retries (after the backoff).
+	// A failure leaves haveVersion false and has run try again (after the backoff).
 	p.lastVersion, p.haveVersion = snap.Version, !failed.Load()
+	if !p.haveVersion {
+		select {
+		case p.failed <- struct{}{}:
+		default:
+		}
+	}
 	if fatal != nil && initial {
 		return fatal
 	}
