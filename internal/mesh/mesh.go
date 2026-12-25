@@ -211,7 +211,8 @@ type Mesh struct {
 	regsync regSync // digest anti-entropy counters and the test drop switch (regsync.go)
 	epoch   int64   // unix nanos at New: orders our registry frames across daemon restarts
 	rr      relayedRegistries
-	notify  chan struct{} // wakes the sender loop (spool append, link up)
+	notify  chan struct{} // wakes the sender loop (link up, a new session)
+	lanes   lanes         // the delivery workers (deliver.go)
 	noBatch sync.Map      // machine → the *link.Conn whose peer refused deliver_batch (an older build)
 
 	stats Stats
@@ -282,6 +283,9 @@ func (m *Mesh) linkOptions() link.Options {
 	o.Machine, o.MeshID, o.Build, o.PeerName = m.cfg.Machine, m.cfg.MeshID, m.cfg.Build, m.cfg.PeerName
 	o.Dialer = dialer(o.Dialer)
 	o.OnDialError = m.dialFailed
+	if offerBin {
+		o.Features = []string{meshproto.FeatureDeliverBin}
+	}
 	return o
 }
 
@@ -323,6 +327,8 @@ func (m *Mesh) Start(ctx context.Context) error {
 		}
 		m.dialPeer(ctx, p)
 	}
+	m.lanes.ctx = ctx
+	m.cfg.Spool.OnAppend(m.kick)
 	m.goRun(func() { m.senderLoop(ctx) })
 	m.goRun(func() { m.housekeeping(ctx) })
 	m.goRun(func() { m.watchRegistry(ctx) })
@@ -362,6 +368,7 @@ func (m *Mesh) Close() {
 	if !m.closed.CompareAndSwap(false, true) {
 		return
 	}
+	m.cfg.Spool.OnAppend(nil)
 	m.announceLeave()
 	if m.cancel != nil {
 		m.cancel()
@@ -503,6 +510,9 @@ func (m *Mesh) handleMember(peer string, c *link.Conn) {
 	c.Handle(meshproto.KindDeliver, m.handleDeliver(peer))
 	if offerBatch {
 		c.Handle(meshproto.KindDeliverBatch, m.handleDeliverBatch(peer))
+	}
+	if offerBin {
+		c.Handle(meshproto.KindDeliverBin, m.handleDeliverBin(peer))
 	}
 	c.Handle(meshproto.KindInventory, m.handleRPC(peer, meshproto.KindInventory))
 	c.Handle(meshproto.KindSpawn, m.handleRPC(peer, meshproto.KindSpawn))

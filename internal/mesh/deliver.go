@@ -4,9 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"hash/fnv"
+	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -88,7 +87,6 @@ func (m *Mesh) SendID(to, from entity.ID, line []byte, hops int, msgID string) (
 	if trace != "" {
 		m.emit(obs.Event{Name: obs.SpanSpooled, TraceID: trace, MsgID: msgID, Entity: string(to), Peer: owner})
 	}
-	m.wake()
 	return ResultQueued, ""
 }
 
@@ -108,9 +106,11 @@ var deliveryLanes = 8
 
 // laneOf is the lane of a destination: a hash of its ID, the same on every call.
 func laneOf(dest entity.ID) int {
-	h := fnv.New32a()
-	h.Write([]byte(dest))
-	return int(h.Sum32() % uint32(deliveryLanes))
+	h := uint32(2166136261) // FNV-1a
+	for i := 0; i < len(dest); i++ {
+		h = (h ^ uint32(dest[i])) * 16777619
+	}
+	return int(h % uint32(deliveryLanes))
 }
 
 // laneKey names one worker: a destination machine and one of its lanes.
@@ -119,74 +119,102 @@ type laneKey struct {
 	lane    int
 }
 
-// senderLoop drains the spool toward every peer. One goroutine per destination machine and lane keeps a
-// slow or dead peer from delaying the others (P09-R6) and keeps one in-flight message per
-// (sender, destination) pair, which is what makes delivery order hold across retries.
-func (m *Mesh) senderLoop(ctx context.Context) {
-	workers := map[laneKey]context.CancelFunc{}
-	var mu sync.Mutex
-	stop := func() {
-		mu.Lock()
-		for _, c := range workers {
-			c()
-		}
-		mu.Unlock()
+// lanes are the running delivery workers. One goroutine per destination machine and lane keeps a slow or
+// dead peer from delaying the others (P09-R6) and keeps one in-flight batch per (sender, destination)
+// pair, which is what makes delivery order hold across retries.
+type lanes struct {
+	ctx context.Context
+	mu  sync.Mutex
+	run map[laneKey]*lane
+}
+
+// lane is one running worker. more says that something was queued since it last looked.
+type lane struct{ more bool }
+
+// kick makes sure that what has just been queued for dest is delivered. It is the spool's OnAppend: it
+// runs when the message is visible, which is before its fsync is done, so that the disk delays the
+// answer to the sender and not the delivery (PRD-39).
+func (m *Mesh) kick(dest entity.ID) {
+	if mach := machineOf(dest); mach != "" && mach != m.cfg.Machine {
+		m.startLane(laneKey{mach, laneOf(dest)})
 	}
-	defer stop()
+}
+
+// startLane starts the worker of key, or tells the running one to look again.
+func (m *Mesh) startLane(key laneKey) {
+	ls := &m.lanes
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	if l := ls.run[key]; l != nil {
+		l.more = true
+		return
+	}
+	if ls.run == nil {
+		ls.run = map[laneKey]*lane{}
+	}
+	l := &lane{}
+	ls.run[key] = l
+	m.goRun(func() {
+		// Release wctx when done: an uncancelled child stays registered with the mesh's context for good.
+		// Workers come and go with the traffic, so the 5.5 h soak grew the heap by about 1 GB per daemon
+		// this way.
+		wctx, cancel := context.WithCancel(ls.ctx)
+		m.machineWorker(wctx, key, l)
+		if workerExitHook != nil {
+			workerExitHook(key.machine)
+		}
+		ls.mu.Lock()
+		delete(ls.run, key)
+		more := l.more
+		ls.mu.Unlock()
+		cancel()
+		if workerDoneHook != nil {
+			workerDoneHook(key.machine, wctx)
+		}
+		// A message queued after the worker found nothing, but before it left the map, saw the worker
+		// still listed: look again now, or the message would wait for the next poll (a 1 s tail,
+		// docs/PERFORMANCE.md finding 2).
+		if more && ls.ctx.Err() == nil {
+			m.startLane(key)
+		}
+	})
+}
+
+// senderLoop starts workers for what was queued before this daemon started, and is the safety net
+// for the rest: it looks at the whole spool when a link comes up and once a second.
+func (m *Mesh) senderLoop(ctx context.Context) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
 	for {
-		// one worker per remote machine and lane that has anything pending
 		want := map[laneKey]bool{}
-		for _, d := range m.cfg.Spool.Dests() {
-			want[laneKey{machineOf(d), laneOf(d)}] = true
-		}
-		mu.Lock()
+		m.cfg.Spool.DestsWhere(func(d entity.ID) bool {
+			if mach := machineOf(d); mach != "" && mach != m.cfg.Machine {
+				want[laneKey{mach, laneOf(d)}] = true
+			}
+			return false
+		})
 		for key := range want {
-			if key.machine == "" || key.machine == m.cfg.Machine {
-				continue
-			}
-			if _, running := workers[key]; running {
-				continue
-			}
-			wctx, cancel := context.WithCancel(ctx)
-			workers[key] = cancel
-			key, mach := key, key.machine
-			m.goRun(func() {
-				m.machineWorker(wctx, mach, key.lane)
-				if workerExitHook != nil {
-					workerExitHook(mach)
-				}
-				mu.Lock()
-				delete(workers, key)
-				mu.Unlock()
-				// Release wctx: an uncancelled child stays registered with the mesh's context
-				// for good. Workers come and go with the traffic, so the 5.5 h soak grew the
-				// heap by about 1 GB per daemon this way.
-				cancel()
-				if workerDoneHook != nil {
-					workerDoneHook(mach, wctx)
-				}
-				// A message spooled after the worker found nothing, but before it left the map,
-				// woke this loop while the worker still looked alive: look again now, or the
-				// message would wait for the next poll (a 1 s tail, docs/PERFORMANCE.md finding 2).
-				m.wake()
-			})
+			m.startLane(key)
 		}
-		mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
 		case <-m.notify:
-		case <-time.After(time.Second):
+		case <-t.C:
 		}
 	}
 }
 
 // machineWorker delivers everything queued for one lane of one machine, oldest first, until
 // nothing is left.
-func (m *Mesh) machineWorker(ctx context.Context, machine string, lane int) {
+func (m *Mesh) machineWorker(ctx context.Context, key laneKey, l *lane) {
+	machine := key.machine
 	backoff := m.cfg.RetryMin
 	for ctx.Err() == nil {
-		msgs := m.pendingFor(machine, lane, 256)
+		m.lanes.mu.Lock()
+		l.more = false
+		m.lanes.mu.Unlock()
+		msgs := m.pendingFor(machine, key.lane, 256)
 		if len(msgs) == 0 {
 			return
 		}
@@ -263,6 +291,9 @@ var workerDoneHook func(machine string, ctx context.Context)
 // offerBatch is false only in tests that play a build from before deliver_batch.
 var offerBatch = true
 
+// offerBin is false only in tests that play a build from before deliver_bin.
+var offerBin = true
+
 // deliverAll delivers msgs in order over c and returns how many finished, stopping at the first
 // that did not. A peer that refused deliver_batch (an older build) gets one message at a time.
 func (m *Mesh) deliverAll(ctx context.Context, c *link.Conn, msgs []spool.Message) int {
@@ -332,22 +363,38 @@ func (m *Mesh) frameFor(c *link.Conn, msg spool.Message) (deliverFrame, obs.Even
 // deliverBatch sends msgs (all owned by c's peer) as one deliver_batch and returns how many
 // finished, a prefix of msgs. refused is true when the peer does not know deliver_batch.
 func (m *Mesh) deliverBatch(ctx context.Context, c *link.Conn, msgs []spool.Message) (done int, refused bool) {
-	items := make([]deliverFrame, len(msgs))
 	evs := make([]obs.Event, len(msgs))
-	for i, msg := range msgs {
-		f, ev, err := m.frameFor(c, msg)
-		if err != nil {
+	kind := meshproto.KindDeliverBatch
+	var body []byte
+	var err error
+	if slices.Contains(c.Peer().Features, meshproto.FeatureDeliverBin) {
+		kind = meshproto.KindDeliverBin
+		size := 16
+		for i := range msgs {
+			size += len(msgs[i].Line) + 256
+		}
+		body = meshproto.AppendDeliverBinHeader(make([]byte, 0, size), len(msgs))
+		for i, msg := range msgs {
+			f, ev, err := m.frameFor(c, msg)
+			if err != nil {
+				return 0, false
+			}
+			body, evs[i] = meshproto.AppendDeliverBin(body, &f.Deliver, f.Trace), ev
+		}
+	} else {
+		items := make([]deliverFrame, len(msgs))
+		for i, msg := range msgs {
+			if items[i], evs[i], err = m.frameFor(c, msg); err != nil {
+				return 0, false
+			}
+		}
+		if body, err = json.Marshal(items); err != nil {
 			return 0, false
 		}
-		items[i], evs[i] = f, ev
-	}
-	body, err := json.Marshal(items)
-	if err != nil {
-		return 0, false
 	}
 	cctx, cancel := context.WithTimeout(ctx, m.cfg.DeliverWait+batchBudget)
 	defer cancel()
-	_, rep, err := c.Call(cctx, meshproto.ClassMsg, meshproto.KindDeliverBatch, body)
+	_, rep, err := c.Call(cctx, meshproto.ClassMsg, kind, body)
 	if err != nil {
 		var re *link.RemoteError
 		if errors.As(err, &re) { // the peer answered with an error frame
@@ -361,15 +408,22 @@ func (m *Mesh) deliverBatch(ctx context.Context, c *link.Conn, msgs []spool.Mess
 		m.traceRetry(evs[0], "link_error")
 		return 0, false
 	}
-	var br meshproto.DeliverBatchReply
-	if err := json.Unmarshal(rep, &br); err != nil {
+	var results []meshproto.DeliverReply
+	if kind == meshproto.KindDeliverBin {
+		results, err = meshproto.DecodeDeliverBinReply(rep)
+	} else {
+		var br meshproto.DeliverBatchReply
+		err = json.Unmarshal(rep, &br)
+		results = br.Results
+	}
+	if err != nil {
 		m.traceRetry(evs[0], "bad_reply")
 		return 0, false
 	}
 	// The finished prefix leaves the spool in one commit (AckMany), not one per message: acks
 	// sharing the commit loop with appends would each wait for an append's fsync.
-	var acks []spool.AckRef
-	for i, dr := range br.Results {
+	acks := make([]spool.AckRef, 0, len(results))
+	for i, dr := range results {
 		if i >= len(msgs) || !m.finished(msgs[i], dr) {
 			if i < len(msgs) {
 				m.traceRetry(evs[i], dr.Result)
@@ -383,7 +437,7 @@ func (m *Mesh) deliverBatch(ctx context.Context, c *link.Conn, msgs []spool.Mess
 		return 0, false
 	}
 	for i := range acks {
-		m.account(msgs[i], evs[i], br.Results[i])
+		m.account(msgs[i], evs[i], results[i])
 	}
 	return len(acks), false
 }
@@ -455,7 +509,6 @@ func (m *Mesh) redirect(msg spool.Message, to entity.ID) bool {
 		m.log.Warn("cannot send a message after its session", "to", to, "msg_id", msg.MsgID, "err", err)
 		return false
 	}
-	m.wake()
 	return true
 }
 
@@ -548,9 +601,15 @@ func (m *Mesh) handleDeliver(peer string) link.Handler {
 		if machineOf(d.To) != m.cfg.Machine {
 			return m.relay(ctx, peer, d)
 		}
-		dr, err := m.deliverHere(ctx, origin, d, nil)
+		dup, err := m.deliveredBefore(origin, []deliverFrame{d})
 		if err != nil {
 			return nil, err
+		}
+		dr := m.deliverHere(ctx, origin, &d, dup[0])
+		if dr.Result == ResultDelivered && !dr.Dup {
+			if err := m.cfg.Dedup.Done(origin, dedupID(&d)); err != nil {
+				m.log.Warn("dedup done failed", "err", err)
+			}
 		}
 		return reply(dr)
 	}
@@ -559,10 +618,32 @@ func (m *Mesh) handleDeliver(peer string) link.Handler {
 // notReadyDetail explains the transient answer given before Config.Ready.
 const notReadyDetail = "still finding this machine's sessions"
 
-// deliverHere delivers d to its entity on this machine. With delivered nil it records the
-// delivery in the dedup table at once (synced); otherwise it appends the id for the caller's
-// group commit, which must happen before the caller answers.
-func (m *Mesh) deliverHere(ctx context.Context, origin string, d deliverFrame, delivered *[]string) (meshproto.DeliverReply, error) {
+// dedupID is what the duplicate filter knows d by, beside its origin. The destination is part of it: a
+// broadcast sends one message ID to several sessions of a machine.
+func dedupID(d *deliverFrame) string { return string(d.To) + "\x00" + d.MsgID }
+
+// deliveredBefore reports for each item, all from origin, whether it has been delivered (PRD-09 P09-R4). It
+// is keyed by the origin so that a path change does not defeat it. Builds up to 2.14 recorded the message ID
+// alone; such a record still counts, for a message that is sent again across an upgrade.
+func (m *Mesh) deliveredBefore(origin string, items []deliverFrame) ([]bool, error) {
+	n := len(items)
+	ids := make([]string, 2*n)
+	for i := range items {
+		ids[i], ids[n+i] = dedupID(&items[i]), items[i].MsgID
+	}
+	was, err := m.cfg.Dedup.Delivered(origin, ids)
+	if err != nil {
+		return nil, coded("internal", "dedup: "+err.Error())
+	}
+	for i := range items {
+		was[i] = was[i] || was[n+i]
+	}
+	return was[:n], nil
+}
+
+// deliverHere delivers d to its entity on this machine; dup says that it has been delivered before. The
+// caller records a delivery in the dedup table, synced, before it answers.
+func (m *Mesh) deliverHere(ctx context.Context, origin string, d *deliverFrame, dup bool) meshproto.DeliverReply {
 	ev := obs.Event{TraceID: d.Trace, MsgID: d.MsgID, Entity: string(d.To), Peer: origin}
 	if m.cfg.Tracer != nil {
 		ev.Name, ev.Bytes = obs.SpanOwnerRecv, len(d.Line)
@@ -574,63 +655,83 @@ func (m *Mesh) deliverHere(ctx context.Context, origin string, d deliverFrame, d
 	if _, ok := m.cfg.Registry.Get(d.To); !ok {
 		dr := m.unknownHere(ready)
 		m.traceDelivered(ev, dr.Result)
-		return dr, nil
+		return dr
 	}
-	// Duplicate filter (PRD-09 P09-R4), keyed by the origin so a path change does not
-	// defeat it: record before delivering, confirm after.
-	st, err := m.cfg.Dedup.Begin(origin, d.MsgID)
-	if err != nil {
-		return meshproto.DeliverReply{}, coded("internal", "dedup: "+err.Error())
-	}
-	if st == spool.DedupDelivered {
+	if dup {
 		m.traceDelivered(ev, "duplicate")
-		return meshproto.DeliverReply{Result: ResultDelivered, Dup: true}, nil
+		return meshproto.DeliverReply{Result: ResultDelivered, Dup: true}
 	}
 	res, detail := m.cfg.Local.Deliver(ctx, d.To, d.Line, DeliverEnv{Hops: d.Hops, From: d.From, Origin: origin, Trace: d.Trace, MsgID: d.MsgID})
 	if res == ResultUnknownDestination && !ready {
 		res, detail = ResultUnreachable, notReadyDetail
 	}
 	m.traceDelivered(ev, res)
-	if res == ResultDelivered {
-		if delivered != nil {
-			*delivered = append(*delivered, d.MsgID)
-		} else if err := m.cfg.Dedup.Done(origin, d.MsgID); err != nil {
-			m.log.Warn("dedup done failed", "err", err)
-		}
-	}
-	return meshproto.DeliverReply{Result: res, Detail: detail}, nil
+	return meshproto.DeliverReply{Result: res, Detail: detail}
 }
 
-// handleDeliverBatch serves deliver_batch: messages from the directly linked peer for entities on
-// this machine, applied in order. Relayed messages never come in a batch, so every one must be
-// the peer's own. The delivered ones are recorded with one fsync before the answer.
+// handleDeliverBatch serves deliver_batch, the JSON form that builds up to 2.14 send.
 func (m *Mesh) handleDeliverBatch(peer string) link.Handler {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
 		var items []deliverFrame
 		if err := json.Unmarshal(body, &items); err != nil {
 			return nil, coded("bad_request", "deliver_batch: "+err.Error())
 		}
-		if m.IsRevoked(peer) {
-			return nil, coded("forbidden", "deliver from revoked machine "+peer)
-		}
-		for _, d := range items {
-			if (d.Origin != "" && d.Origin != peer) || machineOf(d.From) != peer {
-				return nil, coded("forbidden", "deliver_batch from "+peer+" carries a message from "+string(d.From))
-			}
-			if machineOf(d.To) != m.cfg.Machine {
-				return nil, coded("bad_request", "deliver_batch for "+string(d.To)+" sent to "+m.cfg.Machine)
-			}
-		}
-		m.stats.BatchesIn.Add(1)
-		results, delivered, firstErr := m.applyBatch(ctx, peer, items)
-		if err := m.cfg.Dedup.DoneMany(peer, delivered); err != nil {
-			m.log.Warn("dedup done failed", "err", err)
-		}
-		if len(results) == 0 && firstErr != nil {
-			return nil, firstErr
+		results, err := m.serveBatch(ctx, peer, items)
+		if err != nil {
+			return nil, err
 		}
 		return reply(meshproto.DeliverBatchReply{Results: results})
 	}
+}
+
+// handleDeliverBin serves deliver_bin.
+func (m *Mesh) handleDeliverBin(peer string) link.Handler {
+	return func(ctx context.Context, body []byte) ([]byte, error) {
+		var items []deliverFrame
+		err := meshproto.ParseDeliverBin(body, func(n int) { items = make([]deliverFrame, 0, n) },
+			func(d meshproto.Deliver, trace string) { items = append(items, deliverFrame{Deliver: d, Trace: trace}) })
+		if err != nil {
+			return nil, coded("bad_request", "deliver_bin: "+err.Error())
+		}
+		results, err := m.serveBatch(ctx, peer, items)
+		if err != nil {
+			return nil, err
+		}
+		return meshproto.EncodeDeliverBinReply(results), nil
+	}
+}
+
+// serveBatch takes messages from the directly linked peer for entities on this machine, applied in
+// order. Relayed messages never come in a batch, so every one must be the peer's own. The delivered ones
+// are recorded with one fsync before the answer.
+func (m *Mesh) serveBatch(ctx context.Context, peer string, items []deliverFrame) ([]meshproto.DeliverReply, error) {
+	if m.IsRevoked(peer) {
+		return nil, coded("forbidden", "deliver from revoked machine "+peer)
+	}
+	for i := range items {
+		d := &items[i]
+		if (d.Origin != "" && d.Origin != peer) || machineOf(d.From) != peer {
+			return nil, coded("forbidden", "a batch from "+peer+" carries a message from "+string(d.From))
+		}
+		if machineOf(d.To) != m.cfg.Machine {
+			return nil, coded("bad_request", "a batch for "+string(d.To)+" was sent to "+m.cfg.Machine)
+		}
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	m.stats.BatchesIn.Add(1)
+	// The duplicate filter (P09-R4) is read once, before anything is delivered. Nothing else can deliver
+	// one of these messages meanwhile: the peer has one batch in flight per lane.
+	dup, err := m.deliveredBefore(peer, items)
+	if err != nil {
+		return nil, err
+	}
+	results, delivered := m.applyBatch(ctx, peer, items, dup)
+	if err := m.cfg.Dedup.DoneMany(peer, delivered); err != nil {
+		m.log.Warn("dedup done failed", "err", err)
+	}
+	return results, nil
 }
 
 // applyBatch delivers items (all for sessions of this machine) and returns the results of the
@@ -642,82 +743,63 @@ func (m *Mesh) handleDeliverBatch(peer string) link.Handler {
 // (S6). The reply still stops at the first item, in batch order, that did not finish; an item for
 // another destination already delivered past that point is in delivered, so its resend is answered
 // as a duplicate and not delivered twice.
-func (m *Mesh) applyBatch(ctx context.Context, peer string, items []deliverFrame) ([]meshproto.DeliverReply, []string, error) {
+func (m *Mesh) applyBatch(ctx context.Context, peer string, items []deliverFrame, dup []bool) (out []meshproto.DeliverReply, delivered []string) {
 	start := time.Now()
 	n := len(items)
-	res := make([]meshproto.DeliverReply, n)
-	errs := make([]error, n)
-	tried := make([]bool, n)
-	groups := map[entity.ID][]int{}
-	var order []entity.ID
-	for i, d := range items {
-		if _, ok := groups[d.To]; !ok {
-			order = append(order, d.To)
-		}
-		groups[d.To] = append(groups[d.To], i)
-	}
-	var mu sync.Mutex
-	var delivered []string
+	res := make([]meshproto.DeliverReply, n) // Result "" = not attempted
 	run := func(idx []int) {
-		var mine []string
 		if len(idx) > 1 && m.cfg.Local.DeliverMany != nil && m.cfg.Local.Paced() {
-			for _, i := range idx {
-				tried[i] = true
-			}
-			mine = m.deliverMany(ctx, peer, items, idx, res, errs)
-			mu.Lock()
-			delivered = append(delivered, mine...)
-			mu.Unlock()
+			m.deliverMany(ctx, peer, items, idx, dup, res)
 			return
 		}
 		for _, i := range idx {
 			if i > 0 && time.Since(start) > batchBudget {
 				break // the owner starts no new message after the budget
 			}
-			tried[i] = true
-			res[i], errs[i] = m.deliverHere(ctx, peer, items[i], &mine)
-			if errs[i] != nil || !finishedResult(res[i].Result) {
+			res[i] = m.deliverHere(ctx, peer, &items[i], dup[i])
+			if !finishedResult(res[i].Result) {
 				break // order: nothing after a message for this destination that did not finish
 			}
 		}
-		mu.Lock()
-		delivered = append(delivered, mine...)
-		mu.Unlock()
 	}
-	if len(order) == 1 {
-		run(groups[order[0]])
+	if n == 1 {
+		run([]int{0})
 	} else {
+		groups := map[entity.ID][]int{}
+		var order []entity.ID
+		for i := range items {
+			to := items[i].To
+			if _, ok := groups[to]; !ok {
+				order = append(order, to)
+			}
+			groups[to] = append(groups[to], i)
+		}
 		var wg sync.WaitGroup
-		for _, dest := range order {
-			idx := groups[dest]
+		for _, to := range order[1:] {
+			idx := groups[to]
 			wg.Add(1)
 			go func() { defer wg.Done(); run(idx) }()
 		}
+		run(groups[order[0]])
 		wg.Wait()
 	}
-	var out []meshproto.DeliverReply
-	for i := 0; i < n; i++ {
-		if !tried[i] {
-			break
+	delivered = make([]string, 0, n)
+	open := true // everything before i finished
+	for i := range res {
+		if res[i].Result == ResultDelivered && !res[i].Dup {
+			delivered = append(delivered, dedupID(&items[i]))
 		}
-		if errs[i] != nil {
-			if len(out) == 0 {
-				return nil, delivered, errs[i]
-			}
-			break
-		}
-		out = append(out, res[i])
-		if !finishedResult(res[i].Result) {
-			break
+		if open = open && res[i].Result != ""; open {
+			out = append(out, res[i])
+			open = finishedResult(res[i].Result)
 		}
 	}
-	return out, delivered, nil
+	return out, delivered
 }
 
 // deliverMany is deliverHere for several messages of a batch, items[i] for i in idx, that are for one entity:
-// they are handed over together, so that those which wait for the session's next slot are merged. It fills res
-// and errs and returns the ids delivered.
-func (m *Mesh) deliverMany(ctx context.Context, origin string, items []deliverFrame, idx []int, res []meshproto.DeliverReply, errs []error) (delivered []string) {
+// they are handed over together, so that those which wait for the session's next slot are merged. It fills res.
+func (m *Mesh) deliverMany(ctx context.Context, origin string, items []deliverFrame, idx []int, dup []bool, res []meshproto.DeliverReply) {
 	ready := m.ready() // before the lookup, as in deliverHere
 	to := items[idx[0]].To
 	_, known := m.cfg.Registry.Get(to)
@@ -727,7 +809,7 @@ func (m *Mesh) deliverMany(ctx context.Context, origin string, items []deliverFr
 	var lines []DeliverLine
 	var at []int
 	for _, i := range idx {
-		d := items[i]
+		d := &items[i]
 		if m.cfg.Tracer != nil {
 			e := ev(i)
 			e.Name, e.Bytes = obs.SpanOwnerRecv, len(d.Line)
@@ -738,12 +820,7 @@ func (m *Mesh) deliverMany(ctx context.Context, origin string, items []deliverFr
 			m.traceDelivered(ev(i), res[i].Result)
 			continue
 		}
-		st, err := m.cfg.Dedup.Begin(origin, d.MsgID)
-		if err != nil { // nothing after it may be delivered
-			errs[i] = coded("internal", "dedup: "+err.Error())
-			break
-		}
-		if st == spool.DedupDelivered {
+		if dup[i] {
 			m.traceDelivered(ev(i), "duplicate")
 			res[i] = meshproto.DeliverReply{Result: ResultDelivered, Dup: true}
 			continue
@@ -752,7 +829,7 @@ func (m *Mesh) deliverMany(ctx context.Context, origin string, items []deliverFr
 		at = append(at, i)
 	}
 	if len(lines) == 0 {
-		return nil
+		return
 	}
 	for k, r := range m.cfg.Local.DeliverMany(ctx, to, lines) {
 		i := at[k]
@@ -761,11 +838,7 @@ func (m *Mesh) deliverMany(ctx context.Context, origin string, items []deliverFr
 			res[i] = m.unknownHere(ready)
 		}
 		m.traceDelivered(ev(i), res[i].Result)
-		if r.Result == ResultDelivered {
-			delivered = append(delivered, items[i].MsgID)
-		}
 	}
-	return delivered
 }
 
 // unknownHere is the answer for a destination this machine does not have: final once it knows its sessions.
@@ -893,14 +966,7 @@ func (m *Mesh) Machines() []MachineInfo {
 }
 
 func (m *Mesh) queuedFor(machine string) int {
-	n := 0
-	st := m.cfg.Spool.Stats()
-	for d, ds := range st.Dests {
-		if strings.HasPrefix(string(d), machine+"/") {
-			n += ds.Depth
-		}
-	}
-	return n
+	return m.cfg.Spool.DepthWhere(func(d entity.ID) bool { return machineOf(d) == machine })
 }
 
 // MachineInfo is one row of `rsap mesh ls`.
