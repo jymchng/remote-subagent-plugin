@@ -179,22 +179,36 @@ func TestLogRightsAndRecords(t *testing.T) {
 		t.Errorf("%+v", evs)
 	}
 
-	// inspect.raw counts where the session is, and only there.
+	// inspect.raw counts where the session is, for other machines only, and is off by default.
+	refused := func(why string) {
+		t.Helper()
+		x := readFrom(t, a, "far", meshproto.LogRequest{N: 9, Raw: true})
+		if oe := x.finish(t); oe.Code != codeRawOff || x.text() != "" || !strings.Contains(oe.Error, "inspect.raw = true in config.toml on beta") {
+			t.Errorf("%s: %+v %q", why, oe, x.text())
+		}
+	}
+	refused("by default")
+	x := readFrom(t, b, "far", meshproto.LogRequest{N: 9, Raw: true})
+	if oe := x.finish(t); oe.Code != "" || !strings.Contains(x.text(), "sk-abc") {
+		t.Errorf("refused to its own user: %+v", oe)
+	}
+	raw := wsRequest{Op: wsLog, Session: e.ID, Log: &meshproto.LogRequest{Stream: "s", N: 9, Raw: true}}
+	if _, err := b.serveLog(audit.WithActor(ctx, audit.Actor{Machine: "beta"}), raw); errCode(err) != codeRawOff {
+		t.Errorf("a machine that calls itself beta: %v", err)
+	}
 	set := func(d *Daemon, v string) {
 		writeTOML(t, d.cfg.Home, "[inspect]\nraw = "+v+"\n")
 		d.Reload()
 	}
 	set(a, "false")
-	x := readFrom(t, a, "far", meshproto.LogRequest{N: 9, Raw: true})
+	set(b, "true")
+	x = readFrom(t, a, "far", meshproto.LogRequest{N: 9, Raw: true})
 	if oe := x.finish(t); oe.Code != "" || !strings.Contains(x.text(), "sk-abc") {
 		t.Errorf("refused by the machine that asks: %+v", oe)
 	}
 	set(a, "true")
 	set(b, "false")
-	x = readFrom(t, a, "far", meshproto.LogRequest{N: 9, Raw: true})
-	if oe := x.finish(t); oe.Code != codeRawOff || x.text() != "" {
-		t.Errorf("%+v %q", oe, x.text())
-	}
+	refused("switched off")
 	if evs := inspections(b); evs[len(evs)-1].Result != audit.ResultRefused || evs[len(evs)-1].Detail != "raw log, last 9" {
 		t.Errorf("the refusal is not recorded: %+v", evs)
 	}
@@ -384,9 +398,49 @@ func TestAttachElsewhere(t *testing.T) {
 	if s := a.attachThere(e); !strings.HasPrefix(s, "ssh -t gone ") {
 		t.Error(s)
 	}
+	for _, x := range []struct{ alias, machine, want string }{
+		{"$(touch x)", "gone", `ssh -t gone '$SHELL -lc "rsap attach beta/abcdef01"'`},
+		{"far", "-oProxyCommand=x", ""},
+		{"far", "a;b", ""},
+	} {
+		f := e
+		f.Alias, f.Machine = x.alias, x.machine
+		if s := a.attachThere(f); s != x.want {
+			t.Errorf("%s on %s: %s", x.alias, x.machine, s)
+		}
+	}
 	e.Role = entity.RoleFG
 	if oe := a.attachElsewhere("far", e); oe.Code != "foreground_session" {
 		t.Errorf("%+v", oe)
+	}
+}
+
+// Another machine chooses the address, and the line ends up in a shell.
+func TestSSHTargetOfAnAdvertisedAddress(t *testing.T) {
+	for addr, want := range map[string]string{
+		"$(touch x):7":             "ssh -t box ",
+		"`id`:7":                   "ssh -t box ",
+		"-oProxyCommand=x:7":       "ssh -t box ",
+		"a;b:7":                    "ssh -t box ",
+		"a b:7":                    "ssh -t box ",
+		"a\nb:7":                   "ssh -t box ",
+		"[::1%$(id)]:7":            "ssh -t box ",
+		"0.0.0.0:7":                "ssh -t box ",
+		"[::]:7":                   "ssh -t box ",
+		"":                         "ssh -t box ",
+		"ssh://-oProxyCommand=x":   "ssh -t box ",
+		"ssh://-oProxyCommand@h":   "ssh -t box ",
+		"ssh://a;b":                "ssh -t box ",
+		"ssh://$(id)@h":            "ssh -t box ",
+		"ssh://%24%28id%29":        "ssh -t box ",
+		"ssh://joe@h:2222/7":       "ssh -t -p 2222 joe@h ",
+		"10.0.0.7:7433":            "ssh -t 10.0.0.7 ",
+		"[fd00::7]:7433":           "ssh -t fd00::7 ",
+		"box.example.internal:743": "ssh -t box.example.internal ",
+	} {
+		if s := sshLine(sshTargetOf("box", addr), "x"); s != want+`'$SHELL -lc "x"'` {
+			t.Errorf("%q: %s", addr, s)
+		}
 	}
 }
 

@@ -89,7 +89,7 @@ var Defs = []Def{
 	{Section: "session", Key: "default_idle_stop", Default: "0", Hot: true, Meaning: "stop new sessions after this long without work, like spawn --idle-stop; a message wakes them (0: never)", check: span},
 	{Section: "session", Key: "max_running", Kind: Int, Default: "0", Hot: true, Meaning: "sessions started by RSAP that may run here at once: one more stops the one idle longest, or is refused (0: no limit)", check: notNegative},
 	{Section: "session", Key: "gc_after", Default: "0", Hot: true, Meaning: "once a day, run `rsap gc` for sessions stopped longer than this, such as 14d (0: never)", check: span},
-	{Section: "inspect", Key: "raw", Kind: Bool, Default: "true", Hot: true, Meaning: "other machines and `rsap log --raw` may read the transcripts of this machine's sessions unredacted"},
+	{Section: "inspect", Key: "raw", Kind: Bool, Default: "false", Hot: true, Meaning: "other machines may read the transcripts of this machine's sessions unredacted, with `rsap log --raw`; its own user always may"},
 	{Section: "inspect", Key: "stuck_after", Default: "10m", Hot: true, Meaning: "a session that has written nothing for so long in the middle of a turn is marked in `rsap ls`, and its parent is told once; nothing is stopped (0: never)", check: span},
 	{Section: "inspect", Key: "max_streams", Kind: Int, Default: "32", Hot: true, Meaning: "transcripts of this machine that `rsap log -f` may follow at once", check: positive},
 	{Section: "workspace", Key: "max_bytes", Kind: Int, Default: "536870912", Hot: true, Meaning: "largest hand-off, fetch, copy or move of files; both machines check", check: positive},

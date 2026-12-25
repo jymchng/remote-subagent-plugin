@@ -102,11 +102,11 @@ This works for background sessions on any machine of the mesh. Following goes on
 when the session is resumed or moves; nothing is left out or shown twice. If the file itself is replaced, it goes on after the last
 record that both have, and says so.
 
-- **Who may read.** Every machine of the mesh, as with `rsap result`. Each read, and each `rsap peek`, is written to the audit trail
+- **Who may read.** Every machine of the mesh can read the redacted transcripts of all background sessions, and redaction is best effort. Each read, and each `rsap peek`, is written to the audit trail
   (`~/.rsap/audit.log`, `"op":"inspect"`) of the machine that has the session.
-- **Secrets.** What looks like a password, token or private key is shown as `[redacted]`. That is a help and no guarantee: a transcript holds
-  whatever the session has read. `--raw` prints the file unchanged. `inspect.raw = false` on the machine of the session refuses that to
-  everybody, the machine itself included.
+- **Secrets.** What looks like a password, token or private key is shown as `[redacted]`. What it does not recognise is shown: a transcript holds
+  whatever the session has read. `--raw` prints the file unchanged. It works for sessions of this machine, and for those of another one only if
+  `inspect.raw = true` is set there (default `false`).
 - **Control characters** in a transcript are shown as `\x1b` and the like and never reach your terminal. Only `--raw` into a file or a pipe has them.
 - Of sessions of other coding agents you see the tool calls and what was said last in each turn. They have no `--raw` and no `-f`.
 - A machine lets `inspect.max_streams` (32) readers follow its sessions at once; one more gets `too_many_streams`.
@@ -395,7 +395,7 @@ overrides it. Keys marked "yes" apply with `rsap config reload`, the others afte
 | `session.default_idle_stop` | `0` | yes | stop new sessions after this long without work, like spawn --idle-stop; a message wakes them (0: never) |
 | `session.max_running` | `0` | yes | sessions started by RSAP that may run here at once: one more stops the one idle longest, or is refused (0: no limit) |
 | `session.gc_after` | `0` | yes | once a day, run `rsap gc` for sessions stopped longer than this, such as 14d (0: never) |
-| `inspect.raw` | `true` | yes | other machines and `rsap log --raw` may read the transcripts of this machine's sessions unredacted |
+| `inspect.raw` | `false` | yes | other machines may read the transcripts of this machine's sessions unredacted, with `rsap log --raw`; its own user always may |
 | `inspect.stuck_after` | `10m` | yes | a session that has written nothing for so long in the middle of a turn is marked in `rsap ls`, and its parent is told once; nothing is stopped (0: never) |
 | `inspect.max_streams` | `32` | yes | transcripts of this machine that `rsap log -f` may follow at once |
 | `workspace.max_bytes` | `536870912` | yes | largest hand-off, fetch, copy or move of files; both machines check |
@@ -432,7 +432,7 @@ A refused Agent call answers `[RSAP ERROR <code>]`, `rsap spawn` prints `[<code>
 | `time_limit_reached`, `turn_budget_exhausted` | the session has used up its `--timeout` or `--max-turns`: `rsap policy set` gives it more |
 | `workspace_too_large`, `workspace_excluded`, `no_repository`, `git_missing` | the repository of `--repo` cannot be sent; the message says why |
 | `fetch_conflict`, `unrelated_repository` | `rsap fetch` would overwrite work, or this is another repository: use `--branch` or `--into` |
-| `raw_off` | the machine of the session does not hand out raw transcripts: use `rsap log` without `--raw` |
+| `raw_off` | the machine of the session does not give unredacted transcripts to other machines: leave out `--raw`, or set `inspect.raw = true` there |
 | `too_many_streams` | `inspect.max_streams` readers follow sessions of that machine already |
 | `bad_path` | `rsap cp` takes only paths inside the working directory of the session |
 | `session_busy` | only an idle session can be moved: `rsap wait` for it |

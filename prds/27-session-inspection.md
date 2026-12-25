@@ -33,7 +33,7 @@ follow, and an interactive attach.
   tested range, R4 is replaced by a documented `ssh`-free fallback: stop, resume in the foreground on the owner
   inside a PTY, and background it again on detach (a spike decides which; both keep the session id).
 - P27-R5. **Redaction.** Output passes through the existing log redaction (PRD-18: tokens, keys); `--raw` is
-  refused for a session whose owner sets `inspect.raw = false`.
+  refused to other machines unless the owner sets `inspect.raw = true`.
 - P27-R6. **Stuck detection.** The turn watcher flags a session `stuck` when a turn has written no record for
   `inspect.stuck_after` (default 10 min) while its process is alive; `rsap ls` shows it and, with `--notify`
   (PRD-24), the parent is told once.
@@ -80,7 +80,9 @@ follow, and an interactive attach.
   between that mark and the change are shown again only if the change is older than the marks.
 - **Whole lines only.** A line without its newline waits, with `--raw` too.
 - **Rights (R5).** As `rsap result` and `rsap peek`: every machine of the mesh, only background sessions. The owner redacts, writes the audit record
-  (`inspect`, one for each reader and not for each part) and decides about `--raw`; the machine that asks writes one as well. The reader's
+  (`inspect`, one for each reader and not for each part) and decides about `--raw`: other machines need
+  `inspect.raw = true` on the owner (default `false`, so that an upgrade opens nothing), its own user, who can read the file anyway, never does. A request that came
+  over a link counts as another machine's, whatever name it gives. The machine that asks writes one as well. The reader's
   `rsap` filters control characters once more, whatever the owner sent. Every line of a session's text is indented, so that it cannot look like a heading.
 - **R7.** `-n` reads backwards from the end (500 MiB file: under 2 MiB read, `TestLogReadsOnlyTheEnd`). `--turn` has to count turns from the start,
   as a stream. A peek reads the last 1 MiB; the number of its turn comes from a count that the daemon keeps, and that reads the
@@ -99,4 +101,5 @@ follow, and an interactive attach.
   filtering the key would break editing a prompt. Mesh membership, which every session with a shell has, would then approve
   permission prompts, which RSAP leaves to a person (PRD-24, PRD-37 R8). SSH asks for a login on that machine, so `rsap attach` prints
   `ssh -t <host> '$SHELL -lc "rsap attach <alias>"'`, with the address the mesh knows, or the registered SSH host.
+  Other machines choose that address, so only a plain host name or IP address gets into the line, and otherwise the machine's name.
 - **Tests.** `spawn/log_test.go`, `daemon/inspect_test.go`, `cli/log_test.go`, `tests/inspect_e2e.sh`.

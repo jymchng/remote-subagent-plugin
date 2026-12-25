@@ -16,6 +16,7 @@ import (
 
 	"github.com/jymchng/remote-subagent-plugin/internal/daemon"
 	"github.com/jymchng/remote-subagent-plugin/internal/obs"
+	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 )
 
 // Observability commands (PRD-18): log-level, trace, top, metrics, debug pprof, and the health
@@ -322,13 +323,22 @@ func cmdTop(args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-func isTerminalOut(w io.Writer) bool {
+// isTerminalOut is a variable so tests can fake it.
+var isTerminalOut = func(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
 		return false
 	}
 	st, err := f.Stat()
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// sessionText is what a session said, for w: with control characters made visible on a terminal, unchanged for a script.
+func sessionText(w io.Writer, text string) string {
+	if isTerminalOut(w) {
+		return spawn.Printable(text)
+	}
+	return text
 }
 
 // renderTop draws one frame; prev (nil on the first) turns counters into rates.

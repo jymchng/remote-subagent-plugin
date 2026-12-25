@@ -47,6 +47,9 @@ var (
 	hostRE = lazyre.New(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,252}$`)
 )
 
+// ValidHost reports whether h is a host name or an IP address. Neither ssh nor a shell reads anything else into it.
+func ValidHost(h string) bool { return hostRE.MatchString(h) || net.ParseIP(h) != nil }
+
 // Parse reads an ssh:// address.
 func Parse(addr string) (Target, error) {
 	bad := func(why string) (Target, error) {
@@ -68,7 +71,7 @@ func Parse(addr string) (Target, error) {
 			return bad("bad user")
 		}
 	}
-	if !hostRE.MatchString(t.Host) && net.ParseIP(t.Host) == nil {
+	if !ValidHost(t.Host) {
 		return bad("bad host")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {

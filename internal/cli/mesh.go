@@ -379,7 +379,7 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 			fmt.Fprintf(stdout, "  branch:  %s\n  cwd:     %s\n", r.Branch, r.Cwd)
 		}
 		if r.FirstReply != "" {
-			fmt.Fprintf(stdout, "first reply:\n%s\n", r.FirstReply)
+			fmt.Fprintf(stdout, "first reply:\n%s\n", sessionText(stdout, r.FirstReply))
 		}
 		if r.Note != "" {
 			fmt.Fprintf(stdout, "note: %s\n", r.Note)

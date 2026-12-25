@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -70,5 +71,27 @@ func TestSafeOut(t *testing.T) {
 	}
 	if s := deadlines(daemon.Listed{Status: "busy", StuckFor: "12m"}, time.Now()); s != "  [stuck? nothing written for 12m]" {
 		t.Error(s)
+	}
+}
+
+// What a session said reaches a terminal without its control characters, and a script as it is.
+func TestSessionTextOnATerminal(t *testing.T) {
+	e := newEnv(t)
+	e.up()
+	said := "reply to: go \x1b]0;owned\x07\u009b31m"
+	if so, se, code := e.run(nil, "spawn", "local", "--name", "w1", "--wait", "10", strings.TrimPrefix(said, "reply to: ")); code != 0 || !strings.HasSuffix(so, "first reply:\n"+said+"\n") {
+		t.Fatalf("spawn: %d %q %q", code, so, se)
+	}
+	t.Setenv("RSAP_HOME", e.root+"/h") // from here in this process, where the terminal can be faked
+	old := isTerminalOut
+	defer func() { isTerminalOut = old }()
+	for tty, want := range map[bool]string{false: said + "\n", true: "reply to: go \\x1b]0;owned\\x07\\u009b31m\n"} {
+		isTerminalOut = func(io.Writer) bool { return tty }
+		for name, cmd := range map[string]func([]string, io.Writer, io.Writer) int{"result": cmdResult, "wait": cmdWait} {
+			var so, se bytes.Buffer
+			if code := cmd([]string{"w1"}, &so, &se); code != 0 || so.String() != want {
+				t.Errorf("%s, terminal %v: %d %q %q", name, tty, code, so.String(), se.String())
+			}
+		}
 	}
 }

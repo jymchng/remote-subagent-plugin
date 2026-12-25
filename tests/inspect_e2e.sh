@@ -57,6 +57,9 @@ PY
 OUT=$(m a log worker -n 2)
 has "$OUT" "[redacted]" && has "$OUT" '\x1b[2J' || fail "log: $OUT"
 if has "$OUT" abcdefgh || has "$OUT" $'\x1b'; then fail "it leaks: $OUT"; fi
+RC=0; OUT=$(m a log worker --raw 2>&1) || RC=$?; [ $RC = 7 ] && has "$OUT" "inspect.raw = true in config.toml on b" || fail "--raw is on by default: $RC $OUT"
+m b log worker -n 2 --raw > "$E/raw" || fail "--raw on the machine of the session"; tail -n 2 "$F" | cmp - "$E/raw" || fail "--raw on b is not the file"
+setting b "raw = true"
 m a log worker -n 2 --raw > "$E/raw"; tail -n 2 "$F" | cmp - "$E/raw" || fail "--raw is not the file"
 HOME="$E/a" RSAP_HOME="$E/a/.rsap" python3 - "$E/bin/rsap" <<'PY' || fail "a control character reached the terminal"
 import os, pty, sys
@@ -101,7 +104,7 @@ has "$(cat "$E/notes")" "b cannot be reached" && has "$(cat "$E/notes")" "b is b
 grep -q "and now the fish" "$E/followed" || fail "the resumed turn"
 
 say "a reader that goes frees its place at once"
-setting b "max_streams = 1"
+setting b $'raw = true\nmax_streams = 1'
 if OUT=$(m a log worker -f 2>&1); then fail "a second reader: $OUT"; fi
 has "$OUT" too_many_streams || fail "a second reader: $OUT"
 kill "$READER"; wait "$READER" || true; READER=""

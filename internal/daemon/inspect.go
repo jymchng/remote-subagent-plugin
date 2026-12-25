@@ -170,8 +170,10 @@ func (d *Daemon) serveLog(ctx context.Context, q wsRequest) (r wsReply, err erro
 	if err != nil {
 		return r, err
 	}
-	if l.Raw && !d.wsBool("inspect.raw") {
-		err = &codedErr{codeRawOff, fmt.Sprintf("%s does not hand out raw transcripts (inspect.raw = false there): leave out --raw", d.cfg.Machine)}
+	// Whatever comes over a link carries an actor, set by the mesh; a caller on this machine has none. The name in it does
+	// not count: a machine that gives ours is still another one.
+	if _, remote := audit.ActorFrom(ctx); l.Raw && remote && !d.wsBool("inspect.raw") {
+		err = &codedErr{codeRawOff, fmt.Sprintf("%s does not hand out unredacted transcripts to other machines. Leave out --raw, or set inspect.raw = true in config.toml on %s", d.cfg.Machine, d.cfg.Machine)}
 		d.inspectAudit(ctx, e, logDetail(l), err)
 		return r, err
 	}

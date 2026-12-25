@@ -8,9 +8,9 @@ records until you press Ctrl-C, also after the link or a daemon was down, and wh
 session is resumed or moved. What looks like a credential is replaced by [redacted], as far
 as it is recognised, and control characters are made visible. --raw prints the lines of the
 transcript file unchanged, except that on a terminal control characters are still made
-visible; the machine of the session can refuse it (inspect.raw = false). Every read is
-written to the audit trail of that machine. Sessions of other coding agents have no --raw
-and no -f.
+visible; with a session of another machine it works only if inspect.raw = true is set there.
+Every read is written to the audit trail of that machine. Sessions of other coding agents
+have no --raw and no -f.
 
 exit codes:
   0  ok

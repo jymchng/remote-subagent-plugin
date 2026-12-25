@@ -177,7 +177,7 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch {
 	case r.FirstReply != "":
-		fmt.Fprintf(stdout, "first reply:\n%s\n", r.FirstReply)
+		fmt.Fprintf(stdout, "first reply:\n%s\n", sessionText(stdout, r.FirstReply))
 	case *wait > 0:
 		fmt.Fprintf(stdout, "no reply within %gs; it keeps working. Wait for its answer with: rsap wait %s\n", *wait, r.Alias)
 	}

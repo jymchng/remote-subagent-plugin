@@ -8,12 +8,12 @@ import (
 func TestInspectSettings(t *testing.T) {
 	home := t.TempDir()
 	s, err := LoadEnv(home, env(nil))
-	if err != nil || !s.Bool("inspect.raw") || s.Duration("inspect.stuck_after") != 10*time.Minute || s.Int("inspect.max_streams") != 32 {
+	if err != nil || s.Bool("inspect.raw") || s.Duration("inspect.stuck_after") != 10*time.Minute || s.Int("inspect.max_streams") != 32 {
 		t.Fatalf("the defaults: %v", err)
 	}
-	write(t, home, "config.toml", "[inspect]\nraw = false\nstuck_after = \"0\"\nmax_streams = 2\n")
+	write(t, home, "config.toml", "[inspect]\nraw = true\nstuck_after = \"0\"\nmax_streams = 2\n")
 	n, err := LoadEnv(home, env(nil))
-	if err != nil || n.Bool("inspect.raw") || n.Duration("inspect.stuck_after") != 0 || n.Int("inspect.max_streams") != 2 {
+	if err != nil || !n.Bool("inspect.raw") || n.Duration("inspect.stuck_after") != 0 || n.Int("inspect.max_streams") != 2 {
 		t.Fatalf("not read: %v", err)
 	}
 	for _, d := range n.Diff(s) {
