@@ -24,9 +24,10 @@ trap 'cleanup; rm -rf "$E"' EXIT
 rm -rf "$E"; mkdir -p "$E"/{a,b,c}/{state,.claude,.rsap} "$E/bin"
 (cd "$P" && CGO_ENABLED=0 go build -buildvcs=false -o "$E/bin/rsap" ./cmd/rsap && go build -o "$E/bin/claude" ./internal/spawn/testdata/fakeclaude) || fail "build"
 
+SID=11111111-1111-4111-8111-111111111111 # the session that calls; RSAP does not know this one
 agent() { # machine, type, prompt: what the model reads
   python3 -c 'import json,sys
-print(json.dumps({"session_id":"11111111-1111-4111-8111-111111111111","cwd":sys.argv[3],"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":sys.argv[1],"description":"t","prompt":sys.argv[2]}}))' "$2" "$3" "$E" | m "$1" hook pretooluse; }
+print(json.dumps({"session_id":sys.argv[4],"cwd":sys.argv[3],"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":sys.argv[1],"description":"t","prompt":sys.argv[2]}}))' "$2" "$3" "$E" "$SID" | m "$1" hook pretooluse; }
 members() { m "$1" group ls "$2" --json 2>/dev/null | python3 -c 'import json,sys
 print(" ".join(m.get("alias") or m["id"] for g in json.load(sys.stdin)["groups"] for m in g["members"]))'; }
 sorted() { members "$1" "$2" | tr ' ' '\n' | sort | xargs; }
@@ -159,7 +160,21 @@ if m b stop @group:moved </dev/null >/dev/null 2>&1; then fail "it did not ask";
 OUT=$(m b stop @group:moved --yes) || fail "stop: $OUT"
 [ "$(echo "$OUT" | grep -c '^stopped ')" = 2 ] || fail "stopped: $OUT"
 await "on the other machine" stopped status a rp-1
-OUT=$(agent b LocalClaudeSession "@group:part /kill"); has "$OUT" "2 session(s) stopped" || fail "/kill: $OUT"
+
+say "a session stops only a group that it started"
+OUT=$(agent b LocalClaudeSession "@group:part /kill"); has "$OUT" caller_unknown || fail "/kill by a stranger: $OUT"
+m b spawn local --name lead --allow-spawn 1 --wait 10 lead >/dev/null || fail "spawn lead"
+SID=$(python3 -c 'import json,sys,glob
+print(next(s["sessionId"] for f in glob.glob(sys.argv[1]) for s in [json.load(open(f))] if s.get("name","").endswith("lead")))' "$E/b/.claude/sessions/*.json") || fail "the session ID of lead"
+OUT=$(agent b LocalClaudeSession "--count 2 --name own
+work"); has "$OUT" "Started 2 of 2" || fail "lead starts two: $OUT"
+P1=$(members b part | cut -d' ' -f1); m b group add own "$P1" >/dev/null
+OUT=$(agent b LocalClaudeSession "@group:own /kill")
+has "$OUT" not_yours && has "$OUT" "did not start $P1:" || fail "/kill with a foreign member: $OUT"
+for s in own-1 own-2 "$P1"; do [ "$(status b "$s")" != stopped ] || fail "$s was stopped"; done
+m b group rm own "$P1" >/dev/null
+OUT=$(agent b LocalClaudeSession "@group:own /kill"); has "$OUT" "2 session(s) stopped" || fail "/kill: $OUT"
+[ "$(status b "$P1")" != stopped ] || fail "$P1 was stopped"
 
 say "a group is forgotten after its last session"
 printf '[group]\ngc_after = "1s"\n' > "$E/a/.rsap/config.toml"

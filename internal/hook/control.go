@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/lazyre"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 )
 
 // Control answers the v1 "prompt commands" that a RemoteClaudeSession (or LocalClaudeSession) Agent
@@ -29,7 +31,8 @@ type Control interface {
 	List(ctx context.Context) string
 	// Stop stops the background session addressed by addr (an entity ID, "[REMOTE]machine/id" or an
 	// alias) and returns the text to show. Unknown or foreground sessions are an error text, not a Go error.
-	Stop(ctx context.Context, addr string) string
+	// caller is the session that asks, "" when the daemon does not know it: a group is stopped only for the one that started it.
+	Stop(ctx context.Context, addr string, caller entity.ID) string
 	// Result returns the last answer of the session at addr.
 	Result(ctx context.Context, addr string) string
 	// Peek says what the session at addr is doing.
@@ -52,7 +55,7 @@ var controlRe = lazyre.New(`^@\s*((?:\[(?:REMOTE|LOCAL)\]\s*|group:)?[A-Za-z0-9_
 var waitRe = lazyre.New(`^/wait((?:[ \t]+(?:@group:)?[@A-Za-z0-9_./\[\]-]+)+)$`)
 
 // controlReply returns (reply, true) when prompt is a control command.
-func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt, cwd string) (string, bool) {
+func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt, cwd string, caller entity.ID) (string, bool) {
 	if h.Control == nil {
 		return "", false
 	}
@@ -75,7 +78,7 @@ func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt, cwd strin
 		case "move":
 			return deny(controlText(kind, h.Control.Move(ctx, addr, m[3]))), true
 		}
-		return deny(controlText(kind, h.Control.Stop(ctx, addr))), true
+		return deny(controlText(kind, h.Control.Stop(ctx, addr, caller))), true
 	}
 	if m := waitRe.FindStringSubmatch(p); m != nil {
 		args, anyOne, wait := strings.Fields(m[1]), false, DefaultWaitFor

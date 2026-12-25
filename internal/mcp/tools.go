@@ -359,39 +359,31 @@ func (e Env) stop(ctx context.Context, a struct {
 		return "", nil, err
 	}
 	var r daemon.StopReply
-	if err := e.Ask(ctx, map[string]any{"op": "stop", "to": a.Session, "dry_run": true}, &r, quick); err != nil {
+	if err := e.Ask(ctx, map[string]any{"op": "stop", "to": a.Session, "dry_run": true, "caller_id": me, "force": a.Force}, &r, quick); err != nil {
 		return "", nil, err
+	}
+	if r.Code == "not_yours" {
+		return "", nil, fmt.Errorf("[%s] %s, or use force when the user asked for it", r.Code, r.Error)
 	}
 	if r.Code != "" {
 		return "", nil, fmt.Errorf("[%s] %s", r.Code, r.Error)
 	}
-	targets := r.Tree // of a group
-	if r.Group == "" {
-		targets = []daemon.StopReply{r}
+	if r.ID == me {
+		return "", nil, errors.New("[bad_request] that is this session")
 	}
-	for _, x := range targets {
-		if x.ID == me {
-			if r.Group != "" {
-				return "", nil, fmt.Errorf("[bad_request] this session is in the group %s: stop the others one by one", r.Group)
-			}
-			return "", nil, errors.New("[bad_request] that is this session")
-		}
-	}
-	if !a.Force {
+	if !a.Force && r.Group == "" { // the daemon checks a group, as it stops no others than those it has checked
 		all, err := e.list(ctx)
 		if err != nil {
 			return "", nil, err
 		}
-		for _, t := range targets {
-			for _, x := range all {
-				if x.ID == t.ID && x.Parent != me {
-					return "", nil, fmt.Errorf("[not_yours] you did not start %s: ask your user, then use force", t.ID)
-				}
+		for _, x := range all {
+			if x.ID == r.ID && x.Parent != me {
+				return "", nil, fmt.Errorf("[not_yours] you did not start %s: ask your user, then use force", r.ID)
 			}
 		}
 	}
 	r = daemon.StopReply{}
-	if err := e.Ask(ctx, map[string]any{"op": "stop", "to": a.Session}, &r, 5*time.Minute); err != nil {
+	if err := e.Ask(ctx, map[string]any{"op": "stop", "to": a.Session, "caller_id": me, "force": a.Force}, &r, 5*time.Minute); err != nil {
 		return "", nil, err
 	}
 	if r.Code != "" {

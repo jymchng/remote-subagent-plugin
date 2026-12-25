@@ -12,6 +12,7 @@ All notable changes to RSAP are recorded here. Format:
 - Groups of sessions: `--group <name>`, or the name of the call that started them. `@group:<name>` takes messages for all of them, and works with
   `rsap send`, `wait`, `result` and `stop`, with `/result`, `/kill` and `/wait`, and in the MCP tools. `rsap group ls|add|rm` shows and changes groups. A mesh with older machines keeps
   working; a session on one of those can be in a group but cannot write to it.
+  A session can stop only a group whose members it started; `rsap stop @group:<name>` asks and stops all.
 - Settings `spawn.max_count` (16) and `group.gc_after` (24h). `rsap wait --all` is the default, spelled out.
 
 ### Changed

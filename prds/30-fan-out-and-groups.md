@@ -109,8 +109,13 @@ wait and stop.
 
 - `wait` and `result` put the background sessions of the group in its place when they are called, with those that this machine is just starting. `result` is a wait
   of no time. A group without background sessions is `not_found`.
-- `stop` asks as `stop --tree` does. It leaves alone the sessions people opened, and those that members have started. The MCP tool refuses a
-  group with a session that the caller did not start, unless `force`, and one that the caller is in.
+- `rsap stop` asks as `stop --tree` does. It leaves alone the sessions people opened, and those that members have started.
+- **A session that stops a group**, with `@group:x /kill` or the MCP tool, must have started every member that would be stopped (it is their parent) and must not
+  be one of them. The daemon decides this (`stopGroup`). Otherwise nothing is stopped: `not_yours` names the members the caller did not start and says what the user
+  can run, `bad_request` tells a member that it is one, and a caller without a record gets `caller_unknown`. Only the MCP tool has `force`, for foreign members and
+  not for the caller itself.
+- **What was checked is what is stopped.** The sessions of the caller's own fan-out that are still starting are part of it, by alias, and the stop waits for them. A member that is
+  added after the check goes on, except with `force` and on the command line.
 - A stopped member gets no message and is not woken. A member whose machine cannot be reached gets it later, from the spool.
 - **Seen.** A line without an ID, as `rsap send` writes it, got a new ID on the machine that delivered it, so `rsap msg` never said `seen` for a session of another
   machine. It keeps its ID now. A machine that has no direct link to the member's still says `written`, as before.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -32,22 +33,22 @@ const (
 // fanState are the fan-outs of this machine that are under way.
 type fanState struct {
 	mu       sync.Mutex
-	starting map[string]map[string]bool // group -> aliases whose spawn has not been answered
-	ram      uint64                     // fanRAM; tests set less
-	repos    chan struct{}              // hand-offs at once
+	starting map[string]map[string]entity.ID // group -> aliases whose spawn has not been answered -> who starts them
+	ram      uint64                          // fanRAM; tests set less
+	repos    chan struct{}                   // hand-offs at once
 }
 
 func newFanState() fanState {
-	return fanState{starting: map[string]map[string]bool{}, ram: fanRAM, repos: make(chan struct{}, 2)}
+	return fanState{starting: map[string]map[string]entity.ID{}, ram: fanRAM, repos: make(chan struct{}, 2)}
 }
 
-func (f *fanState) begin(group, alias string) {
+func (f *fanState) begin(group, alias string, by entity.ID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.starting[group] == nil {
-		f.starting[group] = map[string]bool{}
+		f.starting[group] = map[string]entity.ID{}
 	}
-	f.starting[group][alias] = true
+	f.starting[group][alias] = by
 }
 
 func (f *fanState) end(group, alias string) {
@@ -61,7 +62,15 @@ func (f *fanState) end(group, alias string) {
 func (f *fanState) isStarting(group, alias string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.starting[group][alias]
+	_, ok := f.starting[group][alias]
+	return ok
+}
+
+// of returns the aliases of the group that are being started, and who starts them.
+func (f *fanState) of(group string) map[string]entity.ID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.starting[group])
 }
 
 // readItems reads the file of --each-file: one item per line, blank lines left out.
@@ -156,7 +165,7 @@ func (d *Daemon) fanOut(ctx context.Context, r hook.SpawnRequest) (hook.FanResul
 			it.Err = &codedErr{"alias_taken", fmt.Sprintf("alias %q is already in use", a)}
 		} else {
 			named = append(named, a)
-			d.fan.begin(res.Group, a)
+			d.fan.begin(res.Group, a, r.Parent)
 		}
 	}
 	if err := d.Registry.GroupAdd(res.Group, named...); err != nil {

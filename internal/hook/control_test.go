@@ -6,15 +6,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 )
 
-type fakeControl struct{ stopped []string }
+type fakeControl struct {
+	stopped []string
+	caller  entity.ID
+}
 
 func (f *fakeControl) Machines(context.Context) string { return "Machines:\n  alpha ram 1G/2G" }
 func (f *fakeControl) List(context.Context) string {
 	return "Machines:\n  alpha\nSessions:\n  @alpha/aaaaaaaa x"
 }
-func (f *fakeControl) Stop(_ context.Context, a string) string {
+func (f *fakeControl) Stop(_ context.Context, a string, caller entity.ID) string {
+	f.caller = caller
 	f.stopped = append(f.stopped, a)
 	return "Remote session " + a + ": stopped."
 }

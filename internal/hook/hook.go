@@ -202,7 +202,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 	if h.Spawner == nil {
 		return deny(errorText(&Error{Code: CodeNotConfigured, Msg: "the RSAP daemon has no spawner"})), decError
 	}
-	if reply, ok := h.controlReply(ctx, kind, p.ToolInput.Prompt, p.Cwd); ok {
+	if reply, ok := h.controlReply(ctx, kind, p.ToolInput.Prompt, p.Cwd, self.ID); ok {
 		return reply, decDeny
 	}
 	c, err := ParseCall(kind, p.ToolInput, ParseOptions{

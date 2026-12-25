@@ -155,6 +155,7 @@ type adminRequest struct {
 	// stop, spool purge
 	DryRun bool `json:"dry_run"` // resolve and check only
 	Tree   bool `json:"tree"`    // stop: the session and all below it
+	Force  bool `json:"force"`   // stop, for the session CallerID: also members of a group that it did not start
 
 	// alias, spool: the subcommand; spool purge --all
 	Sub string `json:"sub"`

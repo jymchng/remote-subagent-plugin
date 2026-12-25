@@ -53,7 +53,8 @@ Only for a remote session:
 
 Some prompts of an Agent call start nothing: `/machines` lists the machines, `/list` the sessions, `@<alias> /kill` stops a
 session, `@<alias> /peek` says what it is doing, and `@<alias> /result` and `/wait` read answers (next section).
-`@group:<name>` works in place of the alias for `/kill` and `/result`, and in `/wait`.
+`@group:<name>` works in place of the alias for `/kill` and `/result`, and in `/wait`. A session can stop a group only when it started every session
+that would be stopped and is not one of them. Otherwise nothing is stopped, and the reply names the sessions it did not start.
 `@<alias> /fetch` and `@<alias> /move <machine>` are [further down](#your-repository-on-another-machine). Claude also has
 most of these as [tools](#tools-for-claude).
 
@@ -131,6 +132,10 @@ rsap stop @group:reviewers               # asks first; what they started themsel
 A session writes to `uds:~/.rsap/peers/@group:<name>.sock`. The message goes to every session of the group that runs, once, and not to the
 sender. Each answers for itself. A stopped session does not get it and is not woken. Sessions you opened yourself can be in a group:
 they get its messages, and `wait`, `result` and `stop` leave them out.
+
+`rsap stop @group:<name>` stops the sessions of others as well, after asking. Claude can do that only with `force` of the tool `session_stop`, when you
+ask for it, and never for a group that it is in itself as a background session. Without `force`, a session that somebody adds
+while the group is being stopped goes on.
 
 Groups of the same name made on two machines are one group. When two machines change a group while they cannot reach each
 other, both changes count, and for each session the latest one. A session that [moves](#moving-a-session-to-another-machine) stays in its groups. A group is

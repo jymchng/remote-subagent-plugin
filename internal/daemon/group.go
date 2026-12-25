@@ -204,7 +204,7 @@ func (d *Daemon) stopOp(ctx context.Context, req adminRequest) StopReply {
 		if req.Tree || req.Keep {
 			return StopReply{Code: "bad_request", Error: "a group is stopped without --tree and --keep-workdir: name one session for these"}
 		}
-		return d.stopGroup(ctx, name, req.DryRun)
+		return d.stopGroup(ctx, name, stopper{session: req.CallerID != "", id: entity.ID(req.CallerID), force: req.Force}, req.DryRun)
 	}
 	if req.Keep && !req.DryRun { // first: a clean-up may come right after the stop
 		if r := d.policyOp(ctx, req.To, &policyOrder{Keep: true}); r.Code != "" {
@@ -217,18 +217,29 @@ func (d *Daemon) stopOp(ctx context.Context, req adminRequest) StopReply {
 	return d.stop(ctx, req.To, req.DryRun)
 }
 
+// stopper is who stops a group: a person at a shell, who is asked first, or a session.
+type stopper struct {
+	session bool
+	id      entity.ID // of the session, "" when it is not known
+	force   bool      // its user wants the sessions stopped that others started, too
+}
+
 // stopGroup stops the background sessions of a group, those that are just being started from here included. What they
 // started themselves goes on: that is what stop --tree is for.
-func (d *Daemon) stopGroup(ctx context.Context, name string, dry bool) StopReply {
+//
+// A session may stop only a group in which it started every session that would be stopped. Without force, no others are
+// stopped than those that were checked: anybody can add a session to the group meanwhile.
+func (d *Daemon) stopGroup(ctx context.Context, name string, by stopper, dry bool) StopReply {
 	r := StopReply{Group: name}
+	begun := d.fan.of(name) // before the group is read: a session that has started since is in it by its ID
 	v, ok := d.Registry.Snapshot().Group(name)
 	if !ok {
 		e := noGroup(name)
 		r.Code, r.Error = e.Code, e.Error
 		return r
 	}
+	me := d.nowID(by.id)
 	running := func() (l []entity.Entity) {
-		v, _ = d.Registry.Snapshot().Group(name)
 		for _, e := range byAlias(v.Members) {
 			if e.Role == entity.RoleBG && e.Status != entity.StatusStopped && e.MovedTo() == "" {
 				l = append(l, *e)
@@ -237,6 +248,50 @@ func (d *Daemon) stopGroup(ctx context.Context, name string, dry bool) StopReply
 		// the deepest first, as for a tree: a session is not told that those it started are done
 		slices.SortStableFunc(l, func(a, b entity.Entity) int { return cmp.Compare(b.TreeDepth(), a.TreeDepth()) })
 		return l
+	}
+	ids, names := map[entity.ID]bool{}, map[string]bool{} // what was checked: sessions, and aliases that are being started
+	if by.session {
+		if by.id == "" {
+			r.Code, r.Error = "caller_unknown", "RSAP has no record of this session yet, and cannot tell what it started: nothing was stopped"
+			return r
+		}
+		var foreign []string
+		for _, e := range running() {
+			if e.ID == me {
+				r.Code, r.Error = "bad_request", fmt.Sprintf("this session is in the group %s itself: nothing was stopped. Stop the others one by one", name)
+				return r
+			}
+			if ids[e.ID] = true; d.nowID(e.Parent) != me {
+				foreign = append(foreign, firstNonEmpty(e.Alias, string(e.ID)))
+			}
+		}
+		for _, a := range v.Starting {
+			if p, ok := begun[a]; ok {
+				if names[a] = true; d.nowID(p) != me {
+					foreign = append(foreign, a)
+				}
+			}
+		}
+		if len(foreign) > 0 && !by.force {
+			r.Code, r.Error = "not_yours", fmt.Sprintf("this session did not start %s: nothing was stopped. The user can run `rsap stop @group:%s`, and this session can stop its own one by one", strings.Join(foreign, ", "), name)
+			return r
+		}
+	}
+	mine := func(e entity.Entity) bool {
+		switch {
+		case !by.session:
+			return true
+		case by.force:
+			return e.ID != me
+		case ids[e.ID] || names[e.Alias] && d.nowID(e.Parent) == me:
+			return true
+		}
+		for id := range ids { // it has moved meanwhile
+			if d.nowID(id) == e.ID {
+				return true
+			}
+		}
+		return false
 	}
 	if dry {
 		for _, e := range running() {
@@ -249,10 +304,14 @@ func (d *Daemon) stopGroup(ctx context.Context, name string, dry bool) StopReply
 	}
 	failed := map[string]bool{}
 	for {
-		l := running()
-		l = slices.DeleteFunc(l, func(e entity.Entity) bool { return failed[string(e.ID)] })
+		begun = d.fan.of(name)
+		v, _ = d.Registry.Snapshot().Group(name)
+		l := slices.DeleteFunc(running(), func(e entity.Entity) bool { return failed[string(e.ID)] || !mine(e) })
 		r.Tree = append(r.Tree, d.stopAll(ctx, l, failed)...)
-		coming := slices.ContainsFunc(v.Starting, func(a string) bool { return d.fan.isStarting(name, a) })
+		coming := slices.ContainsFunc(v.Starting, func(a string) bool {
+			_, ok := begun[a]
+			return ok && (!by.session || by.force || names[a])
+		})
 		if len(l) == 0 && !coming {
 			break
 		}

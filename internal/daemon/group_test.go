@@ -318,10 +318,10 @@ func TestGroupOpWaitResultAndStop(t *testing.T) {
 	if s := stop(adminRequest{To: "@group:none"}); s.Code != "not_found" {
 		t.Errorf("%+v", s)
 	}
-	if s := ctl.Stop(ctx, "group:none"); !strings.Contains(s, "Could not stop the group none") {
+	if s := ctl.Stop(ctx, "group:none", ""); !strings.Contains(s, "Could not stop the group none") {
 		t.Errorf("%s", s)
 	}
-	if s := ctl.Stop(ctx, "group:g"); !strings.Contains(s, "2 session(s) stopped") || !strings.Contains(s, "- g-2: stopped") {
+	if s := stopGroupText(stop(adminRequest{To: "@group:g"})); !strings.Contains(s, "2 session(s) stopped") || !strings.Contains(s, "- g-2: stopped") {
 		t.Errorf("%s", s)
 	}
 	if r.status(user.ID) == entity.StatusStopped {
@@ -335,13 +335,13 @@ func TestGroupOpWaitResultAndStop(t *testing.T) {
 func TestStopAndWaitCountSessionsThatAreBeingStarted(t *testing.T) {
 	r := policyRig(t)
 	_ = r.d.Registry.GroupAdd("g", "late", "lost") // lost: nobody starts it any more
-	r.d.fan.begin("g", "late")
+	r.d.fan.begin("g", "late", "")
 	if w := r.d.waitOp(context.Background(), []string{"@group:g"}, false, 0); len(w.Results) != 1 || w.Results[0].Code != "starting" {
 		t.Errorf("%+v", w)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
-	if s := r.d.stopGroup(ctx, "g", false); s.Code != "group_partly_stopped" {
+	if s := r.d.stopGroup(ctx, "g", stopper{}, false); s.Code != "group_partly_stopped" {
 		t.Errorf("%+v", s)
 	}
 	waited, stopped := make(chan WaitReply, 1), make(chan StopReply, 1)
@@ -350,7 +350,7 @@ func TestStopAndWaitCountSessionsThatAreBeingStarted(t *testing.T) {
 	if w := <-waited; len(w.Results) != 1 || w.Results[0].ID != string(e.ID) || w.Results[0].Code != "" {
 		t.Errorf("%+v", w)
 	}
-	go func() { stopped <- r.d.stopGroup(context.Background(), "g", false) }()
+	go func() { stopped <- r.d.stopGroup(context.Background(), "g", stopper{}, false) }()
 	until(t, long, "it is stopped", r.stopped(e.ID))
 	r.d.fan.end("g", "late")
 	if s := <-stopped; s.Result != "stopped" || len(s.Tree) != 1 {
@@ -424,7 +424,7 @@ func TestFanOutAcrossTheMesh(t *testing.T) {
 	if out = call("--count 3 --name two\nx"); !strings.Contains(out, "Started 3 of 3") || strings.Contains(out, "on machine beta") {
 		t.Errorf("%s", out)
 	}
-	if s := g.stopGroup(context.Background(), "review", false); s.Result != "stopped" || len(s.Tree) != 4 {
+	if s := g.stopGroup(context.Background(), "review", stopper{}, false); s.Result != "stopped" || len(s.Tree) != 4 {
 		t.Errorf("%+v", s)
 	}
 }
@@ -610,5 +610,115 @@ func TestSpawnOpWithSeveral(t *testing.T) {
 	liveBG(t, r.d, "aaaaaaaa", "p-1")
 	if s = r.d.spawnLocal(ctx, adminRequest{Prompt: "x", Alias: "p", Fan: hook.Fan{Count: 2}}); s.OK || s.Code != hook.CodePartly || len(s.Sessions) != 2 {
 		t.Errorf("%+v", s)
+	}
+}
+
+// killRig has the session boss, which has started the group g of two, and the session other, which boss did not start.
+func killRig(t *testing.T) (r *rig, boss, other entity.Entity, own []entity.ID) {
+	t.Helper()
+	r = policyRig(t)
+	boss, _ = liveBG(t, r.d, "bbbbbbbb", "boss")
+	_ = r.d.Registry.Update(boss.ID, func(e *entity.Entity) { e.Role, e.Label = entity.RoleFG, "" })
+	res, err := r.d.fanOut(context.Background(), hook.SpawnRequest{Kind: hook.KindLocal, Alias: "g", Task: "go", Wait: long, Parent: boss.ID, Fan: hook.Fan{Count: 2}})
+	if err != nil || res.Started() != 2 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	e := r.mustSpawn(hook.SpawnRequest{Alias: "other", Wait: long})
+	got, _ := r.d.Registry.Get(e.ID)
+	return r, boss, *got, []entity.ID{res.Items[0].Res.ID, res.Items[1].Res.ID}
+}
+
+// A session stops only a group that it started. The control form and the MCP tool go through the same check.
+func TestASessionStopsOnlyItsOwnGroup(t *testing.T) {
+	r, boss, other, own := killRig(t)
+	ctx, cancel := context.WithTimeout(context.Background(), long)
+	defer cancel()
+	kill := func(caller entity.ID) string { return controlAdapter{r.d}.Stop(ctx, "group:g", caller) }
+	tool := func(caller entity.ID, force, dry bool) StopReply {
+		return r.d.stopOp(ctx, adminRequest{To: "@group:g", CallerID: string(caller), Force: force, DryRun: dry})
+	}
+	allRun := func(when string) {
+		t.Helper()
+		for _, id := range append(own, other.ID) {
+			if r.status(id) == entity.StatusStopped {
+				t.Fatalf("%s: %s was stopped", when, id)
+			}
+		}
+	}
+
+	if s := kill(""); !strings.Contains(s, "caller_unknown") {
+		t.Errorf("%s", s)
+	}
+	allRun("an unknown caller")
+
+	_ = r.d.Registry.GroupAdd("g", string(other.ID))
+	if s := kill(boss.ID); !strings.Contains(s, "not_yours") || !strings.Contains(s, "did not start other:") || !strings.Contains(s, "`rsap stop @group:g`") || !strings.Contains(s, "one by one") {
+		t.Errorf("%s", s)
+	}
+	for _, dry := range []bool{true, false} {
+		if s := tool(boss.ID, false, dry); s.Code != "not_yours" || len(s.Tree) != 0 {
+			t.Errorf("%+v", s)
+		}
+	}
+	allRun("a foreign member")
+
+	// one that is just being started by somebody else is foreign, too
+	_ = r.d.Registry.GroupRemove("g", string(other.ID))
+	_ = r.d.Registry.GroupAdd("g", "theirs")
+	r.d.fan.begin("g", "theirs", other.ID)
+	if s := kill(boss.ID); !strings.Contains(s, "did not start theirs:") {
+		t.Errorf("%s", s)
+	}
+	r.d.fan.end("g", "theirs")
+	allRun("a foreign member that starts")
+
+	// a member does not stop its own group, whoever started the others, and not with force either
+	_ = r.d.Registry.GroupAdd("g", string(other.ID))
+	if err := r.d.Registry.Update(own[0], func(e *entity.Entity) { e.Parent = other.ID }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.d.Registry.Update(own[1], func(e *entity.Entity) { e.Parent = other.ID }); err != nil {
+		t.Fatal(err)
+	}
+	if s := kill(other.ID); !strings.Contains(s, "bad_request") || !strings.Contains(s, "in the group g itself") {
+		t.Errorf("%s", s)
+	}
+	if s := tool(other.ID, true, false); s.Code != "bad_request" {
+		t.Errorf("%+v", s)
+	}
+	allRun("a caller that is a member")
+
+	if s := tool(boss.ID, true, false); s.Result != "stopped" || len(s.Tree) != 3 {
+		t.Errorf("%+v", s)
+	}
+}
+
+// What is stopped is what was checked, and the sessions of the caller that are being started belong to that.
+func TestASessionThatIsAddedMeanwhileGoesOn(t *testing.T) {
+	r, boss, other, own := killRig(t)
+	_ = r.d.Registry.GroupAdd("g", "late")
+	r.d.fan.begin("g", "late", boss.ID)
+	replied := make(chan string, 1)
+	go func() { replied <- controlAdapter{r.d}.Stop(context.Background(), "group:g", boss.ID) }()
+	until(t, long, "the first are stopped", func() bool {
+		return r.status(own[0]) == entity.StatusStopped && r.status(own[1]) == entity.StatusStopped
+	})
+	select {
+	case s := <-replied:
+		t.Fatalf("it did not wait for the one that is being started: %s", s)
+	case <-time.After(time.Second):
+	}
+	if err := r.d.Registry.GroupAdd("g", string(other.ID)); err != nil {
+		t.Fatal(err)
+	}
+	late := r.mustSpawn(hook.SpawnRequest{Alias: "late", Parent: boss.ID, Wait: long})
+	until(t, long, "the late one is stopped", r.stopped(late.ID))
+	_ = r.d.Registry.GroupStarted("g", "late", late.ID)
+	r.d.fan.end("g", "late")
+	if s := <-replied; !strings.Contains(s, "3 session(s) stopped") || strings.Contains(s, "other") {
+		t.Errorf("%s", s)
+	}
+	if r.status(other.ID) == entity.StatusStopped {
+		t.Error("a session that was added after the check was stopped")
 	}
 }

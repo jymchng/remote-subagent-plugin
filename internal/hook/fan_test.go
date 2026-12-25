@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 )
 
 func parsePrompt(kind Kind, prompt string) (Call, error) {
@@ -124,12 +126,21 @@ func TestControlTakesGroups(t *testing.T) {
 		"@group:review /kill":     "group:review",
 		"/wait 5 @group:review b": "@group:review b",
 	} {
-		out, ok := h.controlReply(context.Background(), KindLocal, prompt, "/")
+		out, ok := h.controlReply(context.Background(), KindLocal, prompt, "/", "")
 		if !ok || !strings.Contains(out, want) {
 			t.Errorf("%q: %v %s", prompt, ok, out)
 		}
 	}
-	if _, ok := h.controlReply(context.Background(), KindLocal, "/wait for this: x", "/"); ok {
+	h.Session = func(id string) (entity.Entity, bool) {
+		return entity.Entity{ID: "alpha/00000001", Role: entity.RoleFG}, id == "s"
+	}
+	p := ctlPayload("@group:review /kill")
+	p.ToolInput.SubagentType = "LocalClaudeSession"
+	h.PreToolUse(context.Background(), p)
+	if c.caller != "alpha/00000001" {
+		t.Errorf("the daemon is told that %q asks", c.caller)
+	}
+	if _, ok := h.controlReply(context.Background(), KindLocal, "/wait for this: x", "/", ""); ok {
 		t.Error("a task was taken for a command")
 	}
 }

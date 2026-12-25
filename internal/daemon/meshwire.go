@@ -437,9 +437,9 @@ func (c controlAdapter) List(ctx context.Context) string {
 	return b.String()
 }
 
-func (c controlAdapter) Stop(ctx context.Context, addr string) string {
+func (c controlAdapter) Stop(ctx context.Context, addr string, caller entity.ID) string {
 	if g, ok := groupOf(addr); ok {
-		return stopGroupText(c.d.stopGroup(ctx, g, false))
+		return stopGroupText(c.d.stopGroup(ctx, g, stopper{session: true, id: caller}, false))
 	}
 	r := c.d.stop(ctx, addr, false)
 	if r.Result == "" {
