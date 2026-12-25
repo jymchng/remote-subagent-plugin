@@ -913,6 +913,9 @@ func (o *orch) churn() error {
 	if len(o.ms) < 3 {
 		return errors.New("churn needs at least 3 machines")
 	}
+	if o.cfg.ChurnPer < 1 {
+		return errors.New("churn needs -churn of at least 1")
+	}
 	if err := o.refreshTargets(true); err != nil {
 		return err
 	}

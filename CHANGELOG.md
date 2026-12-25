@@ -5,12 +5,19 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added
+- CI measures test coverage over the whole module, processes that tests start included (`tools/coverage.sh`, job `coverage`), and prints it per
+  package.
+
 ### Changed
 - A message to another machine costs the daemons less than half the CPU (303 to 133 µs, both ends; PRD-39, `docs/PERFORMANCE.md`). Machines that both have
   this version exchange batches in a binary form; with an older one they use the form it knows.
+- CI runs of a pull request are cancelled when a newer push replaces them.
 
 ### Fixed
 - One message ID sent to several sessions of the same remote machine reached only the first of them.
+- The daemon's log file stayed closed for good after one failed rotation, for example on a full disk. It is opened again at the next line.
+- `loadtest`: connections that a restarted daemon had closed counted as send errors, and `-churn 0` crashed the churn scenario.
 
 ## [2.14.0] - 2026-12-25
 
