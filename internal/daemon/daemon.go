@@ -276,8 +276,8 @@ func New(cfg Config) (*Daemon, error) {
 		Registry: d.Registry, Machine: cfg.Machine,
 		PeerSocketFor: d.Peers.SocketFor,
 		Waker:         d.life, // in front of the spawner: a session may take no more messages
-		Other:         d.life.deliver,
-		Dial:          d.life.dial,
+		Other:         d.Spawner.Deliver,
+		Before:        d.life.before,
 		// @rsap: a session that sends to it gets the live machine table back (PRD-14 P14-R10)
 		Control:       func(ctx context.Context) string { return controlAdapter{d}.Machines(ctx) },
 		ControlSocket: d.controlSocket(),

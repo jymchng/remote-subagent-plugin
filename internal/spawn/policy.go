@@ -111,31 +111,31 @@ type closing struct {
 	stops   bool          // read it after decided
 }
 
-func (s *Spawner) startClosing(socket string) (decide func(stops bool), end func()) {
+func (s *Spawner) startClosing(id entity.ID) (decide func(stops bool), end func()) {
 	c := &closing{decided: make(chan struct{})}
 	s.wkMu.Lock()
 	defer s.wkMu.Unlock()
 	if s.closing == nil {
-		s.closing = map[string]*closing{}
+		s.closing = map[entity.ID]*closing{}
 	}
-	s.closing[socket] = c
+	s.closing[id] = c
 	var once sync.Once
 	decide = func(stops bool) { once.Do(func() { c.stops = stops; close(c.decided) }) }
 	return decide, func() {
 		decide(false)
 		s.wkMu.Lock()
 		defer s.wkMu.Unlock()
-		if s.closing[socket] == c {
-			delete(s.closing, socket)
+		if s.closing[id] == c {
+			delete(s.closing, id)
 		}
 	}
 }
 
-// Closing reports whether the session with this messaging socket is being stopped by a policy. A message must then go
+// Closing reports whether the session is being stopped by a policy. A message must then go
 // to Wake. While that is not decided it waits, a fraction of a second.
-func (s *Spawner) Closing(ctx context.Context, socket string) bool {
+func (s *Spawner) Closing(ctx context.Context, id entity.ID) bool {
 	s.wkMu.Lock()
-	c := s.closing[socket]
+	c := s.closing[id]
 	s.wkMu.Unlock()
 	if c == nil {
 		return false
@@ -181,7 +181,7 @@ func (s *Spawner) StopIf(ctx context.Context, id entity.ID, why string, still fu
 		}
 		return s.stopOtherIf(ctx, o, still)
 	}
-	decide, end := s.startClosing(e.Socket)
+	decide, end := s.startClosing(id)
 	defer end()
 	if still != nil {
 		f := s.Follow(id)

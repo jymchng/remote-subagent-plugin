@@ -249,8 +249,8 @@ type Spawner struct {
 	wkMu  sync.Mutex
 	wakes map[entity.ID]*wakeState
 	busy  map[entity.ID]chan struct{} // held while a session is woken or moved (move.go)
-	// closing are the sockets of sessions that a policy is about to stop (policy.go).
-	closing map[string]*closing
+	// closing are the sessions that a policy is about to stop (policy.go).
+	closing map[entity.ID]*closing
 }
 
 // New builds a Spawner. It does not run claude; a missing claude shows up at the first Spawn.

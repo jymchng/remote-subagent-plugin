@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -500,8 +501,10 @@ func TestMessageCallsOffAStop(t *testing.T) {
 
 // The daemon ends between the decision to stop a session and the message to its parent.
 func TestStopInterruptedByACrash(t *testing.T) {
+	t.Setenv("FAKE_LISTEN", "1")
 	r := policyRig(t)
-	boss, _ := bossOf(t, r.d)
+	// a parent with a process of its own, or the next daemon rightly finds that it does not run, and tells it nothing
+	boss := r.mustSpawn(hook.SpawnRequest{Alias: "boss", Wait: long, AllowSpawn: 1})
 	gone := r.mustSpawn(hook.SpawnRequest{Alias: "gone", Wait: long, Parent: boss.ID, Policy: entity.Policy{IdleStop: time.Hour}})
 	runs := r.mustSpawn(hook.SpawnRequest{Alias: "runs", Wait: long, Parent: boss.ID, Policy: entity.Policy{IdleStop: 2 * time.Second}})
 	if _, err := r.d.Spawner.StopIf(context.Background(), gone.ID, "idle 1h", nil); err != nil {
@@ -527,14 +530,12 @@ func TestStopInterruptedByACrash(t *testing.T) {
 	}
 	defer d.Close()
 	r.d = d
-	boss, inbox := bossOf(t, d)
 	<-d.settled
 	if e := mustGet(t, d, runs.ID); !running(e) || e.PID != reg.PID {
 		t.Fatalf("the session that runs: %+v", e)
 	}
-	got := bodyOf(t, inbox.next(t)) + bodyOf(t, inbox.next(t))
-	if !strings.Contains(got, "gone (") || !strings.Contains(got, "stopped: idle 1h") || !strings.Contains(got, "runs (") || !strings.Contains(got, "stopped: idle 2s") {
-		t.Errorf("%s", got)
+	for _, want := range []string{"gone (" + string(gone.ID) + ") stopped: idle 1h", "runs (" + string(runs.ID) + ") stopped: idle 2s"} {
+		until(t, long, "the parent hears: "+want, func() bool { return strings.Contains(transcriptOf(d, boss.SessionID), want) })
 	}
 	until(t, long, "stopped", r.stopped(runs.ID))
 	until(t, long, "nothing more to tell", func() bool { return r.rec(gone.ID).End == "" && r.rec(runs.ID).End == "" })
@@ -547,4 +548,21 @@ func mustGet(t *testing.T, d *Daemon, id entity.ID) *entity.Entity {
 		t.Fatalf("%s is not registered", id)
 	}
 	return e
+}
+
+// BenchmarkBefore is what policies cost each delivery to a session that has none, on a machine where 100 others do.
+func BenchmarkBefore(b *testing.B) {
+	d := &Daemon{cfg: Config{Home: b.TempDir()}}
+	l := newLife(d)
+	for i := range 100 {
+		l.recs[entity.ID(fmt.Sprintf("mach1/%08x", i))] = &lifeRec{Policy: entity.Policy{IdleStop: time.Hour}}
+	}
+	l.recs["mach1/ffffffff"] = &lifeRec{}
+	l.gate()
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := l.before("mach1/ffffffff"); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

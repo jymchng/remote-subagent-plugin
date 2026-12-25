@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -126,6 +126,8 @@ type life struct {
 
 	mu   sync.Mutex
 	recs map[entity.ID]*lifeRec
+	// gated is what before reads. It is replaced, never changed.
+	gated atomic.Pointer[map[entity.ID]struct{}]
 	// made are the directories under the work root that RSAP itself has made (gc.go), fresh those whose session is still
 	// to start.
 	made, fresh map[string]bool
@@ -146,9 +148,11 @@ type lifeFile struct {
 }
 
 func newLife(d *Daemon) *life {
-	return &life{d: d, path: filepath.Join(d.cfg.Home, "policies.json"), read: readClocks, kick: make(chan struct{}, 1),
+	l := &life{d: d, path: filepath.Join(d.cfg.Home, "policies.json"), read: readClocks, kick: make(chan struct{}, 1),
 		recs: map[entity.ID]*lifeRec{}, made: map[string]bool{}, fresh: map[string]bool{}, follow: map[entity.ID]*spawn.Follower{},
 		roomMu: make(chan struct{}, 1), coming: map[*room]entity.ID{}}
+	l.gate()
+	return l
 }
 
 func (l *life) now() int64 { return l.read().wall.UnixMilli() }
@@ -171,11 +175,13 @@ func (l *life) load() {
 			l.recs[id] = r
 		}
 	}
+	l.gate()
 	maps.Copy(l.made, f.Made)
 	l.lastGC = f.LastGC
 }
 
 func (l *life) save() { // with mu held
+	l.gate()
 	b, _ := json.Marshal(lifeFile{l.recs, l.made, l.lastGC})
 	tmp := l.path + ".tmp"
 	err := os.WriteFile(tmp, b, 0o600)
@@ -575,7 +581,7 @@ func (l *life) touch(id entity.ID) {
 	l.mu.Unlock()
 }
 
-// Wake, deliver and dial stand between the router and the sessions.
+// Wake and before stand between the router and the sessions.
 
 func (l *life) Wake(ctx context.Context, id entity.ID, lines [][]byte) error {
 	if err := l.refuse(id); err != nil {
@@ -586,40 +592,33 @@ func (l *life) Wake(ctx context.Context, id entity.ID, lines [][]byte) error {
 	return l.d.Spawner.Wake(ctx, id, lines)
 }
 
-func (l *life) deliver(ctx context.Context, id entity.ID, line []byte) error {
+// gate rebuilds the set of sessions that before has to look at: those with a policy, and those being stopped. l.mu is held.
+func (l *life) gate() {
+	m := map[entity.ID]struct{}{}
+	for id, r := range l.recs {
+		if r.Timeout > 0 || r.IdleStop > 0 || r.MaxTurns > 0 || r.End != "" {
+			m[id] = struct{}{}
+		}
+	}
+	l.gated.Store(&m)
+}
+
+// before is the router's Before. Hardly any session has a policy, and one without costs a lookup in a map that nobody
+// changes, and no lock.
+func (l *life) before(id entity.ID) error {
+	if _, ok := (*l.gated.Load())[id]; !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if l.d.Spawner.Closing(ctx, id) {
+		return fmt.Errorf("the session is being stopped: %w", syscall.ECONNREFUSED) // the router then wakes it
+	}
 	if err := l.refuse(id); err != nil {
 		return err
 	}
 	l.touch(id)
-	return l.d.Spawner.Deliver(ctx, id, line)
-}
-
-func (l *life) dial(ctx context.Context, socket string) (net.Conn, error) {
-	if l.d.Spawner.Closing(ctx, socket) {
-		return nil, fmt.Errorf("the session is being stopped: %w", syscall.ECONNREFUSED) // the router then wakes it
-	}
-	if id := l.bySocket(socket); id != "" {
-		if err := l.refuse(id); err != nil {
-			return nil, err
-		}
-		l.touch(id)
-	}
-	var d net.Dialer
-	return d.DialContext(ctx, "unix", socket)
-}
-
-func (l *life) bySocket(socket string) entity.ID {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for id, r := range l.recs {
-		if r.Timeout <= 0 && r.IdleStop <= 0 && r.MaxTurns <= 0 {
-			continue
-		}
-		if e, ok := l.d.Registry.Get(id); ok && e.Socket == socket {
-			return id
-		}
-	}
-	return ""
+	return nil
 }
 
 // refused turns the router's "unreachable" into the reason, for a session of this machine.
@@ -711,10 +710,17 @@ func (l *life) occupied(but entity.ID) (out []entity.Entity) {
 	return out
 }
 
+// ending is written down before a session is stopped to make room. With "" the stop was called off.
 func (l *life) ending(id entity.ID, why string) {
+	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if r := l.recs[id]; r != nil && !r.stopping {
+	r := l.recs[id]
+	if r == nil && why != "" { // started by an rsap that kept no records
+		r = &lifeRec{From: now}
+		l.recs[id] = r
+	}
+	if r != nil && !r.stopping {
 		r.End, r.Code = why, ""
 		l.save()
 	}

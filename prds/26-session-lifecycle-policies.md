@@ -99,6 +99,9 @@ and a stop that can be called off, `workspace/unsaved.go` the check for work tha
   `rsap fetch` does not bring them; `rsap gc --ignored` accepts the loss of those and of nothing else, and `session.gc_after` never does. This
   also holds for the worktree that `claude rm` deletes. An ignored directory such as `node_modules` is named and not walked. A session with such work keeps its entry too, so that it can still be
   fetched. A dry run and a real one use the same code.
+- **Cost for everybody else.** The router asks `Config.Before` ahead of each write. For a session without a policy that is one lookup in a map that
+  is never changed, without a lock (93 ns, no allocation, `BenchmarkBefore`). A message costs 85 allocations, as without policies
+  (`BenchmarkPeerMessage`).
 - **For later.** A token budget (PRD-42) is one more entry of the table `limits`; a queue (PRD-31) replaces the refusal in `makeRoom`.
 - **Tests.** `daemon/policy_test.go`, `daemon/gc_test.go`, `spawn/policy_test.go`, `workspace/unsaved_test.go`, `tests/lifecycle_e2e.sh`.
   `tests/w11_lifecycle_e2e.sh` checks the first two acceptance criteria with real Claude Code. It has not passed yet: when it was written, the

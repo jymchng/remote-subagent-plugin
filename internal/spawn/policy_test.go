@@ -102,7 +102,7 @@ func TestStopIf(t *testing.T) {
 			t.Errorf("nobody may take it for stopped yet: %+v", e)
 		}
 		if asked++; asked == 2 {
-			go func() { during <- w.sp.Closing(ctx, before.Socket) }()
+			go func() { during <- w.sp.Closing(ctx, r.ID) }()
 			select {
 			case x := <-during:
 				t.Errorf("a message did not wait for the decision: %v", x)
@@ -122,14 +122,14 @@ func TestStopIf(t *testing.T) {
 			t.Errorf("%+v", e)
 		}
 		if asked++; asked == 4 {
-			go func() { during <- w.sp.Closing(ctx, before.Socket) }()
+			go func() { during <- w.sp.Closing(ctx, r.ID) }()
 		}
 		time.Sleep(50 * time.Millisecond)
 		return a.AtRest
 	}); !done || err != nil {
 		t.Fatal(done, err)
 	}
-	if !<-during || w.sp.Closing(ctx, before.Socket) {
+	if !<-during || w.sp.Closing(ctx, r.ID) {
 		t.Error("a message during the stop belongs to Wake, and later the socket is free")
 	}
 	if e, _ := w.reg.Get(r.ID); e.Status != entity.StatusStopped || w.sp.Alive(r.ID) {

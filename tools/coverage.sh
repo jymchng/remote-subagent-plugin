@@ -20,7 +20,7 @@ OUT=${COVERAGE_OUT:-coverage-out}
 MIN=${COVERAGE_MIN:-0}
 MOD=$(go list -m)
 # the scripts that run the real rsap without a model; the others need a gateway and Claude Code
-SCRIPTS="w3_e2e w8_reach_e2e ssh_e2e nested_e2e results_e2e workspace_e2e agents_e2e readme_test"
+SCRIPTS="w3_e2e w8_reach_e2e ssh_e2e nested_e2e results_e2e lifecycle_e2e workspace_e2e agents_e2e readme_test"
 
 # tally PROFILE [PROFILE]: per package and in total, covered and all statements. A block is counted once, whichever
 # and however many processes ran it. With two profiles it also counts what both cover ("BOTH").
