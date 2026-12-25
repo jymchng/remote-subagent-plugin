@@ -49,6 +49,23 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
+  # Statement coverage of the whole module, counted across packages: the daemon's tests also cover the mesh code
+  # they run.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: test with coverage
+        run: go test -count=1 -covermode=atomic -coverpkg=./cmd/...,./internal/...,./tools/... -coverprofile=cover.out ./cmd/... ./internal/... ./tools/...
+      - name: coverage per package
+        run: |
+          # a block appears once per test binary: count it as covered when any of them ran it
+          awk 'NR>1 {n[$1]=$2; if ($3>0) c[$1]=1} END {for (b in n) {p=b; sub(/\/[^\/]*$/,"",p); t[p]+=n[b]; T+=n[b]; if (c[b]) {u[p]+=n[b]; U+=n[b]}} for (p in t) printf "%6.1f%% %6d %s\n",100*u[p]/t[p],t[p]-u[p],p; printf "%6.1f%% %6d TOTAL\n",100*U/T,T-U}' cover.out | sort -n | tee -a "$GITHUB_STEP_SUMMARY"
+          go tool cover -func=cover.out | awk '$3=="0.0%"' | head -400
+
   # P19-R8: correctness must not depend on parallelism. The perf-owned packages run once more
   # with one P (the full suite above runs with every core).
   gomaxprocs1:
