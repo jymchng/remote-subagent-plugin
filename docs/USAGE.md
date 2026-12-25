@@ -304,6 +304,10 @@ overrides it. Keys marked "yes" apply with `rsap config reload`, the others afte
 | `spawn.max_depth` | `3` |  | how deep sessions may start sessions (1: only sessions you started yourself may) |
 | `spawn.max_tree` | `16` |  | live sessions started by spawned sessions, per tree |
 | `spawn.max_tree_total` | `64` |  | the same over a tree's life, ended sessions included |
+| `session.default_timeout` | `0` | yes | stop new sessions this long after they were started, like spawn --timeout (0: never) |
+| `session.default_idle_stop` | `0` | yes | stop new sessions after this long without work, like spawn --idle-stop; a message wakes them (0: never) |
+| `session.max_running` | `0` | yes | sessions started by RSAP that may run here at once: one more stops the one idle longest, or is refused (0: no limit) |
+| `session.gc_after` | `0` | yes | once a day, run `rsap gc` for sessions stopped longer than this, such as 14d (0: never) |
 | `workspace.max_bytes` | `536870912` | yes | largest hand-off, fetch, copy or move of files; both machines check |
 | `workspace.cache_bytes` | `2147483648` | yes | repository history kept from earlier hand-offs, so that the next one is small |
 | `workspace.exclude` | `.env,*.pem,*.key,id_rsa*,id_dsa*,id_ecdsa*,id_ed25519*` | yes | file names (patterns) that never leave this machine in a hand-off, fetch, directory copy or move |
