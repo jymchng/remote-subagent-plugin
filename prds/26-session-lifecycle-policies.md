@@ -96,3 +96,5 @@ and a stop that can be called off, `workspace/unsaved.go` the check for work tha
   fetched. A dry run and a real one use the same code.
 - **For later.** A token budget (PRD-42) is one more entry of the table `limits`; a queue (PRD-31) replaces the refusal in `makeRoom`.
 - **Tests.** `daemon/policy_test.go`, `daemon/gc_test.go`, `spawn/policy_test.go`, `workspace/unsaved_test.go`, `tests/lifecycle_e2e.sh`.
+  `tests/w11_lifecycle_e2e.sh` checks the first two acceptance criteria with real Claude Code. It has not passed yet: when it was written, the
+  test model had reached its usage limit.

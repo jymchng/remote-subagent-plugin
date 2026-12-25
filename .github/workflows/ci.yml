@@ -26,7 +26,7 @@ jobs:
         run: |
           shellcheck -S warning scripts/*.sh tools/*.sh tests/install_test.sh tests/launcher_test.sh tests/readme_test.sh tests/pii_test.sh tests/release_notes_test.sh tests/w3_e2e.sh tests/w8_reach_e2e.sh tests/ssh_e2e.sh
           shellcheck -S warning -s sh internal/sshhost/script.sh
-          shellcheck -S warning tests/nested_e2e.sh tests/results_e2e.sh tests/lifecycle_e2e.sh tests/workspace_e2e.sh tests/agents_e2e.sh tests/w9_results_e2e.sh tests/w10_workspace_e2e.sh
+          shellcheck -S warning tests/nested_e2e.sh tests/results_e2e.sh tests/lifecycle_e2e.sh tests/workspace_e2e.sh tests/agents_e2e.sh tests/w9_results_e2e.sh tests/w10_workspace_e2e.sh tests/w11_lifecycle_e2e.sh
           bash tests/install_test.sh
           INSTALL_SH=bash bash tests/install_test.sh
           bash tests/launcher_test.sh

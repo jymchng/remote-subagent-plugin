@@ -151,13 +151,10 @@ func TestMessageDuringAPolicyStop(t *testing.T) {
 	}
 }
 
-type testRoom struct {
-	log *[]string
-	id  entity.ID
-}
+type testRoom struct{ log *[]string }
 
-func (r *testRoom) Is(id entity.ID) { *r.log = append(*r.log, "is") }
-func (r *testRoom) Done()           { *r.log = append(*r.log, "done") }
+func (r *testRoom) Is(entity.ID) { *r.log = append(*r.log, "is") }
+func (r *testRoom) Done()        { *r.log = append(*r.log, "done") }
 
 func TestRoomIsAskedBeforeAProcessStarts(t *testing.T) {
 	var log []string

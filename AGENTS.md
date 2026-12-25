@@ -223,7 +223,7 @@ Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-ma
   hostnames, home paths or keys in tracked files).
 - Live runs with real Claude Code: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`,
   `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`, `tests/w7_pacing_e2e.sh` (a burst to one session),
-  `tests/w10_workspace_e2e.sh` (hand-off, fetch, move, MCP).
+  `tests/w10_workspace_e2e.sh` (hand-off, fetch, move, MCP), `tests/w11_lifecycle_e2e.sh` (idle stop, wake, time limit).
   Where and with what to run them is in `PRIVATE_RULES.md`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
 - `tests/w8_reach_e2e.sh`: outbound-only machines, a join through a member, links over a real `sshd` (needs `sshd`).
