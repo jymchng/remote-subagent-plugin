@@ -24,8 +24,14 @@ You need Linux, `curl`, and [Claude Code](https://docs.claude.com/en/docs/claude
 **Machine 1** (creates the mesh):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \
-  | bash -s -- --yes --name box1 --host <ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>
+curl -fsSL https://rsap.cc-plugins.uvwx.ai/install.sh | sh
+```
+
+It asks for a name and for the address the other machines use. To answer up front instead:
+
+```bash
+curl -fsSL https://rsap.cc-plugins.uvwx.ai/install.sh | sh -s -- \
+  --yes --name box1 --host <ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>
 ```
 
 It downloads the binary, checks its SHA-256 (and the cosign signature if `cosign` is installed), installs the
@@ -34,8 +40,7 @@ Claude Code plugin, starts the daemon, and **prints the exact command for the ne
 **Every other machine**: paste that printed command. It carries a one-time join token and looks like:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \
-  | bash -s -- --yes --name box2 --token <TOKEN>
+curl -fsSL https://rsap.cc-plugins.uvwx.ai/install.sh | sh -s -- --token <TOKEN>
 ```
 
 Machines reach each other on TCP ports `7777` (mesh) and, to join, `7778` on machine 1. A machine that accepts no

@@ -17,7 +17,7 @@ export function Recordings() {
       <div className="mx-auto max-w-6xl px-5">
         <SectionHeading
           title="Start a session, message it, move it."
-          description="Real terminals with Claude Code 2.1.357 and 2.1.336. Pauses are shortened, paths are renamed and the join token is covered; nothing else is edited."
+          description="Real terminals with Claude Code 2.1.357 and 2.1.336. Played at twice the speed. Pauses are shortened, paths are renamed and the join token is covered; nothing else is edited."
         />
         <Tabs.Root defaultValue={recordings[0].id} className="mt-10">
           <Tabs.List aria-label="Recordings" className="grid grid-cols-2 gap-2 lg:grid-cols-4">

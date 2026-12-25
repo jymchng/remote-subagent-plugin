@@ -14,6 +14,7 @@ export type Recording = {
 };
 
 const HOLD = 5; // seconds the last screen stays before it starts again
+const SPEED = 2; // the pages that show a player say so
 
 function parseCss(css: string): React.CSSProperties {
   const out: Record<string, string> = {};
@@ -83,7 +84,9 @@ export function TerminalPlayer({ recording, title, label, resultFirst = false }:
     let raf = 0;
     let before = performance.now();
     const tick = (now: number) => {
-      clock.current += Math.min(now - before, 250) / 1000;
+      const passed = Math.min(now - before, 250) / 1000;
+      // The last screen holds in real time, so that it can be read.
+      clock.current += clock.current < end ? passed * SPEED : passed;
       before = now;
       if (clock.current > end + HOLD) clock.current = 0;
       let i = 0;

@@ -2,11 +2,13 @@ import { SITE } from "@/lib/site";
 
 export const REPO = SITE.repo;
 
-export const installOne = `curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \\
-  | bash -s -- --yes --name box1 --host <ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>`;
+/** Served by the site itself: package.json copies scripts/install.sh into public/ before `dev` and `build`. */
+export const installOne = `curl -fsSL ${SITE.url}/install.sh | sh`;
 
-export const installTwo = `curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh \\
-  | bash -s -- --yes --name box2 --token <TOKEN>`;
+export const installTwo = `curl -fsSL ${SITE.url}/install.sh | sh -s -- --token <TOKEN>`;
+
+export const installUnattended = `curl -fsSL ${SITE.url}/install.sh | sh -s -- \\
+  --yes --name box1 --host <ADDRESS-OTHERS-USE-TO-REACH-THIS-MACHINE>`;
 
 export const commands = [
   {

@@ -38,7 +38,7 @@ export function Hero() {
             resultFirst
           />
           <figcaption className="mt-4 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            A real run: a Claude session on each of eight machines writes to the other seven. A tick means the message was
+            A real run at twice the speed: a Claude session on each of eight machines writes to the other seven. A tick means the message was
             found in the receiver&rsquo;s own transcript, from the right sender. The machines run on four computers, two on
             each.
           </figcaption>

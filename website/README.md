@@ -26,6 +26,7 @@ npm run lint
 | `src/components/blocks/navigation-header.tsx` | the CPNUI navigation header, themed |
 | `src/lib/site.ts` | the site URL, name and description — the only place that names the domain |
 | `src/lib/site-data.ts` | copy that has to match the repository (commands, limits, evidence, FAQ) |
+| `public/install.sh` | the installer users pipe to `sh`; `npm run dev` and `npm run build` copy it from `scripts/install.sh`, and Git ignores it |
 | `public/evidences/` | the README's screenshots, re-encoded as WebP |
 | `public/brand/` | logo, favicon sizes and the 180 px Apple touch icon |
 

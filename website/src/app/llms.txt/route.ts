@@ -1,5 +1,5 @@
 import { SITE } from "@/lib/site";
-import { installOne, installTwo, commands, limits } from "@/lib/site-data";
+import { installOne, installTwo, installUnattended, commands, limits } from "@/lib/site-data";
 
 /**
  * An agent-readable summary of the site, served as plain text at /llms.txt so a coding
@@ -22,10 +22,16 @@ function build(): string {
     "",
     "## Install",
     "",
-    "First machine:",
+    "First machine (asks for a name and an address):",
     "",
     "```bash",
     installOne,
+    "```",
+    "",
+    "First machine, without questions:",
+    "",
+    "```bash",
+    installUnattended,
     "```",
     "",
     "The installer prints the command for the next machine, with a one-time join token:",

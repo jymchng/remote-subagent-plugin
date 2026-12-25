@@ -1,57 +1,68 @@
 import type { ReactNode } from "react";
-import { CopyButton } from "@/components/ui/copy-button";
 import { SectionHeading } from "@/components/section-heading";
-import { Reveal } from "@/components/reveal";
 import { CommandLine } from "@/components/command-line";
-import { installOne, installTwo } from "@/lib/site-data";
+import { installOne, installTwo, installUnattended } from "@/lib/site-data";
 
-type Step = {
-  n: string;
-  title: string;
-  body: ReactNode;
-  code?: string;
-  codeLabel?: string;
-};
+const Code = ({ children }: { children: ReactNode }) => (
+  <code className="font-mono text-[0.88em] text-foreground/90">{children}</code>
+);
 
-const steps: Step[] = [
+const steps: { title: string; body: ReactNode; code?: string }[] = [
   {
-    n: "1",
-    title: "Open two ports on the first machine",
-    body: (
-      <>
-        TCP <code className="font-mono text-[13px] text-foreground/90">7777</code> for mesh links
-        and <code className="font-mono text-[13px] text-foreground/90">7778</code> for joins. You
-        need <code className="font-mono text-[13px] text-foreground/90">curl</code> and{" "}
-        <code className="font-mono text-[13px] text-foreground/90">claude</code> on every machine.
-      </>
-    ),
-  },
-  {
-    n: "2",
     title: "Install on the first machine",
-    body: "It downloads a signed release, verifies the SHA-256 and the cosign signature when cosign is installed, creates the mesh, installs the plugin and starts the daemon. It prints the command for the next machine.",
+    body: "It asks for a name and for the address the other machines use, then prints the command for the next one.",
     code: installOne,
-    codeLabel: "Install on the first machine",
   },
   {
-    n: "3",
-    title: "Paste that command on every other machine",
-    body: "It carries a short-lived, single-use join token. The machine joins, links to the others, and prints no secret of its own.",
+    title: "Paste the printed command on every other machine",
+    body: "It carries a short-lived, single-use join token. The machine joins and links to the others.",
     code: installTwo,
-    codeLabel: "Join a second machine",
   },
   {
-    n: "4",
-    title: "Start claude anywhere",
+    title: "Start Claude anywhere",
     body: (
       <>
-        Run <code className="font-mono text-[13px] text-foreground/90">claude</code> on any
-        machine. The SessionStart hook tells the model which machines exist, their RAM and disk,
+        Run <Code>claude</Code> on any machine. The plugin tells Claude which machines exist, their free memory and disk,
         and the live sessions. Ask for what you want in plain language.
       </>
     ),
   },
 ];
+
+const notes: { title: string; body: ReactNode; code?: string }[] = [
+  {
+    title: "What you need",
+    body: (
+      <>
+        Linux on amd64 or arm64, <Code>curl</Code>, and Claude Code installed and signed in. On macOS only the install and
+        the daemon are tested; Windows is not supported. The first machine accepts connections on TCP <Code>7777</Code>{" "}
+        and, for joining, <Code>7778</Code>.
+      </>
+    ),
+  },
+  {
+    title: "Install without questions",
+    body: (
+      <>
+        For scripts. Add <Code>--version vX.Y.Z</Code> to pin a release.
+      </>
+    ),
+    code: installUnattended,
+  },
+  {
+    title: "Uninstall",
+    body: (
+      <>
+        Removes the binary, the service and the plugin. <Code>--purge</Code> also deletes the machine&rsquo;s identity in{" "}
+        <Code>~/.rsap</Code>.
+      </>
+    ),
+    code: "rsap uninstall --purge",
+  },
+];
+
+/** Inside the panel a command is a dark inset, without a border of its own. */
+const inset = "border-transparent bg-black/45";
 
 export function Install() {
   return (
@@ -59,99 +70,34 @@ export function Install() {
       <div className="mx-auto max-w-6xl px-5">
         <SectionHeading
           title="Two commands to a working mesh."
-          description="Each machine gets the same binary. The first one holds the mesh's CA and hands out join tokens; after that, every machine can do everything."
+          description="The script downloads a signed release, checks its SHA-256 (and its signature if cosign is installed), and sets up the plugin and the service. After that, every machine can do everything."
         />
 
-        <div className="mt-10 grid min-w-0 grid-cols-1 gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-14">
-          <ol className="relative min-w-0 space-y-8 border-l border-border pl-6 sm:pl-8">
+        <div className="mt-10 grid min-w-0 grid-cols-1 overflow-hidden rounded-2xl border border-foreground/12 bg-card lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <ol className="min-w-0 divide-y divide-foreground/8">
             {steps.map((step, index) => (
-              <li key={step.n} className="relative">
-                <Reveal delay={index * 0.05}>
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-1.5 -left-[calc(1.5rem+5px)] size-2.5 rounded-full border border-brand/50 bg-background sm:-left-[calc(2rem+5px)]"
-                  >
-                    <span className="absolute inset-[3px] rounded-full bg-brand" />
-                  </span>
-                  <div className="flex items-baseline gap-3">
-                    <span className="text-base font-medium text-muted-foreground tabular-nums">{step.n}.</span>
-                    <h3 className="text-base font-medium text-foreground">{step.title}</h3>
-                  </div>
-                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                    {step.body}
-                  </p>
-                  {step.code ? (
-                    <div className="mt-4">
-                      <CommandLine code={step.code} label={step.codeLabel ?? step.title} />
-                    </div>
-                  ) : null}
-                </Reveal>
+              <li key={step.title} className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 p-5 sm:gap-x-4 sm:p-8">
+                <span aria-hidden="true" className="text-lg leading-snug font-medium text-brand tabular-nums">
+                  {index + 1}
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-lg leading-snug font-medium text-foreground">{step.title}</h3>
+                  <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">{step.body}</p>
+                  {step.code ? <CommandLine code={step.code} label={step.title} className={`mt-5 ${inset}`} /> : null}
+                </div>
               </li>
             ))}
           </ol>
 
-          <Reveal delay={0.1} className="min-w-0">
-            <aside className="sticky top-24 space-y-4">
-              <div className="rounded-xl border border-border bg-card/50 p-5">
-                <h3 className="text-[15px] font-medium text-foreground">
-                  Pin a release
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  Add <code className="font-mono text-[12.5px] text-foreground/90">--version vX.Y.Z</code>{" "}
-                  to either command to take a release other than the latest. A tag with a suffix
-                  such as <code className="font-mono text-[12.5px] text-foreground/90">-rc3</code>{" "}
-                  is a pre-release, so it needs the flag.
-                </p>
-                <div className="mt-3">
-                  <CommandLine
-                    code="rsap upgrade --version vX.Y.Z"
-                    label="Pin a release when upgrading"
-                  />
-                </div>
+          <div className="min-w-0 divide-y divide-foreground/8 border-t border-foreground/8 bg-foreground/[0.025] lg:border-t-0 lg:border-l">
+            {notes.map((note) => (
+              <div key={note.title} className="p-5 sm:p-8">
+                <h3 className="text-base font-medium text-foreground">{note.title}</h3>
+                <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">{note.body}</p>
+                {note.code ? <CommandLine code={note.code} label={note.title} className={`mt-4 ${inset}`} /> : null}
               </div>
-
-              <div className="rounded-xl border border-border bg-card/50 p-5">
-                <h3 className="text-[15px] font-medium text-foreground">
-                  Requirements
-                </h3>
-                <ul className="mt-3 space-y-2 text-sm leading-relaxed text-muted-foreground">
-                  <li className="flex gap-2.5">
-                    <span aria-hidden="true" className="mt-[7px] size-1 shrink-0 rounded-full bg-brand" />
-                    Linux, amd64 or arm64. On macOS only the install and the daemon are tested; Windows is not supported.
-                  </li>
-                  <li className="flex gap-2.5">
-                    <span aria-hidden="true" className="mt-[7px] size-1 shrink-0 rounded-full bg-brand" />
-                    <span>
-                      <code className="font-mono text-[12.5px] text-foreground/90">curl</code> on
-                      every machine, and Claude Code installed and signed in.
-                    </span>
-                  </li>
-                  <li className="flex gap-2.5">
-                    <span aria-hidden="true" className="mt-[7px] size-1 shrink-0 rounded-full bg-brand" />
-                    A static binary from a signed release. Nothing to compile.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="rounded-xl border border-border bg-card/50 p-5">
-                <h3 className="text-[15px] font-medium text-foreground">
-                  Uninstall
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  One command removes the binary, the service and the plugin. Add{" "}
-                  <code className="font-mono text-[12.5px] text-foreground/90">--purge</code> to
-                  delete the machine&rsquo;s identity in{" "}
-                  <code className="font-mono text-[12.5px] text-foreground/90">~/.rsap</code> too.
-                </p>
-                <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-border bg-[#070a0e] px-3 py-2">
-                  <code className="font-mono text-[12.5px] text-foreground/90">
-                    rsap uninstall --purge
-                  </code>
-                  <CopyButton value="rsap uninstall --purge" label="Copy" />
-                </div>
-              </div>
-            </aside>
-          </Reveal>
+            ))}
+          </div>
         </div>
       </div>
     </section>

@@ -1,11 +1,16 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# shellcheck shell=dash
 # RSAP installer: downloads, verifies and installs the rsap binary from a GitHub release, then sets
 # up this machine. Run with --help for the flags.
-#   curl -fsSL https://raw.githubusercontent.com/jymchng/remote-subagent-plugin/main/scripts/install.sh | bash -s -- --yes
-set -euo pipefail
+#   curl -fsSL https://rsap.cc-plugins.uvwx.ai/install.sh | sh
+# The website serves this file. It runs in any POSIX shell that has `local` (dash, busybox, bash, macOS sh).
+set -eu
 
 REPO="${RSAP_REPO:-jymchng/remote-subagent-plugin}"
-INSTALL_URL="${RSAP_INSTALL_URL:-https://raw.githubusercontent.com/$REPO/main/scripts/install.sh}"
+case "$REPO" in
+  jymchng/remote-subagent-plugin) INSTALL_URL="${RSAP_INSTALL_URL:-https://rsap.cc-plugins.uvwx.ai/install.sh}" ;;
+  *) INSTALL_URL="${RSAP_INSTALL_URL:-https://raw.githubusercontent.com/$REPO/main/scripts/install.sh}" ;;
+esac
 
 usage() {
   cat <<'EOF'
@@ -36,14 +41,29 @@ EOF
 err() { printf 'install.sh: %s\n' "$*" >&2; }
 info() { printf '==> %s\n' "$*"; }
 die() { err "$*"; exit 1; }
-have_tty() { { : </dev/tty; } 2>/dev/null; }
+have_tty() { ( : </dev/tty ) 2>/dev/null; } # a subshell: a failed redirection of `:` ends a POSIX shell
 # ask VAR PROMPT DEFAULT: prompt on /dev/tty; without --yes or a tty use DEFAULT.
 ask() {
   local ans=""
-  if [ "$YES" = 1 ] || ! have_tty; then printf -v "$1" '%s' "$3"; return 0; fi
+  if [ "$YES" = 1 ] || ! have_tty; then eval "$1=\$3"; return 0; fi
   printf '%s [%s]: ' "$2" "$3" >/dev/tty
   read -r ans </dev/tty || ans=""
-  printf -v "$1" '%s' "${ans:-$3}"
+  ans="${ans:-$3}"; eval "$1=\$ans"
+}
+# shq WORD: WORD as one shell word.
+shq() {
+  case "$1" in
+    ""|*[!A-Za-z0-9_.:/@%+=,-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+# own_address: the address this machine reaches the internet from, or nothing. It sends no packet.
+own_address() {
+  if command -v ip >/dev/null 2>&1; then
+    ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1
+  elif command -v route >/dev/null 2>&1 && command -v ipconfig >/dev/null 2>&1; then
+    ipconfig getifaddr "$(route -n get default 2>/dev/null | awk '/interface:/ {print $2}')" 2>/dev/null || true
+  fi
 }
 
 sanitise() {
@@ -70,9 +90,7 @@ sha256_of() {
 
 # systemd_quote PATH: one quoted ReadWritePaths= word; the leading "-" ignores a missing path.
 systemd_quote() {
-  local p="$1"
-  p=${p//\\/\\\\}; p=${p//\"/\\\"}; p=${p//%/%%}
-  printf '"-%s"' "$p"
+  printf '"-%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g')"
 }
 
 # write_hardening DIR PATH...: the systemd drop-in that sandboxes the user service (PRD-22 P22-R5).
@@ -105,7 +123,8 @@ step() {
 main() {
   local VERSION=latest PREFIX="${PREFIX:-$HOME/.local}" NAME="" TOKEN="" LISTEN="" HOST="" JOIN_VIA=""
   local NO_SERVICE=0 NO_PLUGIN=0 VERIFY=1 CLAUDE_CHECK=1 YES=0 HARDEN=1
-  local PROJECTS=()
+  local PROJECTS="" nl="
+" # one directory per line
   while [ $# -gt 0 ]; do
     case "$1" in
       --version|--prefix|--home|--name|--token|--listen|--host|--join-via|--project)
@@ -119,7 +138,7 @@ main() {
           --listen) LISTEN="$2" ;;
           --host) HOST="$2" ;;
           --join-via) JOIN_VIA="$2" ;;
-          --project) PROJECTS+=("$2") ;;
+          --project) PROJECTS="$PROJECTS$2$nl" ;;
         esac
         shift 2 ;;
       --no-listen) LISTEN=none; shift ;;
@@ -167,6 +186,15 @@ main() {
     ask svc "Install the background service (starts at login)? y/n" "y"
     case "$svc" in [nN]*) NO_SERVICE=1 ;; esac
   fi
+  local addr hint
+  addr=$(own_address) || addr=""
+  hint=$addr
+  [ -n "$hint" ] || hint="<this machine's address>"
+  if [ -z "$TOKEN$HOST" ] && [ "$LISTEN" != none ] && [ ! -f "$RSAP_HOME/pki/machine.crt" ]; then
+    ask HOST "Address other machines use to reach this one" "${addr:-none}"
+    # nobody confirmed the detected address: only suggest it below
+    if [ "$HOST" = none ] || [ "$YES" = 1 ] || ! have_tty; then HOST=""; fi
+  fi
   if [ "$YES" = 0 ] && ! have_tty; then info "no terminal to ask on: using defaults (name '$NAME')"; fi
 
   # 2. release source
@@ -182,6 +210,7 @@ main() {
   TMP=$(mktemp -d "${TMPDIR:-/tmp}/rsap-install.XXXXXX")
   # shellcheck disable=SC2064  # TMP is local to main: expand it now
   trap "rm -rf '$TMP'" EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM
 
   # 3. download and verify
   info "downloading checksums from $base"
@@ -233,27 +262,26 @@ main() {
   case ":$PATH:" in *":$bindir:"*) ;; *) err "warning: $bindir is not on your PATH; add it, e.g. export PATH=\"$bindir:\$PATH\"" ;; esac
 
   # 6. set this machine up
-  local trust_dirs=()
-  if [ "${#PROJECTS[@]}" -gt 0 ]; then
-    local p
-    for p in "${PROJECTS[@]}"; do
-      [ -d "$p" ] || die "--project $p is not a directory"
-      trust_dirs+=("$(cd "$p" && pwd)")
-    done
-  fi
+  local p
+  set -- # from here on "$@" is the directories to trust
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    [ -d "$p" ] || die "--project $p is not a directory"
+    set -- "$@" "$(cd "$p" && pwd)"
+  done <<EOF
+$PROJECTS
+EOF
   # the home holds keys, the spool and the audit trail: private before anything is written in it
   mkdir -p "$RSAP_HOME" && chmod 700 "$RSAP_HOME" || die "cannot create $RSAP_HOME"
   mkdir -p "$RSAP_HOME/work"
-  trust_dirs+=("$RSAP_HOME/work")
-  step "trust project directories" "$RSAP" trust "${trust_dirs[@]}"
+  set -- "$@" "$RSAP_HOME/work"
+  step "trust project directories" "$RSAP" trust "$@"
 
-  local mesh_args=() did_init=0
-  [ -z "$LISTEN" ] || mesh_args+=(--listen "$LISTEN")
+  local did_init=0
   if [ -n "$TOKEN" ]; then
-    [ -z "$JOIN_VIA" ] || mesh_args+=(--join-via "$JOIN_VIA")
-    step "join mesh" "$RSAP" mesh join "$TOKEN" --name "$NAME" ${mesh_args[@]+"${mesh_args[@]}"}
+    step "join mesh" "$RSAP" mesh join "$TOKEN" --name "$NAME" ${LISTEN:+--listen "$LISTEN"} ${JOIN_VIA:+--join-via "$JOIN_VIA"}
   elif [ ! -f "$RSAP_HOME/pki/machine.crt" ]; then
-    step "create mesh" "$RSAP" mesh init --name "$NAME" ${mesh_args[@]+"${mesh_args[@]}"}
+    step "create mesh" "$RSAP" mesh init --name "$NAME" ${LISTEN:+--listen "$LISTEN"}
     did_init=1
   else
     info "mesh identity already exists in $RSAP_HOME: leaving it alone"
@@ -263,7 +291,7 @@ main() {
     # the drop-in goes first, so the daemon-reload that install-service runs picks it up
     local dropin="$HOME/.config/systemd/user/rsap.service.d"
     if [ "$os" = linux ] && [ "$HARDEN" = 1 ]; then
-      step "harden service (systemd sandbox)" write_hardening "$dropin" "$RSAP_HOME" "${trust_dirs[@]}"
+      step "harden service (systemd sandbox)" write_hardening "$dropin" "$RSAP_HOME" "$@"
     elif [ "$os" = linux ] && [ -f "$dropin/10-hardening.conf" ]; then
       rm -f "$dropin/10-hardening.conf"
       info "removed the service sandbox (--no-harden)"
@@ -281,8 +309,8 @@ main() {
   if [ "$did_init" = 1 ] || [ -f "$RSAP_HOME/pki/ca.key" ]; then
     echo
     if [ -z "$HOST" ]; then
-      echo "This machine holds the mesh CA. To add another machine, re-run with --host <this machine's address>"
-      echo "or run: $RSAP mesh token --host <this machine's address>"
+      echo "This machine holds the mesh CA. To add another machine, re-run with --host $hint"
+      echo "or run: $RSAP mesh token --host $hint"
     else
       local tok="" vflag=""
       tok=$("$RSAP" mesh token --host "$HOST" </dev/null) || tok=""
@@ -290,14 +318,13 @@ main() {
       if [ -z "$tok" ]; then
         err "warning: 'rsap mesh token --host $HOST' failed"
       else
-        [ "$VERSION" = latest ] || vflag=" --version $(printf '%q' "$VERSION")"
-        echo "To add the next machine, run this on it:"
-        printf '  curl -fsSL %s | bash -s -- --token %q --name <NAME>%s\n' "$INSTALL_URL" "$tok" "$vflag"
+        [ "$VERSION" = latest ] || vflag=" --version $(shq "$VERSION")"
+        echo "To add the next machine, run this on it (--name NAME gives it another name than its hostname):"
+        printf '  curl -fsSL %s | sh -s -- --token %s%s\n' "$INSTALL_URL" "$(shq "$tok")" "$vflag"
       fi
     fi
   fi
   info "done"
 }
 
-main "$@"
-exit $?
+main "$@"; exit $?
