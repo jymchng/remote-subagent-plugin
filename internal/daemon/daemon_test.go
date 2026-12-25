@@ -37,6 +37,12 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "building the fake claude: %v\n%s", err, out)
 		os.Exit(1)
 	}
+	// After the build, which has its cache there: a daemon trusts the directories it makes in ~/.claude.json, and that must
+	// never be the one of whoever runs the tests.
+	if err := os.Setenv("HOME", dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

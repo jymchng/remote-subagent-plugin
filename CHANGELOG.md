@@ -20,6 +20,8 @@ All notable changes to RSAP are recorded here. Format:
 
 ### Fixed
 - `rsap msg` never said `seen` for a message from `rsap send`, or any other without an ID of its own, to a session of another machine. The other machine had given it a new ID.
+- `rsap spawn local`, and `--machine auto` when it chose this machine, failed with `not_trusted` in a shell without `--cwd`, unless `~/.rsap/work` had been
+  trusted by hand. Such a session now gets a trusted directory of its own, `~/.rsap/work/<alias>`, as sessions of other machines do.
 
 ## [2.15.0] - 2026-12-25
 

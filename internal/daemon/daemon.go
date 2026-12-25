@@ -613,7 +613,13 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 		cwd = r.CallerCwd
 	}
 	if st, err := os.Stat(cwd); cwd != "" && (err != nil || !st.IsDir()) {
-		cwd = "" // the caller's directory is gone or unreadable here: fall back to the work dir
+		cwd = "" // the caller's directory is gone or unreadable here
+	}
+	if cwd == "" && r.Repo == "" {
+		var err error
+		if cwd, err = a.d.ownDir(r.Alias); err != nil {
+			return hook.SpawnResult{}, err
+		}
 	}
 	var repo *handed
 	if r.Repo != "" {
@@ -664,6 +670,20 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	}
 	repo.describe(&out)
 	return out, nil
+}
+
+// ownDir makes and trusts the work dir of a session that has no directory, as for a session of another machine
+// (rpc.Server): one that nobody has trusted is refused by Claude Code, and sessions started together would share it.
+func (d *Daemon) ownDir(alias string) (string, error) {
+	dir := filepath.Join(d.cfg.WorkDir, alias)
+	_, had := os.Lstat(dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", &codedErr{"internal", "creating the work dir: " + err.Error()}
+	}
+	if errors.Is(had, os.ErrNotExist) {
+		d.life.madeDir(dir, false)
+	}
+	return dir, d.trustNew(dir)
 }
 
 type codedErr struct{ code, msg string }
