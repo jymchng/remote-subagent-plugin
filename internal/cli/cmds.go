@@ -48,7 +48,7 @@ func exitForCode(code string) int {
 		return ExitTimeout
 	case "not_found", "unknown_session":
 		return ExitNotFound
-	case "not_trusted", "depth_exceeded", "tree_budget", "foreground_session", "not_stoppable", "forbidden_role", "bad_path":
+	case "not_trusted", "depth_exceeded", "tree_budget", "foreground_session", "not_stoppable", "forbidden_role", "raw_off", "bad_path":
 		return ExitAuth
 	}
 	return ExitGeneric
@@ -177,7 +177,7 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch {
 	case r.FirstReply != "":
-		fmt.Fprintf(stdout, "first reply:\n%s\n", r.FirstReply)
+		fmt.Fprintf(stdout, "first reply:\n%s\n", sessionText(stdout, r.FirstReply))
 	case *wait > 0:
 		fmt.Fprintf(stdout, "no reply within %gs; it keeps working. Wait for its answer with: rsap wait %s\n", *wait, r.Alias)
 	}

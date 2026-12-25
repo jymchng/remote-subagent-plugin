@@ -46,12 +46,12 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `router`, `peers` | sharded delivery behind a paced inbox per session (`inbox.go`); one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
 | `agent` | sessions of other coding agents (PRD-37): one driver each for Codex, fdx, onlybash and OpenCode behind the interface `Driver`; no knowledge of the mesh. `spawn/other.go` keeps their sessions, `daemon/agents.go` detects them and answers onlybash's socket protocol |
-| `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `/wait`, `@x /kill`, `@x /result` |
+| `hook` | PreToolUse (http or command) and SessionStart (command only); `control.go` is `/machines`, `/list`, `/wait`, `@x /kill`, `@x /result`, `@x /log N` |
 | `pki`, `link`, `meshproto`, `spool`, `rpc`, `mesh` | mesh CA, one-time join tokens and the signed revocation list, mTLS multiplexed priority link, durable pebble queue with receiver dedup, spawn/stop RPC, ordered at-least-once delivery, gossip membership and SWIM (`mesh/gossip.go`, `mesh/swim.go`), relay through other machines (`mesh/relay.go`, `regrelay.go`, `relayrpc.go`), digest anti-entropy (`mesh/regsync.go`), certificate renewal (`pki/renew.go`, `mesh/certrenew.go`), outbound-only machines and reach probes (`mesh/reach.go`) |
 | `sshconn` | a mesh link's bytes through the system's `ssh` (`ssh://` addresses, only ever from local configuration) |
 | `sshhost`, `guest` | sessions on SSH hosts that are not in the mesh (PRD-35): host table, probe script and binary delivery; the far end (`rsap guest serve\|attach`). The mesh side is `mesh/guest.go`, the daemon side `daemon/guests.go` (sponsor) and `daemon/guestmode.go` (guest) |
 | `obs`, `audit` | metrics, trace IDs and span events, the JSON log with rotation and redaction; the append-only audit trail (`~/.rsap/audit.log`) |
-| `daemon` | wires everything; `results.go` waits for sessions and tells the parent when one is done (PRD-24); `workspace.go` serves files and `move.go` moves sessions (PRD-25); the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
+| `daemon` | wires everything; `results.go` waits for sessions and tells the parent when one is done (PRD-24); `workspace.go` serves files and `move.go` moves sessions (PRD-25); `inspect.go` hands out transcripts and `stuck.go` marks sessions that write nothing (PRD-27; `spawn/log.go` reads, `spawn/render.go` renders and redacts); the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
 | `daemon/policy.go`, `daemon/gc.go` | what ends a session by itself (PRD-26): the table `limits` is the one place for a new limit, `makeRoom` the one that says `machine_full`. Policies stay on the session's machine (`RSAP_HOME/policies.json`), not in the `Entity`: an older rsap rejects registry frames with fields it does not know. `gc.go` deletes directories: read the rules at its top first |
 | `config` | `RSAP_HOME/config.toml` (strict TOML subset), defaults, `RSAP_<SECTION>_<KEY>` overrides, what reloads |
 | `lazyre` | package-level regular expressions compiled on first use (start-up time, P16-R11) |
@@ -223,13 +223,14 @@ Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-ma
   hostnames, home paths or keys in tracked files).
 - Live runs with real Claude Code: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`,
   `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`, `tests/w7_pacing_e2e.sh` (a burst to one session),
-  `tests/w10_workspace_e2e.sh` (hand-off, fetch, move, MCP), `tests/w11_lifecycle_e2e.sh` (idle stop, wake, time limit).
+  `tests/w10_workspace_e2e.sh` (hand-off, fetch, move, MCP), `tests/w11_lifecycle_e2e.sh` (idle stop, wake, time limit), `tests/w13_inspect_e2e.sh` (log, follow, stuck).
   Where and with what to run them is in `PRIVATE_RULES.md`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
 - `tests/w8_reach_e2e.sh`: outbound-only machines, a join through a member, links over a real `sshd` (needs `sshd`).
 - `tests/nested_e2e.sh`: sessions that start sessions, on two daemons with a fake claude: rights, budgets, `stop --tree`.
 - `tests/results_e2e.sh`: results, waiting, notices to the parent and worktrees, on two daemons with a fake claude;
   `tests/w9_results_e2e.sh` is the same with real Claude Code.
+- `tests/inspect_e2e.sh`: `rsap log`, following while the owner's daemon restarts, redaction, `--raw`, stuck sessions, on two daemons with a fake claude.
 - `tests/lifecycle_e2e.sh`: time limits, idle stops, turn budgets, `session.max_running` and `rsap gc`, on two daemons with a fake claude.
 - `tests/workspace_e2e.sh`: `--repo`, fetch, cp, move and the MCP server, on two daemons with a fake claude.
 - `tests/agents_e2e.sh`: sessions of the other coding agents on two daemons, with fakes of the four programs.

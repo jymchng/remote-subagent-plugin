@@ -110,6 +110,7 @@ func usage(w io.Writer) {
   result <addr> [--turn N] [--json]       what a session answered last
   wait <addr>... [--any] [--timeout D] [--json]   wait until sessions are done, print their answers
   peek <addr> [--json]   what a session is doing: last tool calls, last text
+  log <addr> [-n N] [-f] [--turn N] [--raw]   the transcript of a session, on any machine
   attach <addr> [--json]         open a background session of this machine in this terminal
   fetch <addr> [--into REPO] [--branch NAME] [--json]
                    bring a session's work into your Git repository, as branch rsap/<alias>
@@ -221,6 +222,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdResult(rest, stdout, stderr)
 	case "wait":
 		return cmdWait(rest, stdout, stderr)
+	case "log":
+		return cmdLog(rest, stdout, stderr)
 	case "peek":
 		return cmdPeek(rest, stdout, stderr)
 	case "fetch":

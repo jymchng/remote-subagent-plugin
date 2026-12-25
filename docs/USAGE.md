@@ -73,9 +73,10 @@ A spawn waits up to `--wait` seconds for the first answer. After that:
 
 - **See what it is doing:** `rsap peek builder` shows how long the turn has run, the last tool calls and the last text. What
   looks like a password or token is hidden, as far as RSAP can tell.
+- **Read along:** `rsap log builder` prints the end of its transcript; see [the next section](#reading-a-sessions-transcript).
 - **Ask and wait:** `rsap send --wait 120 builder "Did the tests pass?"` prints the answer to that message.
 
-In Claude, the prompts are `@builder /result` and `/wait [any] [SECONDS] tests docs lint` (default 600 seconds).
+In Claude, the prompts are `@builder /result`, `@builder /peek`, `@builder /log 20` and `/wait [any] [SECONDS] tests docs lint` (default 600 seconds).
 
 | state | meaning | `rsap wait` exits |
 |---|---|---|
@@ -87,6 +88,38 @@ In Claude, the prompts are `@builder /result` and `/wait [any] [SECONDS] tests d
 
 What is said in a foreground session cannot be read this way. Results, notices and `--worktree` need 2.9.0 or later on the
 machine that runs the session; `rsap peek`, `--repo`, `rsap fetch`, `rsap cp` and `rsap move` need 2.10.1.
+
+## Reading a session's transcript
+
+```
+rsap log builder               # the last 20 records: messages, answers, tool calls, the first 20 lines of each result
+rsap log builder -n 100 -f     # the last 100, and then new ones as they are written; Ctrl-C ends it
+rsap log builder --turn 2      # one turn, counted as rsap result does
+rsap log builder --raw -n 1000 > builder.jsonl
+```
+
+This works for background sessions on any machine of the mesh. Following goes on by itself after the link or a daemon was down, and
+when the session is resumed or moves; nothing is left out or shown twice. If the file itself is replaced, it goes on after the last
+record that both have, and says so.
+
+- **Who may read.** Every machine of the mesh can read the redacted transcripts of all background sessions, and redaction is best effort. Each read, and each `rsap peek`, is written to the audit trail
+  (`~/.rsap/audit.log`, `"op":"inspect"`) of the machine that has the session.
+- **Secrets.** What looks like a password, token or private key is shown as `[redacted]`. What it does not recognise is shown: a transcript holds
+  whatever the session has read. `--raw` prints the file unchanged. It works for sessions of this machine, and for those of another one only if
+  `inspect.raw = true` is set there (default `false`).
+- **Control characters** in a transcript are shown as `\x1b` and the like and never reach your terminal. Only `--raw` into a file or a pipe has them.
+- Of sessions of other coding agents you see the tool calls and what was said last in each turn. They have no `--raw` and no `-f`.
+- A machine lets `inspect.max_streams` (32) readers follow its sessions at once; one more gets `too_many_streams`.
+- Every machine involved needs a version after 2.15.0.
+
+**Sessions that seem stuck.** When a session has written nothing for `inspect.stuck_after` (10 minutes) in the middle of a turn, `rsap ls`
+marks it `[stuck? nothing written for 12m]`, and the session that started it gets one message for that turn, with the last tool call and since when
+it runs (not with `--notify off`). A long build looks the same, so RSAP stops nothing. A session that waits for a permission or an answer is
+`needs_input`, not stuck. Time in which the machine slept does not count, and after a restart of the daemon the count begins again.
+
+**Opening it.** `rsap attach builder` opens a session of this machine in your terminal. For one on another machine it prints the `ssh` command that
+does so there. The mesh does not carry the terminal, because in it one key leads to all your sessions on that machine and to their
+questions for permission: that takes a login there.
 
 ## Several sessions in one repository
 
@@ -162,7 +195,7 @@ a directory that exists on the new machine. The new copy is in `~/.rsap/work/<al
 ## Tools for Claude
 
 The plugin starts an MCP server, `rsap mcp`, with every Claude Code session, those that RSAP started included. Its tools answer
-like any other tool: `mesh_machines`, `mesh_sessions`, `session_result`, `session_wait`, `session_peek`, `session_stop`,
+like any other tool: `mesh_machines`, `mesh_sessions`, `session_result`, `session_wait`, `session_peek`, `session_log`, `session_stop`,
 `message_status` and `workspace_fetch`. `session_stop` stops only what the session has started itself, unless it is told to
 force it. Sessions are still started with the Agent tool. `mcp.enabled = false` turns the server off.
 
@@ -362,6 +395,9 @@ overrides it. Keys marked "yes" apply with `rsap config reload`, the others afte
 | `session.default_idle_stop` | `0` | yes | stop new sessions after this long without work, like spawn --idle-stop; a message wakes them (0: never) |
 | `session.max_running` | `0` | yes | sessions started by RSAP that may run here at once: one more stops the one idle longest, or is refused (0: no limit) |
 | `session.gc_after` | `0` | yes | once a day, run `rsap gc` for sessions stopped longer than this, such as 14d (0: never) |
+| `inspect.raw` | `false` | yes | other machines may read the transcripts of this machine's sessions unredacted, with `rsap log --raw`; its own user always may |
+| `inspect.stuck_after` | `10m` | yes | a session that has written nothing for so long in the middle of a turn is marked in `rsap ls`, and its parent is told once; nothing is stopped (0: never) |
+| `inspect.max_streams` | `32` | yes | transcripts of this machine that `rsap log -f` may follow at once |
 | `workspace.max_bytes` | `536870912` | yes | largest hand-off, fetch, copy or move of files; both machines check |
 | `workspace.cache_bytes` | `2147483648` | yes | repository history kept from earlier hand-offs, so that the next one is small |
 | `workspace.exclude` | `.env,*.pem,*.key,id_rsa*,id_dsa*,id_ecdsa*,id_ed25519*` | yes | file names (patterns) that never leave this machine in a hand-off, fetch, directory copy or move |
@@ -396,6 +432,8 @@ A refused Agent call answers `[RSAP ERROR <code>]`, `rsap spawn` prints `[<code>
 | `time_limit_reached`, `turn_budget_exhausted` | the session has used up its `--timeout` or `--max-turns`: `rsap policy set` gives it more |
 | `workspace_too_large`, `workspace_excluded`, `no_repository`, `git_missing` | the repository of `--repo` cannot be sent; the message says why |
 | `fetch_conflict`, `unrelated_repository` | `rsap fetch` would overwrite work, or this is another repository: use `--branch` or `--into` |
+| `raw_off` | the machine of the session does not give unredacted transcripts to other machines: leave out `--raw`, or set `inspect.raw = true` there |
+| `too_many_streams` | `inspect.max_streams` readers follow sessions of that machine already |
 | `bad_path` | `rsap cp` takes only paths inside the working directory of the session |
 | `session_busy` | only an idle session can be moved: `rsap wait` for it |
 | `move_ambiguous` | the link broke during the move. RSAP goes on asking; `rsap ls` shows where the session is |

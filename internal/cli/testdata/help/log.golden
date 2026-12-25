@@ -1,0 +1,21 @@
+usage: rsap log <addr> [-n N] [-f] [--raw]
+       rsap log <addr> --turn N [--raw]
+
+The transcript of a background session on any machine as text: what it was told, what it
+said, its tool calls, and the first 20 lines of each result. -n shows the last N records
+(default 20), --turn those of one turn, counted as `rsap result` does. -f goes on with new
+records until you press Ctrl-C, also after the link or a daemon was down, and when the
+session is resumed or moved. What looks like a credential is replaced by [redacted], as far
+as it is recognised, and control characters are made visible. --raw prints the lines of the
+transcript file unchanged, except that on a terminal control characters are still made
+visible; with a session of another machine it works only if inspect.raw = true is set there.
+Every read is written to the audit trail of that machine. Sessions of other coding agents
+have no --raw and no -f.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

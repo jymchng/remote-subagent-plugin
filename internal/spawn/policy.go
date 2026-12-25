@@ -27,12 +27,10 @@ type Activity struct {
 	Last    time.Time
 }
 
-// Follower reads the activity of one session again and again, and each time only what is new in its transcript.
+// Follower reads the activity of one session again and again.
 type Follower struct {
-	s         *Spawner
-	id        entity.ID
-	sessionID string
-	tl        *tailer
+	s  *Spawner
+	id entity.ID
 }
 
 // Follow returns a Follower. It is not safe for concurrent use.
@@ -57,26 +55,24 @@ func (f *Follower) Look() (a Activity, ok bool) {
 		defer o.mu.Unlock()
 		return o.activity(e), !o.hung
 	}
-	if f.tl == nil || f.sessionID != e.SessionID {
-		f.sessionID, f.tl = e.SessionID, s.newTailer(e.SessionID)
-	}
-	a.Turns = f.tl.poll().turns
-	if st, err := os.Stat(f.tl.path); err == nil {
+	t, open, path := s.tail(e.SessionID)
+	a.Turns = t.turns
+	if st, err := os.Stat(path); err == nil {
 		a.Last = st.ModTime()
 	}
 	a.Running = e.Status != entity.StatusStopped && e.Status != entity.StatusOrphaned
 	if !a.Running {
 		return a, true
 	}
-	a.AtRest = f.rest(e, a)
+	a.AtRest = f.rest(e, a, open)
 	return a, true
 }
 
-func (f *Follower) rest(e entity.Entity, a Activity) bool {
+func (f *Follower) rest(e entity.Entity, a Activity, open bool) bool {
 	switch status := f.s.sessionStatus(e); {
 	case status == "busy" || status == "waiting":
 		return false
-	case !f.tl.open && a.Turns > 0 && a.Turns >= f.s.expected(f.id):
+	case !open && a.Turns > 0 && a.Turns >= f.s.expected(f.id):
 		return true
 	default:
 		return status == "idle" && !a.Last.IsZero() && time.Since(a.Last) > interrupted

@@ -164,6 +164,8 @@ type Daemon struct {
 	notify   *notifier       // sessions whose parent waits to hear from them (results.go)
 	ws       wsState         // files between machines (workspace.go)
 	life     *life           // what ends sessions by itself (policy.go)
+	stuck    *stucks         // sessions that write nothing in the middle of a turn (stuck.go)
+	logs     streams         // readers of transcripts (inspect.go)
 
 	settled chan struct{} // closed after the first reconcile and discovery scan (Start)
 
@@ -217,6 +219,7 @@ func New(cfg Config) (*Daemon, error) {
 	d.initObs()
 	d.notify = newNotifier(d)
 	d.life = newLife(d)
+	d.stuck = newStucks(d)
 	d.ws.cache.Dir = filepath.Join(cfg.Home, "workspaces")
 	d.ws.xfer.Dir = filepath.Join(d.ws.cache.Dir, "xfer")
 	d.Registry.OnAliasRenamed = func(e entity.Entity, old string) { d.aliasRenamed(e, old) }
@@ -421,6 +424,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.goRun(func() { d.sampleLookups(ctx) })
 	d.goRun(func() { d.auditLoop(ctx) })
 	d.goRun(func() { d.life.run(ctx) })
+	d.goRun(func() { d.stuck.run(ctx) })
 	if d.hookSrv != nil {
 		d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
 	}

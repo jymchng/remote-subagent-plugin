@@ -42,50 +42,53 @@ const (
 	wsCheck   wsOp = "check"    // could you take this session?
 	wsAdopt   wsOp = "adopt"    // take it
 	wsSaved   wsOp = "saved"    // a commit of a session's repository has arrived in another one
+	wsLog     wsOp = "log"      // a part of a session's transcript (inspect.go)
 	wsPolicy  wsOp = "policy"   // show or change what ends a session by itself (policy.go)
 )
 
 type wsRequest struct {
-	Op      wsOp               `json:"op"`
-	X       string             `json:"x,omitempty"` // the transfer
-	Off     int64              `json:"off,omitempty"`
-	Size    int64              `json:"size,omitempty"`
-	Sum     string             `json:"sum,omitempty"`
-	Data    []byte             `json:"data,omitempty"`
-	Root    string             `json:"root,omitempty"`
-	Have    []string           `json:"have,omitempty"`
-	Alias   string             `json:"alias,omitempty"`
-	Handoff *workspace.Handoff `json:"handoff,omitempty"`
-	Session entity.ID          `json:"session,omitempty"`
-	Path    string             `json:"path,omitempty"`
-	Base    string             `json:"base,omitempty"`
-	Key     string             `json:"key,omitempty"` // the same request sent again carries the same key
-	Move    *moveOrder         `json:"move,omitempty"`
-	Adopt   *adoptOrder        `json:"adopt,omitempty"`
-	Tip     string             `json:"tip,omitempty"`
-	Policy  *policyOrder       `json:"policy,omitempty"`
+	Op      wsOp                  `json:"op"`
+	X       string                `json:"x,omitempty"` // the transfer
+	Off     int64                 `json:"off,omitempty"`
+	Size    int64                 `json:"size,omitempty"`
+	Sum     string                `json:"sum,omitempty"`
+	Data    []byte                `json:"data,omitempty"`
+	Root    string                `json:"root,omitempty"`
+	Have    []string              `json:"have,omitempty"`
+	Alias   string                `json:"alias,omitempty"`
+	Handoff *workspace.Handoff    `json:"handoff,omitempty"`
+	Session entity.ID             `json:"session,omitempty"`
+	Path    string                `json:"path,omitempty"`
+	Base    string                `json:"base,omitempty"`
+	Key     string                `json:"key,omitempty"` // the same request sent again carries the same key
+	Move    *moveOrder            `json:"move,omitempty"`
+	Adopt   *adoptOrder           `json:"adopt,omitempty"`
+	Tip     string                `json:"tip,omitempty"`
+	Policy  *policyOrder          `json:"policy,omitempty"`
+	Log     *meshproto.LogRequest `json:"log,omitempty"`
 }
 
 type wsReply struct {
-	X        string          `json:"x,omitempty"`
-	Size     int64           `json:"size,omitempty"`
-	Sum      string          `json:"sum,omitempty"`
-	Data     []byte          `json:"data,omitempty"`
-	Have     []string        `json:"have,omitempty"`
-	MaxBytes int64           `json:"max_bytes,omitempty"`
-	Top      string          `json:"top,omitempty"`
-	Cwd      string          `json:"cwd,omitempty"`
-	Ref      string          `json:"ref,omitempty"`
-	Tip      string          `json:"tip,omitempty"`
-	Base     string          `json:"base,omitempty"`
-	Dirty    bool            `json:"dirty,omitempty"`
-	Files    int             `json:"files,omitempty"`
-	Excluded []string        `json:"excluded,omitempty"`
-	Skipped  []string        `json:"skipped,omitempty"`
-	Peek     *spawn.PeekInfo `json:"peek,omitempty"`
-	Moved    *MoveReply      `json:"moved,omitempty"`
-	Entity   *entity.Entity  `json:"entity,omitempty"`
-	Policies []PolicyInfo    `json:"policies,omitempty"`
+	X        string              `json:"x,omitempty"`
+	Size     int64               `json:"size,omitempty"`
+	Sum      string              `json:"sum,omitempty"`
+	Data     []byte              `json:"data,omitempty"`
+	Have     []string            `json:"have,omitempty"`
+	MaxBytes int64               `json:"max_bytes,omitempty"`
+	Top      string              `json:"top,omitempty"`
+	Cwd      string              `json:"cwd,omitempty"`
+	Ref      string              `json:"ref,omitempty"`
+	Tip      string              `json:"tip,omitempty"`
+	Base     string              `json:"base,omitempty"`
+	Dirty    bool                `json:"dirty,omitempty"`
+	Files    int                 `json:"files,omitempty"`
+	Excluded []string            `json:"excluded,omitempty"`
+	Skipped  []string            `json:"skipped,omitempty"`
+	Peek     *spawn.PeekInfo     `json:"peek,omitempty"`
+	Log      *meshproto.LogReply `json:"log,omitempty"`
+	Moved    *MoveReply          `json:"moved,omitempty"`
+	Entity   *entity.Entity      `json:"entity,omitempty"`
+	Policies []PolicyInfo        `json:"policies,omitempty"`
 }
 
 // wsState is this machine's side.
@@ -150,6 +153,12 @@ func (d *Daemon) wsInt(name string) int64 {
 	return d.settings.Int(name)
 }
 
+func (d *Daemon) wsBool(name string) bool {
+	d.reloadMu.Lock()
+	defer d.reloadMu.Unlock()
+	return d.settings.Bool(name)
+}
+
 func (d *Daemon) excluder() workspace.Excluder {
 	d.reloadMu.Lock()
 	defer d.reloadMu.Unlock()
@@ -205,7 +214,14 @@ func (d *Daemon) serveWorkspace(ctx context.Context, q wsRequest) (r wsReply, er
 			return r, err
 		}
 		p, err := d.Spawner.Peek(e.ID)
+		d.inspectAudit(ctx, e, "peek", err)
+		p.Stuck = d.stuck.quiet(e.ID) > 0
 		return wsReply{Peek: &p, Cwd: d.Spawner.Dir(e)}, err
+	case wsLog:
+		if q.Log == nil {
+			break
+		}
+		return d.serveLog(ctx, q)
 	case wsPolicy:
 		return d.servePolicy(ctx, q)
 	case wsSaved:
@@ -915,11 +931,14 @@ func PeekText(r PeekReply) string {
 	if r.Dialog != "" {
 		fmt.Fprintf(&b, "It waits at a %s.\n", r.Dialog)
 	}
+	if r.Stuck {
+		b.WriteString("It may be stuck, or busy with a long command.\n")
+	}
 	for _, t := range r.Tools {
 		fmt.Fprintf(&b, "  %-8s %s %s\n", t.Result, t.Name, t.Input)
 	}
 	if r.Text != "" {
 		b.WriteString("Last words: " + r.Text + "\n")
 	}
-	return b.String()
+	return spawn.Printable(b.String()) // an older rsap there leaves control characters in
 }

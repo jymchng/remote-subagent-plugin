@@ -82,7 +82,7 @@ func cmdResult(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "%s: %s, turn %d of %d\n", resultName(r), stateText(r), r.Turn, r.Turns)
 	if r.Text != "" {
-		fmt.Fprintln(stdout, r.Text)
+		fmt.Fprintln(stdout, sessionText(stdout, r.Text))
 	}
 	return exit
 }
@@ -122,7 +122,7 @@ func cmdWait(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s: %s\n", resultName(x), stateText(x))
 		}
 		if x.Text != "" && x.State != spawn.TurnWorking {
-			fmt.Fprintln(stdout, x.Text)
+			fmt.Fprintln(stdout, sessionText(stdout, x.Text))
 		}
 	}
 	return waitExit(r.Results, *anyOne)
@@ -265,6 +265,6 @@ func awaitAnswer(addr, msgID string, before int, deadline time.Time, stdout, std
 	case r.State != spawn.TurnDone:
 		fmt.Fprintf(stderr, "%s: %s\n", resultName(r), stateText(r))
 	}
-	fmt.Fprintln(stdout, r.Text)
+	fmt.Fprintln(stdout, sessionText(stdout, r.Text))
 	return stateExit(r)
 }

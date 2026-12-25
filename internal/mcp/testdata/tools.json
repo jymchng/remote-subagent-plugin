@@ -125,6 +125,38 @@
   }
  },
  {
+  "name": "session_log",
+  "description": "Transcript of a background session as text: messages, tool calls, results cut short.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "description": "alias or ID"
+    },
+    "records": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 200,
+     "description": "the last N, default 20"
+    },
+    "turn": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "one turn instead"
+    }
+   },
+   "required": [
+    "session"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "openWorldHint": false,
+   "readOnlyHint": true
+  }
+ },
+ {
   "name": "session_stop",
   "description": "Stop a background session that you started. A message starts it again.",
   "inputSchema": {

@@ -25,6 +25,8 @@ type PeekInfo struct {
 	Tools     []PeekTool `json:"tools,omitempty"`          // the last calls, oldest first
 	Text      string     `json:"text,omitempty"`           // the last thing it said
 	Context   int64      `json:"context_tokens,omitempty"` // read by the model in its last request
+	ToolSince *time.Time `json:"tool_since,omitempty"`     // when the last call began, if it is still running
+	Stuck     bool       `json:"stuck,omitempty"`          // the turn has written nothing for inspect.stuck_after (R6)
 }
 
 // PeekTool is one tool call.
@@ -94,6 +96,7 @@ func (p *PeekInfo) read(b []byte, now time.Time) {
 	type call struct {
 		PeekTool
 		id string
+		at time.Time
 	}
 	var calls []call
 	var began, last time.Time
@@ -149,20 +152,23 @@ func (p *PeekInfo) read(b []byte, now time.Time) {
 			}
 		case "assistant":
 			if t := assistantText(r.Message.Content); t != "" {
-				p.Text = redact(clip(t, peekText))
+				p.Text = Printable(clip(redact(clip(t, 4*peekText)), peekText))
 			}
 			if n := r.Message.Usage.In + r.Message.Usage.Read + r.Message.Usage.Create; n > 0 {
 				p.Context = n
 			}
 			for _, x := range blocks {
 				if x.Type == "tool_use" {
-					calls = append(calls, call{PeekTool{Name: x.Name, Input: inputLine(x.Input), Result: "running"}, x.ID})
+					calls = append(calls, call{PeekTool{Name: heading(x.Name), Input: inputLine(x.Input), Result: "running"}, x.ID, r.Time})
 				}
 			}
 		}
 	}
 	for _, c := range calls[max(0, len(calls)-peekTools):] {
 		p.Tools = append(p.Tools, c.PeekTool)
+	}
+	if n := len(calls); n > 0 && calls[n-1].Result == "running" && !calls[n-1].at.IsZero() {
+		p.ToolSince = &calls[n-1].at
 	}
 	if !began.IsZero() {
 		p.TurnSecs = max(int64(now.Sub(began).Seconds()), 0)
@@ -187,10 +193,10 @@ func inputLine(raw json.RawMessage) string {
 		switch v := m[k].(type) {
 		case string:
 			if v = strings.Join(strings.Fields(v), " "); v != "" {
-				if len(v) > peekInput {
+				if v = Printable(redact(clip(v, 8*peekInput))); len(v) > peekInput {
 					v = strings.ToValidUTF8(v[:peekInput], "") + "..."
 				}
-				return redact(v)
+				return v
 			}
 		case float64, bool:
 			return fmt.Sprintf("%s=%v", k, v)
@@ -202,4 +208,6 @@ func inputLine(raw json.RawMessage) string {
 var secretRe = lazyre.New(`(?i)\b(sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{8,}|github_pat_[a-z0-9_]{8,}|xox[a-z]-[a-z0-9-]{8,}|AKIA[0-9A-Z]{12,}|rsap1\.[a-z0-9._-]+)|((?:bearer|(?:[a-z0-9_]*(?:token|secret|password|passwd|api_?key)))["']?\s*[=: ]\s*["']?)[^\s"']{6,}`)
 
 // redact hides what looks like a credential. It is a courtesy, not a guarantee.
-func redact(s string) string { return secretRe.ReplaceAllString(s, "${2}[redacted]") }
+func redact(s string) string {
+	return moreSecretRe.ReplaceAllString(secretRe.ReplaceAllString(s, "${2}[redacted]"), "${1}${2}[redacted]${3}")
+}

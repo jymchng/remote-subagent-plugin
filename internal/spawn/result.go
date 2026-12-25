@@ -56,11 +56,10 @@ func (s *Spawner) Result(ctx context.Context, id entity.ID, turn, after int, wai
 		return TurnResult{}, newErr(CodeUnknownSession, "%s has no record of the session %s", s.cfg.Machine, id)
 	}
 	deadline := time.Now().Add(wait)
-	tl := s.newTailer(e.SessionID)
 	var gone time.Time
 	polled := false
 	for {
-		st := tl.poll()
+		st, open, _ := s.tail(e.SessionID)
 		r := TurnResult{State: TurnWorking, Turns: st.turns, Turn: st.turns}
 		if turn > 0 {
 			switch r.Turn = turn; {
@@ -69,7 +68,7 @@ func (s *Spawner) Result(ctx context.Context, id entity.ID, turn, after int, wai
 					r.State = TurnFailed
 				}
 				return r, nil
-			case turn > st.turns+1 || !tl.open:
+			case turn > st.turns+1 || !open:
 				return r, newErr(CodeBadRequest, "%s has finished %d turn(s), so there is no turn %d", id, st.turns, turn)
 			}
 			r.Turn = 0
@@ -78,7 +77,7 @@ func (s *Spawner) Result(ctx context.Context, id entity.ID, turn, after int, wai
 		cur, ok := s.reg.Get(id)
 		noProc := !ok || cur.Status == entity.StatusStopped || cur.Status == entity.StatusOrphaned
 		// A session that was just resumed looks done until its new turn shows in the transcript, some seconds later.
-		if !tl.open && st.turns > after && (noProc || st.turns >= s.expected(id)) {
+		if !open && st.turns > after && (noProc || st.turns >= s.expected(id)) {
 			r.State = TurnDone
 			if st.apiError(st.turns - 1) {
 				r.State = TurnFailed
@@ -87,7 +86,7 @@ func (s *Spawner) Result(ctx context.Context, id entity.ID, turn, after int, wai
 			}
 			return r, nil
 		}
-		if tl.open && !noProc {
+		if open && !noProc {
 			if r.Dialog = s.dialog(e.SessionID); r.Dialog != "" {
 				r.State = TurnNeedsInput
 				return r, nil
@@ -97,7 +96,7 @@ func (s *Spawner) Result(ctx context.Context, id entity.ID, turn, after int, wai
 			if gone.IsZero() {
 				gone = time.Now()
 			}
-			if (tl.open || st.turns == 0) && (time.Since(gone) >= goneGrace || wait <= 0) {
+			if (open || st.turns == 0) && (time.Since(gone) >= goneGrace || wait <= 0) {
 				r.State = TurnEnded
 				return r, nil
 			}

@@ -69,6 +69,7 @@ call, so Claude Code labels it an error. No local subagent runs.
 | `rsap send <address> "<text>"` · `rsap stop\|resume <address>` | message · stop or restart a session (`stop --tree`: and all below it) |
 | `rsap result <address>` · `rsap wait <address>...` · `rsap send --wait SECONDS …` | a session's last answer · wait until sessions are done · ask and print the answer |
 | `rsap fetch <address>` · `rsap cp <address>:<path> <local>` · `rsap peek <address>` | bring its work into your repository as a branch · copy files · see what it is doing |
+| `rsap log <address>` · `rsap log -f <address>` | the transcript of a session on any machine, as text · follow it |
 | `rsap attach <address>` | open a background session of this machine in your terminal, to answer a question for permission |
 | `rsap move <address> <machine>` | move an idle session to another machine, with its files and its conversation |
 | `rsap machines --detail` · `rsap tail [<address>]` | each machine's resources · messages as they happen |

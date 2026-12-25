@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -58,6 +59,7 @@ type transcriptRecord struct {
 type tailer struct {
 	pattern string
 	path    string
+	file    os.FileInfo
 	off     int64
 	partial []byte
 	st      turnState
@@ -80,32 +82,89 @@ func (t *tailer) poll() turnState {
 	}
 	f, err := os.Open(t.path)
 	if err != nil {
+		t.path = "" // it may be in another directory now
 		return t.st
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err == nil && fi.Size() < t.off {
-		*t = tailer{pattern: t.pattern, path: t.path} // truncated or replaced: start over
+	if fi, err := f.Stat(); err == nil {
+		if fi.Size() < t.off || t.file != nil && !os.SameFile(t.file, fi) {
+			*t = tailer{pattern: t.pattern, path: t.path} // truncated or replaced: start over
+		}
+		t.file = fi
 	}
 	if _, err := f.Seek(t.off, io.SeekStart); err != nil {
 		return t.st
 	}
-	b, err := io.ReadAll(f)
-	if err != nil && len(b) == 0 {
-		return t.st
-	}
-	t.off += int64(len(b))
-	b = append(t.partial, b...)
-	t.partial = nil
-	for len(b) > 0 {
-		i := bytes.IndexByte(b, '\n')
-		if i < 0 {
-			t.partial = append([]byte(nil), b...)
-			break
+	buf := make([]byte, 256<<10) // a long transcript is not held in memory
+	for {
+		n, err := f.Read(buf)
+		t.off += int64(n)
+		b := buf[:n]
+		for len(b) > 0 {
+			i := bytes.IndexByte(b, '\n')
+			if i < 0 {
+				t.partial = append(t.partial, b...)
+				break
+			}
+			if len(t.partial) > 0 {
+				t.partial = append(t.partial, b[:i]...)
+				t.feed(t.partial)
+				t.partial = nil
+			} else {
+				t.feed(b[:i])
+			}
+			b = b[i+1:]
 		}
-		t.feed(b[:i])
-		b = b[i+1:]
+		if err != nil {
+			return t.st
+		}
 	}
-	return t.st
+}
+
+// tails keeps the tailers of sessions that are looked at again and again, so that each look reads only what is new.
+type tails struct {
+	mu sync.Mutex
+	m  map[string]*sharedTail
+}
+
+type sharedTail struct {
+	mu   sync.Mutex
+	tl   *tailer
+	used time.Time // tails.mu
+}
+
+const maxTails = 128
+
+// tail is what the transcript says now, whether a turn is open, and where the transcript is.
+func (s *Spawner) tail(sessionID string) (st turnState, open bool, path string) {
+	s.tails.mu.Lock()
+	x := s.tails.m[sessionID]
+	if x == nil {
+		if s.tails.m == nil {
+			s.tails.m = map[string]*sharedTail{}
+		}
+		if len(s.tails.m) >= maxTails {
+			old := ""
+			for id, y := range s.tails.m {
+				if old == "" || y.used.Before(s.tails.m[old].used) {
+					old = id
+				}
+			}
+			delete(s.tails.m, old)
+		}
+		x = &sharedTail{tl: s.newTailer(sessionID)}
+		s.tails.m[sessionID] = x
+	}
+	x.used = time.Now()
+	s.tails.mu.Unlock()
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	st = x.tl.poll()
+	if x.tl.path == "" { // there is none, or not any more
+		x.tl = s.newTailer(sessionID)
+		return turnState{}, false, ""
+	}
+	return st, x.tl.open, x.tl.path
 }
 
 func (t *tailer) feed(line []byte) {
@@ -126,20 +185,31 @@ func (t *tailer) feed(line []byte) {
 	if r.IsSidechain {
 		return
 	}
-	switch {
-	case r.Type == "user" && (!r.IsMeta || fromPeer(r.Origin)):
-		t.open = true
-		t.cur = ""
-	case r.Type == "assistant":
+	if r.Type == "assistant" {
 		if txt := assistantText(r.Message.Content); txt != "" {
 			t.cur = txt
 		}
-		if r.IsAPIErrorMessage && t.open {
-			t.endTurn(true)
-		}
-	case r.Type == "system" && r.Subtype == "turn_duration":
-		t.endTurn(false)
 	}
+	switch begins, ends := r.turn(t.open); {
+	case begins:
+		t.open = true
+		t.cur = ""
+	case ends:
+		t.endTurn(r.Type == "assistant")
+	}
+}
+
+// turn says whether the record begins a turn or ends one. open: one is running.
+func (r *transcriptRecord) turn(open bool) (begins, ends bool) {
+	switch {
+	case r.IsSidechain:
+		return false, false
+	case r.Type == "user":
+		return !r.IsMeta || fromPeer(r.Origin), false
+	case r.Type == "assistant":
+		return false, r.IsAPIErrorMessage && open
+	}
+	return false, r.Type == "system" && r.Subtype == "turn_duration"
 }
 
 func (t *tailer) endTurn(apiErr bool) {
@@ -224,7 +294,8 @@ func fileHasLine(path string, text []byte) bool {
 
 // snapshotTranscript reads a session's transcript once.
 func (s *Spawner) snapshotTranscript(sessionID string) turnState {
-	return s.newTailer(sessionID).poll()
+	st, _, _ := s.tail(sessionID)
+	return st
 }
 
 // waitTurn polls the transcript until more than base turns have finished, ctx is done, or

@@ -2,6 +2,7 @@ package hook
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 //	@alias /kill                   the same, by alias
 //	@alias /result                 what the session answered last, and whether it still works (PRD-24)
 //	@alias /peek                   what the session is doing now (PRD-27)
+//	@alias /log [N]                the last N records of its transcript (PRD-27)
 //	@alias /fetch                  its work, as a branch of the repository the caller is in (PRD-25)
 //	@alias /move <machine|auto>    move the session to another machine
 //	/wait [any] [SECONDS] a b      wait until all of these sessions, or any, are done, and show their answers
@@ -33,6 +35,8 @@ type Control interface {
 	Result(ctx context.Context, addr string) string
 	// Peek says what the session at addr is doing.
 	Peek(ctx context.Context, addr string) string
+	// Log returns the last n records of the transcript of the session at addr, 0 for the default number.
+	Log(ctx context.Context, addr string, n int) string
 	// Fetch brings the work of the session at addr into the repository that cwd is in.
 	Fetch(ctx context.Context, addr, cwd string) string
 	// Move moves the session at addr to machine.
@@ -45,7 +49,7 @@ type Control interface {
 const DefaultWaitFor = 10 * time.Minute
 
 // controlRe matches "@<target> /kill": target is "[REMOTE]machine/id", "[LOCAL]machine/id", "machine/id" or an alias.
-var controlRe = lazyre.New(`^@\s*((?:\[(?:REMOTE|LOCAL)\]\s*)?[A-Za-z0-9_./-]+)\s+/(kill|result|peek|fetch|move)(?:\s+([a-z0-9][a-z0-9-]*))?\s*$`)
+var controlRe = lazyre.New(`^@\s*((?:\[(?:REMOTE|LOCAL)\]\s*)?[A-Za-z0-9_./-]+)\s+/(kill|result|peek|log|fetch|move)(?:\s+([a-z0-9][a-z0-9-]*))?\s*$`)
 
 // waitRe matches "/wait [any] [SECONDS|DURATION] <target>...".
 var waitRe = lazyre.New(`^/wait((?:[ \t]+[@A-Za-z0-9_./\[\]-]+)+)$`)
@@ -62,13 +66,19 @@ func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt, cwd strin
 	case "/list":
 		return deny(controlText(kind, h.Control.List(ctx))), true
 	}
-	if m := controlRe.FindStringSubmatch(p); m != nil && (m[2] == "move") == (m[3] != "") {
+	if m := controlRe.FindStringSubmatch(p); m != nil && ((m[2] == "move") == (m[3] != "") || m[2] == "log") {
 		addr := strings.TrimSpace(m[1])
 		switch m[2] {
 		case "result":
 			return deny(controlText(kind, h.Control.Result(ctx, addr))), true
 		case "peek":
 			return deny(controlText(kind, h.Control.Peek(ctx, addr))), true
+		case "log":
+			n, err := strconv.Atoi(m[3])
+			if m[3] != "" && (err != nil || n <= 0) {
+				return "", false
+			}
+			return deny(controlText(kind, h.Control.Log(ctx, addr, n))), true
 		case "fetch":
 			return deny(controlText(kind, h.Control.Fetch(ctx, addr, cwd))), true
 		case "move":

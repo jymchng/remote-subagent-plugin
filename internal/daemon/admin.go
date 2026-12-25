@@ -93,7 +93,8 @@ type Listed struct {
 	IdleStop   string     `json:"idle_stop,omitempty"`
 	IdleStopAt *time.Time `json:"idle_stop_at,omitempty"` // missing while it works
 	TurnsLeft  *int       `json:"turns_left,omitempty"`
-	Refuses    string     `json:"refuses,omitempty"` // it takes no more messages, and why
+	Refuses    string     `json:"refuses,omitempty"`   // it takes no more messages, and why
+	StuckFor   string     `json:"stuck_for,omitempty"` // in the middle of a turn, it has written nothing for so long (PRD-27)
 }
 
 type ListReply struct {
@@ -179,6 +180,11 @@ type adminRequest struct {
 	Ignored  bool   `json:"ignored"`    // gc: files that Git ignores may be lost
 	Policies bool   `json:"policies"`   // ls: with the deadlines
 	Keep     bool   `json:"keep"`       // stop: the work dir is not for gc to delete
+
+	// PRD-27: log
+	Turn   int  `json:"turn"`
+	Raw    bool `json:"raw"`
+	Follow bool `json:"follow"`
 }
 
 // serveAdmin accepts requests from the `rsap` CLI and from `rsap hook <event>` (PRD-14
@@ -291,6 +297,10 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 		reply(c, d.moveOp(ctx, req.To, req.Machine, req.Cwd))
 	case "peek":
 		reply(c, d.peekOp(ctx, req.To))
+	case "log":
+		d.logOp(ctx, c, req)
+	case "log_text":
+		reply(c, d.logText(ctx, req.To, req.N, req.Turn))
 	case "spool":
 		reply(c, d.spoolOp(req))
 	case "metrics":

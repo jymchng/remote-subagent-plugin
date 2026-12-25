@@ -20,7 +20,10 @@ func (f *fakeControl) Stop(_ context.Context, a string) string {
 }
 
 func (f *fakeControl) Result(_ context.Context, a string) string { return "result of " + a }
-func (f *fakeControl) Peek(_ context.Context, a string) string   { return "peek at " + a }
+func (f *fakeControl) Log(_ context.Context, a string, n int) string {
+	return fmt.Sprintf("log of %s, %d", a, n)
+}
+func (f *fakeControl) Peek(_ context.Context, a string) string { return "peek at " + a }
 func (f *fakeControl) Fetch(_ context.Context, a, cwd string) string {
 	return "fetch " + a + " into " + cwd
 }
@@ -42,6 +45,8 @@ func TestControlCommands(t *testing.T) {
 	for _, tc := range []struct{ prompt, want string }{
 		{"/machines", "Machines:"},
 		{"@builder /result", "result of builder"},
+		{"@builder /log", "log of builder, 0"},
+		{"@builder /log 7", "log of builder, 7"},
 		{"/wait a b", "wait [a b] any=false 10m0s"},
 		{"/wait any 90 a b", "wait [a b] any=true 1m30s"},
 		{"/wait any", "wait [any] any=false 10m0s"},

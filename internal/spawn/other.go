@@ -500,9 +500,9 @@ func (s *Spawner) peekOther(ctx context.Context, o *other) (PeekInfo, error) {
 	defer o.mu.Unlock()
 	if n := len(o.turns); n > 0 {
 		t := o.turns[n-1]
-		p.Text = clip(redact(strings.TrimSpace(t.Text)), peekText)
+		p.Text = Printable(clip(redact(strings.TrimSpace(t.Text)), peekText))
 		for _, x := range t.Tools[max(0, len(t.Tools)-peekTools):] {
-			p.Tools = append(p.Tools, PeekTool{Name: x.Name, Input: clip(redact(firstLine(x.Input)), peekInput), Result: x.Result})
+			p.Tools = append(p.Tools, PeekTool{Name: heading(x.Name), Input: Printable(clip(redact(firstLine(x.Input)), peekInput)), Result: x.Result})
 		}
 	}
 	return p, nil
