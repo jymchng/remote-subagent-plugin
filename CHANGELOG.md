@@ -14,6 +14,15 @@ All notable changes to RSAP are recorded here. Format:
 - `rsap gc [--dry-run] [--ignored] [--older-than 7d]` removes what stopped sessions left: their entry, and the work directory if RSAP made it. Work that is
   not committed or not fetched is kept and named, and so are files that Git ignores, unless you add `--ignored`. `rsap stop --keep-workdir` keeps a directory for good.
 - Settings `session.default_timeout`, `session.default_idle_stop`, `session.max_running` and `session.gc_after`, all off by default.
+- CI measures test coverage over the whole module, processes that tests start included (`tools/coverage.sh`, job `coverage`), and prints it per
+  package.
+
+### Changed
+- CI runs of a pull request are cancelled when a newer push replaces them.
+
+### Fixed
+- The daemon's log file stayed closed for good after one failed rotation, for example on a full disk. It is opened again at the next line.
+- `loadtest`: connections that a restarted daemon had closed counted as send errors, and `-churn 0` crashed the churn scenario.
 
 ## [2.14.0] - 2026-12-25
 
