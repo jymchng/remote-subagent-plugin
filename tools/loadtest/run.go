@@ -666,7 +666,21 @@ type loadResult struct {
 	DrainSec    float64 `json:"drain_seconds"`
 	ShapeOneWay float64 `json:"shaped_one_way_ms"`
 	P99Overhead float64 `json:"p99_overhead_over_one_way_ms"`
+	// CPUPerMsgUS is the CPU time of all daemons from the first send to the last delivery, per
+	// message received, in microseconds. It depends far less on the host's load than a latency does.
+	CPUPerMsgUS float64 `json:"daemon_cpu_per_msg_us"`
 	Footprint   footprint
+}
+
+// daemonCPU is the CPU time all running daemons have used so far.
+func (o *orch) daemonCPU() (sum time.Duration) {
+	for _, m := range o.ms {
+		if m.daemon != nil {
+			c, _, _ := procStat(m.daemon.Process.Pid)
+			sum += c
+		}
+	}
+	return sum
 }
 
 func (o *orch) resetStats() {
@@ -703,7 +717,7 @@ func (o *orch) refreshTargets(remote bool) error {
 func (o *orch) drive(hosts []*machine, rate, seconds float64, target string, during func()) loadResult {
 	o.resetStats()
 	var wg sync.WaitGroup
-	t0 := time.Now()
+	t0, cpu0 := time.Now(), o.daemonCPU()
 	per := rate / float64(len(hosts))
 	var fp footprint
 	fpDone := make(chan struct{})
@@ -756,6 +770,9 @@ func (o *orch) drive(hosts []*machine, rate, seconds float64, target string, dur
 	}
 	if sent > 0 {
 		r.Delivered = float64(recv) / float64(sent)
+	}
+	if recv > 0 {
+		r.CPUPerMsgUS = float64(o.daemonCPU()-cpu0) / float64(time.Microsecond) / float64(recv)
 	}
 	r.P99Overhead = r.P99ms - r.ShapeOneWay
 	return r
