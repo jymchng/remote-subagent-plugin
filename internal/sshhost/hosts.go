@@ -180,6 +180,15 @@ func (t *Table) All() []Host {
 	return t.sorted()
 }
 
+// Idle reports, without waiting, that there are no hosts. While the table is being changed it is false.
+func (t *Table) Idle() bool {
+	if !t.mu.TryLock() {
+		return false
+	}
+	defer t.mu.Unlock()
+	return len(t.m) == 0
+}
+
 func (t *Table) sorted() []Host {
 	out := make([]Host, 0, len(t.m))
 	for _, h := range t.m {

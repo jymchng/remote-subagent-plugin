@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"time"
+
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Certificate renewal (PRD-04 P04-R5): machine certificates last 90 days and the daemon replaces its
@@ -29,7 +31,7 @@ func (d *Daemon) renewLoop(ctx context.Context) {
 	if every <= 0 {
 		every = time.Minute
 	}
-	t := time.NewTicker(every)
+	t := wheel.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {

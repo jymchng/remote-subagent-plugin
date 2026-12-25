@@ -28,12 +28,14 @@
         "spawned": {"type": "integer", "minimum": 0, "description": "sessions this daemon spawned"},
         "claude": {"type": "string", "description": "`claude --version`; absent when claude was not found"},
         "inventory": {"type": "string", "description": "one line: CPU, RAM, disk"},
+        "reachable": {"enum": ["yes", "no", "unknown"], "description": "can other machines dial this one; only in a mesh"},
         "cert_expires": {"type": "string", "description": "RFC 3339; only in a mesh"},
         "cert_renew_error": {"type": "string", "description": "why the last certificate renewal failed"},
         "alerts": {"type": "array", "items": {"$ref": "#/$defs/alert"}},
         "health": {"$ref": "#/$defs/health"},
         "log_level": {"enum": ["debug", "info", "warn", "error"]},
-        "metrics_addr": {"type": "string", "description": "host:port of the metrics endpoint; absent when off"}
+        "metrics_addr": {"type": "string", "description": "host:port of the metrics endpoint; absent when off"},
+        "wakeups_per_second": {"type": "number", "minimum": 0, "description": "how often the daemon's threads went to sleep and were woken (voluntary context switches), per second over the last one to two minutes; absent in the first second"}
       },
       "required": ["schema_version", "running", "machine", "pid", "uptime_seconds", "hook_url", "sessions", "spawned"],
       "additionalProperties": false

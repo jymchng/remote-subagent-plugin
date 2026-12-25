@@ -21,6 +21,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // invCache holds the last inventory record fetched from each peer (PRD-15), refreshed over the
@@ -98,7 +99,7 @@ func (d *Daemon) refreshInventory(ctx context.Context) {
 
 func (d *Daemon) inventoryLoop(ctx context.Context) {
 	d.refreshInventory(ctx)
-	t := time.NewTicker(5 * time.Second)
+	t := wheel.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for {
 		select {

@@ -9,6 +9,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/link"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Registry replication through a relay (PRD-07 P07-R2, W3).
@@ -208,7 +209,7 @@ func (m *Mesh) sendRelayedCache(c *link.Conn) {
 // stop, and prunes tombstones.
 func (m *Mesh) watchRelayedRegistries(ctx context.Context) {
 	every := m.cfg.RegistryEach
-	t := time.NewTicker(every)
+	t := wheel.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {

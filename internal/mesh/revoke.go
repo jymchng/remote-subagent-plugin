@@ -2,9 +2,9 @@ package mesh
 
 import (
 	"encoding/json"
-	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Revocation (PRD-04 P04-R7). The CA-signed list lives in pki; the mesh only carries it. Every
@@ -107,7 +107,7 @@ func (m *Mesh) acceptRevoked(raw []byte) bool {
 // revokeWatch picks up a list written locally (the founder ran `rsap mesh revoke`).
 func (m *Mesh) revokeWatch(done <-chan struct{}) {
 	m.loadRevoked()
-	t := time.NewTicker(m.cfg.RevokePoll)
+	t := wheel.NewTicker(m.cfg.RevokePoll)
 	defer t.Stop()
 	for {
 		select {

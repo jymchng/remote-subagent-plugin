@@ -8,6 +8,7 @@ import (
 
 	"github.com/jymchng/remote-subagent-plugin/internal/audit"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Audit trail wiring (PRD-22 P22-R3). The records themselves are written where the operations
@@ -41,7 +42,7 @@ const auditPruneEvery = 6 * time.Hour
 func (d *Daemon) auditLoop(ctx context.Context) {
 	l := d.Audit()
 	l.Prune()
-	t := time.NewTicker(auditPruneEvery)
+	t := wheel.NewTicker(auditPruneEvery)
 	defer t.Stop()
 	for {
 		select {

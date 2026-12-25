@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 	"github.com/jymchng/remote-subagent-plugin/internal/obs"
 	"github.com/jymchng/remote-subagent-plugin/internal/spool"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 	"github.com/jymchng/remote-subagent-plugin/internal/wire"
 )
 
@@ -181,10 +183,13 @@ func (m *Mesh) startLane(key laneKey) {
 }
 
 // senderLoop starts workers for what was queued before this daemon started, and is the safety net
-// for the rest: it looks at the whole spool when a link comes up and once a second.
+// for the rest: it looks at the whole spool when a link comes up and, unless it is empty, once a second.
 func (m *Mesh) senderLoop(ctx context.Context) {
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
+	defer wheel.Every(time.Second, func() {
+		if !m.cfg.Spool.Idle() {
+			m.wake()
+		}
+	})()
 	for {
 		want := map[laneKey]bool{}
 		m.cfg.Spool.DestsWhere(func(d entity.ID) bool {
@@ -200,7 +205,6 @@ func (m *Mesh) senderLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-m.notify:
-		case <-t.C:
 		}
 	}
 }
@@ -937,8 +941,8 @@ func (m *Mesh) Machines() []MachineInfo {
 	for _, n := range m.knownNames() {
 		add(n)
 	}
-	for _, e := range m.cfg.Registry.Snapshot().All() {
-		add(e.Machine)
+	for _, n := range slices.Sorted(maps.Keys(m.cfg.Registry.Tally())) {
+		add(n)
 	}
 	for i := range out {
 		if !out[i].Self {

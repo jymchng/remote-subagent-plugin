@@ -50,6 +50,7 @@ import (
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 	"github.com/jymchng/remote-subagent-plugin/internal/wire"
 )
 
@@ -896,7 +897,7 @@ func (r *Router) Sweep() {
 
 func (r *Router) janitor() {
 	defer r.wg.Done()
-	t := time.NewTicker(30 * time.Second)
+	t := wheel.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {
 		select {

@@ -12,6 +12,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/link"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // SWIM-style failure detection (PRD-05 P05-R1, R4, R6, R9) on top of gossip.go.
@@ -204,6 +205,17 @@ func (m *Mesh) swimViewLocked(name, fallback string) (string, uint64) {
 }
 
 // ---------------------------------------------------------------- handlers
+
+// probeNow answers the ordinary probe, that of a machine which holds us for alive.
+func (m *Mesh) probeNow(body []byte) ([]byte, bool) {
+	var p meshproto.Probe
+	if m.swim.frozen.Load() || json.Unmarshal(body, &p) != nil || p.Suspect {
+		return nil, false
+	}
+	wheel.Nudge() // our own probe goes out with the answer when it is nearly due
+	b, err := reply(meshproto.ProbeReply{OK: true, Inc: m.selfIncarnation()})
+	return b, err == nil
+}
 
 func (m *Mesh) handleProbe(peer string) link.Handler {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
@@ -463,9 +475,9 @@ func (m *Mesh) antiEntropyOnce(ctx context.Context) {
 }
 
 func (m *Mesh) swimLoop(ctx context.Context) {
-	t := time.NewTicker(m.probeInterval())
+	t := wheel.NewTicker(m.probeInterval())
 	defer t.Stop()
-	ae := time.NewTicker(m.antiEntropyEvery())
+	ae := wheel.NewTicker(m.antiEntropyEvery())
 	defer ae.Stop()
 	var order []string
 	for {

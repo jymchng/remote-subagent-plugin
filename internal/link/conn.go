@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Handler serves one request kind (or one-way kind). For one-way frames the returned body and
@@ -91,8 +92,10 @@ type dispatcher struct {
 	idle    atomic.Int32 // workers waiting for a frame
 }
 
-// workerIdle is how long a handler worker waits for a frame before it exits (a variable for tests).
-var workerIdle = 2 * time.Second
+// workerIdle is how long a handler worker waits for a frame before it exits (a variable for tests). It is longer than the
+// pause between the frames of a quiet link (a probe every second, a digest every five), so that those do not start and
+// end a worker each time.
+var workerIdle = 15 * time.Second
 
 // Conn is one established, authenticated link to a peer machine.
 type Conn struct {
@@ -109,6 +112,7 @@ type Conn struct {
 
 	hmu      sync.RWMutex
 	handlers map[string]Handler
+	now      map[string]func(body []byte) (reply []byte, ok bool) // see HandleNow
 
 	pmu     sync.Mutex
 	pending map[uint64]chan Frame
@@ -301,6 +305,35 @@ func (c *Conn) Handle(kind string, h Handler) {
 	c.hmu.Unlock()
 }
 
+// HandleNow registers f for requests of a kind of the control class. The reader calls it itself, which saves waking a
+// worker for a question that is answered from memory: f must neither block nor take long. When it reports false, the
+// handler of the kind gets the request.
+func (c *Conn) HandleNow(kind string, f func(body []byte) (reply []byte, ok bool)) {
+	c.hmu.Lock()
+	defer c.hmu.Unlock()
+	if c.now == nil {
+		c.now = map[string]func([]byte) ([]byte, bool){}
+	}
+	c.now[kind] = f
+}
+
+func (c *Conn) answerNow(q Frame) bool {
+	if q.Class != meshproto.ClassCtrl || q.Flags&FlagRequest == 0 {
+		return false
+	}
+	c.hmu.RLock()
+	f := c.now[q.Kind]
+	c.hmu.RUnlock()
+	if f == nil {
+		return false
+	}
+	b, ok := f(q.Body)
+	if ok {
+		c.replyNow(q, meshproto.KindReply, b)
+	}
+	return ok
+}
+
 // Send writes a one-way frame. It blocks up to Options.SendTimeout on a full class queue and
 // then returns ErrBusy.
 func (c *Conn) Send(class meshproto.Class, kind string, body []byte) error {
@@ -400,6 +433,7 @@ func (c *Conn) readLoop() {
 			c.replyNow(f, meshproto.KindReply, nil)
 		case f.Kind == meshproto.KindHello:
 			// A repeated hello is harmless; ignore.
+		case c.answerNow(f):
 		default:
 			c.dispatch(f)
 		}
@@ -637,7 +671,7 @@ func (c *Conn) writeLoop() {
 
 func (c *Conn) pingLoop() {
 	defer c.wg.Done()
-	t := time.NewTicker(c.opts.PingInterval)
+	t := wheel.NewTicker(c.opts.PingInterval)
 	defer t.Stop()
 	for {
 		select {

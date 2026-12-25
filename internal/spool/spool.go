@@ -217,7 +217,9 @@ func (quiet) Fatalf(f string, a ...interface{}) {
 var testFS vfs.FS
 
 func pebbleOptions() *pebble.Options {
-	o := &pebble.Options{Logger: quiet{}}
+	// Without an FS of ours pebble adds one that watches for slow disk operations with a ticker for each open file, three
+	// wake-ups a second for good (PRD-40), and tells an EventListener that we do not have.
+	o := &pebble.Options{Logger: quiet{}, FS: vfs.Default}
 	if testFS != nil {
 		o.FS = testFS
 	}
@@ -1104,6 +1106,20 @@ func (s *Spool) DestsWhere(keep func(entity.ID) bool) []entity.ID {
 		}
 	}
 	return out
+}
+
+// Idle reports, without waiting, that nothing is pending. While the spool is busy it is false.
+func (s *Spool) Idle() bool {
+	if !s.mu.TryRLock() {
+		return false
+	}
+	defer s.mu.RUnlock()
+	for _, c := range s.dests {
+		if c.n > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // DepthWhere counts the pending messages of the destinations that keep accepts.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -74,6 +75,8 @@ type Status struct {
 	Health        *Health `json:"health,omitempty"`
 	LogLevel      string  `json:"log_level,omitempty"`
 	MetricsAddr   string  `json:"metrics_addr,omitempty"` // "" when the metrics endpoint is off
+	// Voluntary context switches of the daemon per second, over the last one to two minutes (PRD-40); absent in its first second.
+	WakeupsPerSecond *float64 `json:"wakeups_per_second,omitempty"`
 }
 
 type Listed struct {
@@ -373,7 +376,14 @@ func (d *Daemon) status() Status {
 	if d.Mesh != nil {
 		reachable = d.Mesh.Reachable()
 	}
+	var wakeups *float64
+	if r, ok := d.wakeups.PerSecond(time.Now()); ok {
+		r = math.Round(r*10) / 10
+		wakeups = &r
+	}
 	return Status{
+		WakeupsPerSecond: wakeups,
+
 		Reachable:     reachable,
 		SchemaVersion: StatusSchemaVersion,
 		Alerts:        d.Alerts(v), Health: &h, LogLevel: lvl, MetricsAddr: d.MetricsAddr(),
