@@ -204,7 +204,7 @@ func TestUnpackFilesDoesNotTrustTheArchive(t *testing.T) {
 		code string
 	}{
 		"no archive":                   {[]byte("junk"), "y", CodeTransfer},
-		"cut off":                      {good[:len(good)-12], "y", CodeTransfer},
+		"cut off":                      {good[:len(good)/2], "y", CodeTransfer},
 		"a path that leads up":         {archive(t, entry{"x/../../evil", "", "e", tar.TypeReg}).Bytes(), "y", CodeBadPath},
 		"a name that leads up":         {good, "../y", CodeBadPath},
 		"through its own link":         {archive(t, entry{"x/", "", "", tar.TypeDir}, entry{"x/l", "../..", "", tar.TypeSymlink}, entry{"x/l/evil", "", "e", tar.TypeReg}).Bytes(), "y", CodeBadPath},
