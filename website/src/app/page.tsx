@@ -21,13 +21,13 @@ export default function Home() {
   return (
     <>
       <Hero />
-      <HowItWorks />
-      <Commands />
       <Recordings />
-        <Evidence />
+      <HowItWorks />
       <Install />
-      <Design />
+      <Commands />
+      <Evidence />
       <Limits />
+      <Design />
       <KeepReading />
       <FinalCta />
     </>

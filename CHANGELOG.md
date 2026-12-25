@@ -5,6 +5,16 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.13.3] - 2026-12-25
+
+### Changed
+- The website opens with a recording of eight machines that all hear each other. The other recordings and the captures of the earlier run are
+  choosers instead of long lists, installing comes before the commands, and text is larger. `website-screenshots/` re-rendered.
+- The website states what was tested as it is now: eight machines on four computers, and fdx and onlybash with a real model.
+
+### Fixed
+- The website's opening raised a script error for visitors who prefer reduced motion.
+
 ## [2.13.2] - 2026-12-25
 
 ### Added

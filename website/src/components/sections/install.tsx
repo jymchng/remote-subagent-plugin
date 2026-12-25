@@ -15,7 +15,7 @@ type Step = {
 
 const steps: Step[] = [
   {
-    n: "01",
+    n: "1",
     title: "Open two ports on the first machine",
     body: (
       <>
@@ -27,21 +27,21 @@ const steps: Step[] = [
     ),
   },
   {
-    n: "02",
+    n: "2",
     title: "Install on the first machine",
     body: "It downloads a signed release, verifies the SHA-256 and the cosign signature when cosign is installed, creates the mesh, installs the plugin and starts the daemon. It prints the command for the next machine.",
     code: installOne,
     codeLabel: "Install on the first machine",
   },
   {
-    n: "03",
+    n: "3",
     title: "Paste that command on every other machine",
     body: "It carries a short-lived, single-use join token. The machine joins, links to the others, and prints no secret of its own.",
     code: installTwo,
     codeLabel: "Join a second machine",
   },
   {
-    n: "04",
+    n: "4",
     title: "Start claude anywhere",
     body: (
       <>
@@ -58,7 +58,6 @@ export function Install() {
     <section id="install" className="border-b border-border py-20 sm:py-24">
       <div className="mx-auto max-w-6xl px-5">
         <SectionHeading
-          eyebrow="Install"
           title="Two commands to a working mesh."
           description="Each machine gets the same binary. The first one holds the mesh's CA and hands out join tokens; after that, every machine can do everything."
         />
@@ -75,8 +74,8 @@ export function Install() {
                     <span className="absolute inset-[3px] rounded-full bg-brand" />
                   </span>
                   <div className="flex items-baseline gap-3">
-                    <span className="font-mono text-[11px] text-brand">{step.n}</span>
-                    <h3 className="text-[15px] font-medium text-foreground">{step.title}</h3>
+                    <span className="text-base font-medium text-muted-foreground tabular-nums">{step.n}.</span>
+                    <h3 className="text-base font-medium text-foreground">{step.title}</h3>
                   </div>
                   <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                     {step.body}
@@ -94,7 +93,7 @@ export function Install() {
           <Reveal delay={0.1} className="min-w-0">
             <aside className="sticky top-24 space-y-4">
               <div className="rounded-xl border border-border bg-card/50 p-5">
-                <h3 className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+                <h3 className="text-[15px] font-medium text-foreground">
                   Pin a release
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
@@ -112,7 +111,7 @@ export function Install() {
               </div>
 
               <div className="rounded-xl border border-border bg-card/50 p-5">
-                <h3 className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+                <h3 className="text-[15px] font-medium text-foreground">
                   Requirements
                 </h3>
                 <ul className="mt-3 space-y-2 text-sm leading-relaxed text-muted-foreground">
@@ -135,7 +134,7 @@ export function Install() {
               </div>
 
               <div className="rounded-xl border border-border bg-card/50 p-5">
-                <h3 className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+                <h3 className="text-[15px] font-medium text-foreground">
                   Uninstall
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-muted-foreground">

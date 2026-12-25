@@ -78,28 +78,16 @@ export const commands = [
 /** Recordings of real terminals, made with tools/termrec.py; the data is in src/recordings/. */
 export const recordings = [
   {
-    id: "install",
-    terminal: "studio",
-    title: "A fifth machine joins over SSH",
-    caption:
-      "The README's command, on a machine that can reach the mesh only by SSH. Then its view of the mesh: one link of its own, to cloud, and a way to every other machine through it.",
-  },
-  {
     id: "spawn",
+    tab: "Start on three machines",
     terminal: "laptop · claude",
     title: "One prompt, three computers",
     caption:
       "Claude starts a RemoteClaudeSession on a cloud VM and on two Codespaces in one turn. Each reports its own kernel, CPU count and boot ID, and Claude puts them in one table.",
   },
   {
-    id: "everyone",
-    terminal: "laptop",
-    title: "Eight machines, everyone hears everyone",
-    caption:
-      "A Claude session on each of eight machines writes to the other seven. A tick means that the message was found in the receiver's own transcript, from the right sender. They run on four computers, two on each.",
-  },
-  {
     id: "message",
+    tab: "Ask two sessions",
     terminal: "laptop · claude",
     title: "Ask two sessions, get two answers",
     caption:
@@ -107,10 +95,19 @@ export const recordings = [
   },
   {
     id: "move",
+    tab: "Move a session",
     terminal: "desk",
     title: "A session moves and remembers",
     caption:
       "A session on desk is given a code word, moved to cloud, and asked for it at its old name. It still knows the word, and uname now names the cloud VM's kernel.",
+  },
+  {
+    id: "install",
+    tab: "Add a machine over SSH",
+    terminal: "studio",
+    title: "A fifth machine joins over SSH",
+    caption:
+      "The README's command, on a machine that can reach the mesh only by SSH. Then its view of the mesh: one link of its own, to cloud, and a way to every other machine through it.",
   },
 ] as const;
 
@@ -234,8 +231,8 @@ export const limits = [
     body: "On a 4-vCPU machine: about 10,000 messages/s across the mesh against a 100,000 target, 2.9% idle CPU with 10,000 sessions against 1%, and a 41 ms p99 between machines against 10 ms. Every message was delivered. Details in docs/PERFORMANCE.md.",
   },
   {
-    title: "Shown on two machines, not on fifty",
-    body: "The recorded runs used two hosts each, one of them with five daemons in all. Larger meshes (up to 25 daemons) were measured with the load test on one host, not with real Claude Code sessions.",
+    title: "Shown on four computers, not on fifty",
+    body: "The largest recorded run used eight machines on four computers. Larger meshes (up to 25 daemons) were measured with the load test on one host, not with real Claude Code sessions.",
   },
   {
     title: "A burst arrives merged",
@@ -271,7 +268,7 @@ export const faq = [
   },
   {
     q: "Does it work with other coding agents?",
-    a: "Yes. A session can be one of Codex, fdx, onlybash or OpenCode instead of Claude Code, if that program is installed on the machine that runs it: ask Claude for a Codex session on box2, or run rsap spawn remote --machine box2 --with codex. It takes and sends messages like the others. The real programs were tested on one machine, with canned model answers.",
+    a: "Yes. A session can be one of Codex, fdx, onlybash or OpenCode instead of Claude Code, if that program is installed on the machine that runs it: ask Claude for a Codex session on box2, or run rsap spawn remote --machine box2 --with codex. It takes and sends messages like the others. fdx and onlybash were tested with a real model, also between two machines; Codex and OpenCode only on one machine, with canned model answers.",
   },
   {
     q: "Do I have to install RSAP on every machine?",

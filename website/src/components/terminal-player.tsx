@@ -48,7 +48,13 @@ const Line = React.memo(function Line({
  * Plays a recorded terminal while it is in view. The server renders the last screen, so the result can be read without
  * JavaScript, and it stays there for people who prefer reduced motion until they press play.
  */
-export function TerminalPlayer({ recording, title, label }: { recording: Recording; title: string; label: string }) {
+export function TerminalPlayer({ recording, title, label, resultFirst = false }: {
+  recording: Recording;
+  title: string;
+  label: string;
+  /** Hold the finished screen before the first replay, for a player at the top of the page. */
+  resultFirst?: boolean;
+}) {
   const { frames, lines, rows, cols } = recording;
   const end = frames[frames.length - 1][0];
   const styles = React.useMemo(() => recording.styles.map(parseCss), [recording.styles]);
@@ -56,7 +62,7 @@ export function TerminalPlayer({ recording, title, label }: { recording: Recordi
   const [playing, setPlaying] = React.useState(false);
   const root = React.useRef<HTMLDivElement>(null);
   const bar = React.useRef<HTMLSpanElement>(null);
-  const clock = React.useRef(0);
+  const clock = React.useRef(resultFirst ? end : 0);
   const byHand = React.useRef(false); // the visitor used the button: do not start by ourselves any more
 
   React.useEffect(() => {

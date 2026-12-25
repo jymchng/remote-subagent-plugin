@@ -3,10 +3,11 @@ import { BrandMark } from "@/components/brand-mark";
 import { SITE } from "@/lib/site";
 
 const siteLinks = [
+  { label: "Recordings", href: "/#recordings" },
   { label: "How it works", href: "/#how-it-works" },
+  { label: "Install", href: "/#install" },
   { label: "Commands", href: "/#commands" },
   { label: "Evidence", href: "/#evidence" },
-  { label: "Install", href: "/#install" },
   { label: "Limits", href: "/#limits" },
   { label: "Questions", href: "/#questions" },
 ];
@@ -38,7 +39,7 @@ export function SiteFooter() {
           </p>
         </div>
         <nav aria-label="Page sections">
-          <h2 className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+          <h2 className="text-sm font-medium text-foreground">
             On this page
           </h2>
           <ul className="mt-3 flex flex-col gap-2 text-sm text-muted-foreground">
@@ -52,7 +53,7 @@ export function SiteFooter() {
           </ul>
         </nav>
         <nav aria-label="Repository">
-          <h2 className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+          <h2 className="text-sm font-medium text-foreground">
             Repository
           </h2>
           <ul className="mt-3 flex flex-col gap-2 text-sm text-muted-foreground">
