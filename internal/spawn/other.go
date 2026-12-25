@@ -193,7 +193,10 @@ func (s *Spawner) checkOther(ctx context.Context, req Request) error {
 			return newErr(CodeNotSupported, "a session of onlybash cannot start sessions through RSAP (--allow-spawn)")
 		}
 	}
-	_, err := s.agentVersion(ctx, req.With)
+	v, err := s.agentVersion(ctx, req.With)
+	if err == nil {
+		err = otherErr(i.CheckModeVersion(req.Mode, v), CodeAgentMissing)
+	}
 	return err
 }
 

@@ -27,12 +27,15 @@ type Info struct {
 	Min   string // the oldest version that works
 	Below string // the first version that does not, "" for none known
 	Modes []string
+	// ModeMin is the oldest version for a mode that came later than Min.
+	ModeMin map[string]string
 }
 
 // Infos are the agents, in the order shown.
 var Infos = []Info{
 	{Name: "codex", Title: "Codex", Tool: mcpTool, Min: "0.180.0", Modes: []string{"plan", "auto"}},
-	{Name: "fdx", Title: "Fdx", Tool: mcpTool, Min: "4.0.121", Modes: []string{"plan", "auto", "acceptEdits", "default"}},
+	{Name: "fdx", Title: "Fdx", Tool: mcpTool, Min: "4.0.121", Modes: []string{"plan", "auto", "acceptEdits", "default", "dontAsk"},
+		ModeMin: map[string]string{"dontAsk": "4.0.158"}},
 	{Name: "onlybash", Title: "Onlybash", Tool: "send_message(to=\"<that address>\", message=\"...\")", Min: "0.8.137", Modes: []string{"plan", "auto", "acceptEdits", "default", "dontAsk"}},
 	{Name: "opencode", Title: "OpenCode", Tool: mcpTool, Min: "1.19.0", Below: "2.0.0", Modes: []string{"plan"}},
 }
@@ -181,6 +184,14 @@ func (i Info) CheckVersion(v string) error {
 	}
 	if i.Below != "" && !older(v, i.Below) {
 		return errf("unsupported_version", "%s %s is newer than RSAP can work with (below %s)", Title(i.Name), v, i.Below)
+	}
+	return nil
+}
+
+// CheckModeVersion refuses a mode that this version does not have yet.
+func (i Info) CheckModeVersion(mode, v string) error {
+	if min := i.ModeMin[mode]; min != "" && older(v, min) {
+		return errf("unsupported_version", "%s %s has no permission mode %s without a terminal: it needs %s or later", Title(i.Name), v, mode, min)
 	}
 	return nil
 }

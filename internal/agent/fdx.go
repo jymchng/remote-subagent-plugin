@@ -78,7 +78,7 @@ func (k *fdxConn) call(method string, payload map[string]any, out any) error {
 			var e struct{ Error, Message string }
 			_ = json.Unmarshal(r.Payload, &e)
 			if e.Error == "forbidden" {
-				return errf("busy", "a terminal is attached to this fdx session, and fdx lets only that one write to it")
+				return errf("busy", "a terminal is attached to this fdx session, and before 4.0.157 fdx lets only that one write to it: update fdx on that machine, stop the session and start it again")
 			}
 			return fmt.Errorf("fdx: %s: %s", e.Error, e.Message)
 		}
@@ -104,7 +104,7 @@ func (f *Fdx) Version(ctx context.Context) (string, error) { return f.version(ct
 
 // fdxAllow is what the modes mean as rules. An fdx session asks in every mode but plan, and it is the attached terminal that answers
 // for the mode: without one nobody would. The session itself follows rules, after the user's own that deny or ask, and still asks
-// before a destructive command. dontAsk cannot be said with them.
+// before a destructive command. Since 4.0.158 the session answers for its mode itself, dontAsk too, which rules cannot say.
 var fdxAllow = map[string][]string{
 	"acceptEdits": {"Edit", "Write"},
 	"auto":        {"Edit", "Write", "Bash", "Read", "WebFetch", "WebSearch", "Agent", "Task", "mcp__rsap__*"},
