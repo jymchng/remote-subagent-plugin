@@ -9,10 +9,13 @@
 // Interval (1 s). Parsed files are cached by (mtime, size).
 //
 // Liveness has two speeds. Every AliveEvery (5 s) each live session's pid is checked to
-// still exist (one stat, no file read). Every ProbeEvery (60 s), and at once when its file
-// changes, a session is fully re-verified: /proc/<pid>/stat start time, "is claude", and a
+// still exist (one kill(pid, 0), no file read). Every ProbeEvery (60 s), and at once when its
+// file changes, a session is fully re-verified: /proc/<pid>/stat start time, "is claude", and a
 // connect to its messaging socket. With 5,000 local sessions the old 5 s full check alone
 // cost 12% of a CPU (docs/PERFORMANCE.md, finding 3).
+//
+// While the watch is active nothing is polled between these passes: every Interval a look at
+// three numbers decides whether a pass is due (see due), which wakes nothing (PRD-40).
 //
 // The scanner never opens "<pid>.<64 hex>.key" files (secrets), never deletes anything in
 // ClaudeHome, never runs `claude agents`, and reads only the fields in sessionFile.
@@ -29,10 +32,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
+	"github.com/jymchng/remote-subagent-plugin/internal/wheel"
 )
 
 // Defaults.
@@ -78,6 +83,8 @@ type Config struct {
 	// IsClaude overrides the "is this pid a claude process" check (default: look at
 	// <ProcRoot>/<pid>/exe and cmdline). Tests use it because the test binary is not claude.
 	IsClaude func(pid int) bool
+	// watch replaces newWatcher.
+	watch func(dir string) (watcher, error)
 }
 
 // Scanner is safe for concurrent use; ScanOnce calls are serialised.
@@ -86,14 +93,21 @@ type Scanner struct {
 	log *slog.Logger
 	dir string
 
-	mu       sync.Mutex   // serialises scans
-	lastFull time.Time    // last whole-directory read
-	order    []*fileState // s.files sorted by name; nil when the set changed
+	mu       sync.Mutex    // serialises scans
+	lastFull time.Time     // last whole-directory read
+	lastPass time.Time     // last pass that checked every pid (Config.AliveEvery)
+	early    time.Duration // how much too early this pass makes the full checks that come before the next one
+	recheck  bool          // a pid was gone: look again at the next Interval
+	own      string        // the digest of our entities before the last pass
+	order    []*fileState  // s.files sorted by name; nil when the set changed
 	files    map[int]*fileState
 	tracked  map[entity.ID]*trackedSession
 	mine     map[entity.ID]bool // entities this scanner created itself
 	warnVer  map[string]bool
 	warnKind map[string]bool
+
+	seen atomic.Uint64             // registry version before the last pass
+	next atomic.Pointer[time.Time] // a pass is due then; nil: at the next Interval
 }
 
 // fileState caches what is known about one <pid>.json. Each is touched by one goroutine
@@ -114,7 +128,6 @@ type fileState struct {
 	probedAt  time.Time
 	staggered bool
 	probeOK   bool
-	aliveAt   time.Time // last cheap pid check
 
 	live       bool
 	lastReason string
@@ -171,6 +184,9 @@ func New(cfg Config) (*Scanner, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.watch == nil {
+		cfg.watch = newWatcher
+	}
 	if cfg.ProcRoot == "" {
 		cfg.ProcRoot = "/proc"
 	}
@@ -203,25 +219,42 @@ func (s *Scanner) Run(ctx context.Context) {
 			w.Close()
 		}
 	}()
-	t := time.NewTicker(s.cfg.Interval)
-	defer t.Stop()
+	tick := make(chan struct{}, 1)
+	defer wheel.Every(s.cfg.Interval, func() {
+		if s.due() {
+			select {
+			case tick <- struct{}{}:
+			default:
+			}
+		}
+	})()
 	for {
 		var names []string
 		full := true
+		if w != nil && w.Replaced() {
+			w.Close()
+			w = nil
+		}
 		if w == nil && !s.cfg.NoWatch {
 			// Watch before reading the directory, so no change falls between the two.
-			w, _ = newWatcher(s.dir)
+			w, _ = s.cfg.watch(s.dir)
 		} else if w != nil {
 			var overflow, lost bool
 			names, overflow, lost = w.Take()
 			if lost {
 				w.Close()
-				w, _ = newWatcher(s.dir)
+				w, _ = s.cfg.watch(s.dir)
 			}
-			full = overflow || lost || w == nil || s.cfg.Now().Sub(s.lastFullTime()) >= s.cfg.RescanEvery
+			full = overflow || lost || w == nil || s.cfg.Now().Sub(s.lastFullTime()) >= s.cfg.RescanEvery-min(s.cfg.Interval, s.cfg.RescanEvery/4)
 		}
-		if err := s.scan(ctx, full, names); err != nil && ctx.Err() == nil {
-			s.log.Warn("discover: scan failed", "dir", s.dir, "err", err)
+		if full || len(names) > 0 || s.wanted() {
+			if err := s.scan(ctx, full, names); err != nil && ctx.Err() == nil {
+				s.log.Warn("discover: scan failed", "dir", s.dir, "err", err)
+				s.next.Store(nil)
+			}
+		}
+		if w == nil {
+			s.next.Store(nil) // no watch: poll
 		}
 		var changed <-chan struct{}
 		if w != nil {
@@ -230,7 +263,7 @@ func (s *Scanner) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-tick:
 		case <-changed:
 			// A session file is usually written in several steps: let them land, then
 			// read it once.
@@ -243,6 +276,51 @@ func (s *Scanner) Run(ctx context.Context) {
 	}
 }
 
+// due reports whether a pass should not wait for another Interval. It runs on the wheel: no locks, no I/O.
+func (s *Scanner) due() bool {
+	next := s.next.Load()
+	return next == nil || !s.cfg.Now().Before(*next) || s.cfg.Registry.Snapshot().Version != s.seen.Load()
+}
+
+// wanted is due without the changes to the registry that do not concern us: other machines' sessions. An entity of
+// ours that somebody removed is registered again when its session lives.
+func (s *Scanner) wanted() bool {
+	if next := s.next.Load(); next == nil || !s.cfg.Now().Before(*next) {
+		return true
+	}
+	v := s.cfg.Registry.Snapshot().Version
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.Registry.Tally()[s.cfg.Machine].Digest != s.own {
+		return true
+	}
+	s.seen.Store(v)
+	return false
+}
+
+// plan sets when the next pass is due. Checks may come early by as much as the wheel is coarse, so that they never come
+// late; an entity's grace is never cut short.
+func (s *Scanner) plan() {
+	if s.recheck || s.cfg.ProbeEvery < 0 || s.cfg.AliveEvery < 0 {
+		s.next.Store(nil)
+		return
+	}
+	next := s.lastFull.Add(s.cfg.RescanEvery - min(s.cfg.Interval, s.cfg.RescanEvery/4))
+	if len(s.files) > 0 {
+		if t := s.lastPass.Add(s.cfg.AliveEvery - s.coarse()); t.Before(next) {
+			next = t
+		}
+	}
+	for _, t := range s.tracked {
+		if !t.missing.IsZero() && t.missing.Add(s.cfg.Grace).Before(next) {
+			next = t.missing.Add(s.cfg.Grace)
+		}
+	}
+	s.next.Store(&next)
+}
+
+func (s *Scanner) coarse() time.Duration { return min(s.cfg.Interval, s.cfg.AliveEvery/4) }
+
 // watchSettle is how long a change reported by the watch is left to settle before the scan.
 const watchSettle = 10 * time.Millisecond
 
@@ -250,6 +328,7 @@ const watchSettle = 10 * time.Millisecond
 type watcher interface {
 	C() <-chan struct{}                      // signalled after a change
 	Take() (names []string, full, lost bool) // the changed names since the last Take
+	Replaced() bool                          // the path names another directory now
 	Close()
 }
 
@@ -294,6 +373,14 @@ func (s *Scanner) scan(ctx context.Context, full bool, names []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.cfg.Now()
+	s.seen.Store(s.cfg.Registry.Snapshot().Version)
+	s.own = s.cfg.Registry.Tally()[s.cfg.Machine].Digest
+	s.recheck, s.early = false, 0
+	pids := s.cfg.AliveEvery >= 0 && now.Sub(s.lastPass) >= s.cfg.AliveEvery-s.coarse()
+	if pids {
+		s.lastPass = now
+		s.early = min(s.cfg.AliveEvery, max(s.cfg.ProbeEvery, 0)/4)
+	}
 
 	if full {
 		ents, err := os.ReadDir(s.dir)
@@ -352,7 +439,7 @@ func (s *Scanner) scan(ctx context.Context, full bool, names []string) error {
 	work := s.order
 
 	// Phase 2 (bounded pool): liveness. Each worker owns one fileState.
-	s.checkAll(ctx, work, now)
+	s.checkAll(ctx, work, now, pids)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -397,8 +484,12 @@ func (s *Scanner) scan(ctx context.Context, full bool, names []string) error {
 		liveIDs[id] = true
 		s.register(id, &fsd.sf)
 		fsd.id, fsd.regd = id, true
+		if _, ok := s.cfg.Registry.Get(id); !ok {
+			s.recheck = true // it was refused: try again
+		}
 	}
 	s.reap(liveIDs, now)
+	s.plan()
 	return nil
 }
 
@@ -419,14 +510,21 @@ func (s *Scanner) refresh(pid int, name string, info fs.FileInfo) {
 }
 
 // checkAll runs the liveness checks on a pool of at most cfg.Workers goroutines.
-func (s *Scanner) checkAll(ctx context.Context, all []*fileState, now time.Time) {
+func (s *Scanner) checkAll(ctx context.Context, all []*fileState, now time.Time, pids bool) {
 	// Most files need no full check: decide those here, without a goroutine hand-off.
 	var work []*fileState
 	for _, fsd := range all {
 		if s.needFull(fsd, now) {
 			work = append(work, fsd)
-		} else {
-			s.check(ctx, fsd, now)
+			continue
+		}
+		s.check(ctx, fsd, now)
+		// Between full checks, a cheap test that the process still exists: a session that
+		// died without removing its file is gone within AliveEvery, not ProbeEvery.
+		if pids && fsd.live && !pidAlive(s.cfg.ProcRoot, fsd.sf.PID) {
+			fsd.live, fsd.reason = false, "pid gone"
+			fsd.haveTicks = false // the next scan verifies it in full
+			s.recheck = true
 		}
 	}
 	n := s.cfg.Workers
@@ -436,21 +534,17 @@ func (s *Scanner) checkAll(ctx context.Context, all []*fileState, now time.Time)
 	if n == 0 {
 		return
 	}
-	ch := make(chan *fileState)
+	var at atomic.Int64
+	run := func() {
+		for i := at.Add(1); int(i) <= len(work); i = at.Add(1) {
+			s.check(ctx, work[i-1], now)
+		}
+	}
 	var wg sync.WaitGroup
-	wg.Add(n)
-	for i := 0; i < n; i++ {
-		go func() {
-			defer wg.Done()
-			for fsd := range ch {
-				s.check(ctx, fsd, now)
-			}
-		}()
+	for i := 1; i < n; i++ {
+		wg.Go(run)
 	}
-	for _, fsd := range work {
-		ch <- fsd
-	}
-	close(ch)
+	run() // the one or two files of an ordinary pass start no goroutine
 	wg.Wait()
 }
 
@@ -466,8 +560,8 @@ func (s *Scanner) checkAll(ctx context.Context, all []*fileState, now time.Time)
 //  3. the messaging socket accepts a connection: connect then close at once, no bytes
 //     written.
 //
-// Between full checks the cached verdict is reused, so a vanished process, a reused pid or
-// a dead socket is noticed within ProbeEvery (5 s), or at once if the file itself changes.
+// Between full checks the cached verdict is reused, so a reused pid or a dead socket is noticed
+// within ProbeEvery, or at once if the file itself changes. checkAll looks for vanished processes.
 func (s *Scanner) check(ctx context.Context, fsd *fileState, now time.Time) {
 	if fsd.needRead {
 		fsd.sf, fsd.parseErr = readSessionFile(s.dir, fsd.name)
@@ -488,26 +582,13 @@ func (s *Scanner) check(ctx context.Context, fsd *fileState, now time.Time) {
 		return
 	}
 	// Steady state: between full verifications the cached verdict stands and no /proc or
-	// socket call is made. Each file is fully re-verified every ProbeEvery (staggered by
-	// pid, so a 1000-session machine re-checks ~200 files per 1 s poll, not all of them),
-	// and at once when its file changes. A dead process is therefore noticed within
-	// ProbeEvery (5 s), well inside PRD-10's 35 s removal bound. Measured on the dev host a
-	// /proc/<pid>/stat read costs ~40 us, so a per-poll check of 1000 sessions alone
-	// would use most of the 50 ms budget.
+	// socket call is made here. Each file is fully re-verified every ProbeEvery (staggered by
+	// pid, so a pass re-checks a twelfth of them) and at once when its file changes.
 	if !s.needFull(fsd, now) {
 		fsd.live = fsd.claudeOK && fsd.probeOK
 		if !fsd.live {
 			fsd.reason = "failed the last full check"
 			return
-		}
-		// Between full checks, a cheap test that the process still exists: a session that
-		// died without removing its file is gone within AliveEvery, not ProbeEvery.
-		if s.cfg.AliveEvery >= 0 && now.Sub(fsd.aliveAt) >= s.cfg.AliveEvery {
-			fsd.aliveAt = now
-			if !pidAlive(s.cfg.ProcRoot, sf.PID) {
-				fsd.live, fsd.reason = false, "pid gone"
-				fsd.haveTicks = false // the next scan verifies it in full
-			}
 		}
 		return
 	}
@@ -550,10 +631,6 @@ func (s *Scanner) check(ctx context.Context, fsd *fileState, now time.Time) {
 		fsd.staggered = true
 		fsd.probedAt = now.Add(-time.Duration(int64(sf.PID)%1000) * s.cfg.ProbeEvery / 1000)
 	}
-	fsd.aliveAt = now
-	if s.cfg.AliveEvery > 0 {
-		fsd.aliveAt = now.Add(-time.Duration(int64(sf.PID)%1000) * s.cfg.AliveEvery / 1000)
-	}
 	if !fsd.probeOK {
 		fsd.reason = "messaging socket refused the connection"
 		return
@@ -570,7 +647,7 @@ func (s *Scanner) needFull(fsd *fileState, now time.Time) bool {
 	if fsd.parseErr != nil || fsd.sf.MessagingSocketPath == "" {
 		return false
 	}
-	return !fsd.haveTicks || fsd.probedAt.IsZero() || s.cfg.ProbeEvery < 0 || now.Sub(fsd.probedAt) >= s.cfg.ProbeEvery
+	return !fsd.haveTicks || fsd.probedAt.IsZero() || s.cfg.ProbeEvery < 0 || now.Sub(fsd.probedAt) >= s.cfg.ProbeEvery-s.early
 }
 
 func (s *Scanner) isClaude(pid int) bool {

@@ -54,8 +54,13 @@ func procIsClaude(procRoot string, pid int) bool {
 	return looksLikeClaude(exe, argv)
 }
 
-// pidAlive tests that <procRoot>/<pid> exists: one stat, about 1 us, no file read.
+// pidAlive tests that the process exists: one kill(2) with signal 0, which sends nothing and costs a third of a stat in
+// /proc. With another procRoot (tests), that <procRoot>/<pid> exists.
 func pidAlive(procRoot string, pid int) bool {
+	if procRoot == "/proc" {
+		err := syscall.Kill(pid, 0)
+		return err == nil || err == syscall.EPERM
+	}
 	var path [96]byte
 	n := copy(path[:], procRoot)
 	path[n] = '/'

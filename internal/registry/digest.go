@@ -54,27 +54,31 @@ func buckets(ents []entity.Entity, leaf func(hashpkg.Hash, entity.Entity)) []str
 }
 
 // DigestOf is the root for the given entities (all of one machine). Order does not matter.
-func DigestOf(ents []entity.Entity) string {
+func DigestOf(ents []entity.Entity) string { return rootOf(buckets(ents, digestLeaf)) }
+
+func rootOf(buckets []string) string {
 	root := sha256.New()
-	for _, b := range buckets(ents, func(h hashpkg.Hash, e entity.Entity) {
-		var num [8]byte
-		h.Write([]byte(e.ID))
-		h.Write([]byte{0})
-		binary.BigEndian.PutUint64(num[:], uint64(e.UpdatedAt))
-		h.Write(num[:])
-		st := e.Status
-		if st == entity.StatusUnreachable {
-			st = entity.StatusIdle // a replica's own overlay: an owner never reports itself unreachable
-		}
-		h.Write([]byte(st))
-		h.Write([]byte{0})
-		h.Write([]byte(e.Alias))
-		h.Write([]byte{0})
-	}) {
+	for _, b := range buckets {
 		root.Write([]byte(b))
 		root.Write([]byte{0})
 	}
 	return hex.EncodeToString(root.Sum(nil)[:12])
+}
+
+func digestLeaf(h hashpkg.Hash, e entity.Entity) {
+	var num [8]byte
+	h.Write([]byte(e.ID))
+	h.Write([]byte{0})
+	binary.BigEndian.PutUint64(num[:], uint64(e.UpdatedAt))
+	h.Write(num[:])
+	st := e.Status
+	if st == entity.StatusUnreachable {
+		st = entity.StatusIdle // a replica's own overlay: an owner never reports itself unreachable
+	}
+	h.Write([]byte(st))
+	h.Write([]byte{0})
+	h.Write([]byte(e.Alias))
+	h.Write([]byte{0})
 }
 
 // FrameBuckets are the bucket hashes over every field of the entities of one registry frame.
@@ -88,46 +92,20 @@ func FrameBuckets(ents []entity.Entity) []string {
 
 // Digests returns the digest of every machine this registry holds entities for.
 func (r *Registry) Digests() map[string]string {
-	m := r.digests()
+	m := r.Tally()
 	out := make(map[string]string, len(m))
 	for k, v := range m {
-		out[k] = v
+		out[k] = v.Digest
 	}
 	return out
 }
 
 // DigestFor is the digest of one machine's entities as held here (the digest of nothing if none).
 func (r *Registry) DigestFor(machine string) string {
-	if d, ok := r.digests()[machine]; ok {
-		return d
+	if t, ok := r.Tally()[machine]; ok {
+		return t.Digest
 	}
 	return emptyDigest
 }
 
 var emptyDigest = DigestOf(nil)
-
-// digestCache holds every machine's digest for one snapshot. Anti-entropy asks for them every
-// round on both sides; at 10,000 entities each computation sorts and hashes them all, which
-// was most of an idle daemon's CPU (S10). Any change publishes a new snapshot, so the cache is
-// exact.
-type digestCache struct {
-	snap *Snapshot
-	m    map[string]string
-}
-
-func (r *Registry) digests() map[string]string {
-	snap := r.Snapshot()
-	if c := r.digestC.Load(); c != nil && c.snap == snap {
-		return c.m
-	}
-	by := map[string][]entity.Entity{}
-	for _, e := range snap.All() {
-		by[e.Machine] = append(by[e.Machine], *e)
-	}
-	m := make(map[string]string, len(by))
-	for k, ents := range by {
-		m[k] = DigestOf(ents)
-	}
-	r.digestC.Store(&digestCache{snap: snap, m: m})
-	return m
-}
