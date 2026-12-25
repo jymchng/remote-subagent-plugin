@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces the run of the push before it. Every push to main and dev has a group of its
+# own (the run's ID): in a shared group GitHub would also cancel a run that is still waiting for a machine.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   go:
     runs-on: ubuntu-latest
