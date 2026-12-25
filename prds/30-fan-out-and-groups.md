@@ -1,6 +1,6 @@
 # PRD-30: Fan-out spawns and session groups
 
-Status: scheduled (Wave 7). Builds on PRD-08 (broadcast), PRD-13 (placement) and PRD-24 (wait).
+Status: implemented (Wave 7), see "As built". Builds on PRD-08 (broadcast), PRD-13 (placement) and PRD-24 (wait).
 
 ## Summary
 
@@ -62,3 +62,58 @@ wait and stop.
 ## Open questions
 
 - None.
+
+## As built
+
+### Groups in a mesh with older machines
+
+- **What travels.** Registry frames are signed, and a machine checks the signature over the fields it knows, so an entity must not get a new
+  field. A group is made of ordinary entities: each machine keeps one record per group (`entity.GroupRecord`), a stopped background entity
+  whose name says that it has moved and whose `Cwd` holds what this machine says of the group, one line per session: in, or out,
+  with a stamp of the hybrid clock.
+- **What an older machine sees.** A version that knows `rsap move` takes the record for the trace of a moved session: it does not show it, and passes
+  it on with its signature. There is no `@group:x.sock` on that machine, so `SendMessage` to it fails there, and `rsap send @group:x` answers
+  `unknown_destination`. Its sessions can be members, get the group's messages, and be started by a fan-out, because each session of one is
+  an ordinary spawn. Checked with 2.14.0 and 2.15.0 as one of three machines (`GROUPS_OLD` of `tests/groups_e2e.sh`), and once by hand with
+  2.14.0 between two new machines. Older versions were not tried.
+- **Other ways.** A message kind of its own would not pass through older machines that relay. A list in the gossip, as the inventories are, is not signed.
+- **Two machines at once.** A machine writes only its own record. For each session the latest statement of all machines counts, and with equal stamps
+  "in" does. Nothing has to be agreed on, and the order in which records arrive does not matter. A group made on two machines at once is one group with the
+  members of both, and changes made while a link is down are put together when it is back. A machine that leaves the mesh for good takes its
+  statements along.
+- **A session that moved** is looked up through its trace. Its old and new address are one member, which gets a message once.
+- **R7.** A sweep drops statements that later ones have overtaken, and those about sessions unknown for `group.gc_after`. "Out" is kept until nobody says
+  "in" any more, so that a machine that was away does not bring a member back. A stopped session is still a member until its entry is gone.
+
+### Fan-out
+
+- **Refused as a whole**, in this order: the flags, the file of `--each-file` (a regular UTF-8 file of at most 256 KiB, read by the daemon of the caller, relative
+  to the caller's directory), `spawn.max_count`, the caller's rights and budgets (`admitAll`, one step for all sessions), and a place for each
+  session (`rpc.Batch`).
+- **Places.** Each session that is placed adds one to the load and the sessions of its machine and takes 256 MiB, or `--min-ram`, of its free RAM. 512 MiB must
+  be left, which the spawner's guard wants to see. An inventory now has `room`: how many sessions may still start under `session.max_running`. An older machine
+  does not send it and decides when it is asked.
+- **`session.max_running`.** `room` includes the idle sessions that PRD-26 may stop, so a batch that does not fit even then is refused before it has stopped
+  anything. One that fits follows the rule of single spawns: each session may stop the one idle longest, whoever started that, and never
+  one with `--idle-stop 0`. When somebody else takes the place meanwhile, `--machine auto` tries the next machine, and on a named one that session alone
+  fails with `machine_full`.
+- **`--spread machine`.** R1 wants at most one session per machine, the first acceptance criterion four on three machines. Built is: no machine gets a second one
+  before every other that can take one has one. Up to the number of machines that is R1.
+- **The group comes first.** The aliases are in the group before the first session starts, and each is replaced by the ID of its session. If the caller goes away or the
+  answer of another machine is lost, whatever runs is in the group by its alias. A calling session is told in a message what started. An alias that is taken
+  fails with `alias_taken` for that session, and its holder is not put in the group.
+- **Text.** Items go into the task and nowhere else, in one pass. `--each` with a task that has neither `{item}` nor `{index}` is refused.
+- **`--repo`** hands over two copies at a time.
+
+### Using a group
+
+- `wait` and `result` put the background sessions of the group in its place when they are called, with those that this machine is just starting. `result` is a wait
+  of no time. A group without background sessions is `not_found`.
+- `stop` asks as `stop --tree` does. It leaves alone the sessions people opened, and those that members have started. The MCP tool refuses a
+  group with a session that the caller did not start, unless `force`, and one that the caller is in.
+- A stopped member gets no message and is not woken. A member whose machine cannot be reached gets it later, from the spool.
+- **Seen.** A line without an ID, as `rsap send` writes it, got a new ID on the machine that delivered it, so `rsap msg` never said `seen` for a session of another
+  machine. It keeps its ID now. A machine that has no direct link to the member's still says `written`, as before.
+- **Cost for other messages.** The router compares a name with `@group:` where it does with `@all`. A message costs 85 allocations, as before (`BenchmarkPeerMessage`).
+- **Tests.** `registry/groups_test.go`, `router/group_test.go`, `rpc/batch_test.go`, `hook/fan_test.go`, `daemon/group_test.go`, `cli/group_test.go`, `mcp/tools_test.go`,
+  `tests/groups_e2e.sh`. With real Claude Code nothing was run.

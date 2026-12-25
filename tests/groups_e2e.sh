@@ -147,6 +147,7 @@ m b wait rp-1 --timeout 20s >/dev/null; await "rp-1 is idle" idle status b rp-1
 m b group add moved rp-1 rp-2 >/dev/null
 OUT=$(m b move rp-1 a) || fail "move: $OUT"
 await "the group after the move" "a b" machines_of b moved
+await "a knows it by its name" idle status a rp-1
 m a group add moved rp-1 >/dev/null; await "added again" "a b" machines_of b moved
 m b send @group:moved "after-the-move" >/dev/null 2>&1 || fail "send after the move"
 both() { echo "$(count a after-the-move) $(count b after-the-move)"; }
