@@ -1156,22 +1156,22 @@ func (r *Router) write(to entity.Entity, wire []byte) error {
 	if to.With() != "" && r.cfg.Other != nil {
 		return r.cfg.Other(r.ctx, to.ID, wire)
 	}
-	socket := to.Socket
-	var c net.Conn
-	var err error
-	if r.cfg.Dial != nil {
-		ctx, cancel := context.WithTimeout(r.ctx, r.cfg.DeliverTimeout)
-		defer cancel()
-		c, err = r.cfg.Dial(ctx, socket)
-	} else {
-		d := net.Dialer{Timeout: r.cfg.DeliverTimeout}
-		c, err = d.DialContext(r.ctx, "unix", socket)
+	if r.cfg.Dial == nil {
+		return writeSocket(to.Socket, wire, r.cfg.DeliverTimeout)
 	}
+	ctx, cancel := context.WithTimeout(r.ctx, r.cfg.DeliverTimeout)
+	defer cancel()
+	c, err := r.cfg.Dial(ctx, to.Socket)
 	if err != nil {
 		return err
 	}
-	_ = c.SetWriteDeadline(time.Now().Add(r.cfg.DeliverTimeout))
-	_, err = c.Write(wire)
+	return writeConn(c, wire, r.cfg.DeliverTimeout)
+}
+
+// writeConn writes line to c and closes it.
+func writeConn(c net.Conn, line []byte, timeout time.Duration) error {
+	_ = c.SetWriteDeadline(time.Now().Add(timeout))
+	_, err := c.Write(line)
 	if cerr := c.Close(); err == nil {
 		err = cerr
 	}

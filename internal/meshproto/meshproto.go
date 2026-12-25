@@ -58,6 +58,7 @@ const (
 	KindRegistryRelay = "registry_relay" // ClassReg, one-way: another machine's registry frame, passed on by a common neighbour
 	KindDeliver       = "deliver"        // ClassMsg,  request/reply: one message line for an entity on the receiver
 	KindDeliverBatch  = "deliver_batch"  // ClassMsg,  request/reply: messages for entities on the receiver, applied in order (P19, S6)
+	KindDeliverBin    = "deliver_bin"    // ClassMsg,  request/reply: deliver_batch in binary (deliverbin.go), for peers whose hello has FeatureDeliverBin
 	KindSpawn         = "spawn"          // ClassRPC,  request/reply
 	KindStop          = "stop"           // ClassRPC,  request/reply
 	KindInventory     = "inventory"      // ClassRPC,  request/reply
@@ -89,7 +90,13 @@ type Hello struct {
 	Build    string `json:"build"`
 	ProtoMin int    `json:"proto_min"`
 	ProtoMax int    `json:"proto_max"`
+	// Features names what the sender understands beyond ProtoMax's base (since PRD-39). A build that does
+	// not know a name ignores it.
+	Features []string `json:"features,omitempty"`
 }
+
+// FeatureDeliverBin says that the sender of the hello serves KindDeliverBin.
+const FeatureDeliverBin = "deliver_bin"
 
 // Registry carries the sender's own entities (PRD-07 P07-R1: a machine writes only its own).
 // W2 sends the full set on link up and after every change; deltas come with the mesh in W3.

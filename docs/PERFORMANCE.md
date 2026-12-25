@@ -161,6 +161,46 @@ socket dial per message to the session (about 20%: Claude Code accepts a line pe
 takes about one message a second, so a pool of open connections would rarely be reused), link I/O and JSON, and
 the two-phase dedup record (P09-R4).
 
+**Delivery cost (PRD-39, 2026-12-25).** One Codespace (`standardLinux32gb`, 4 vCPU), the fork point `b9c48f3` against the branch, six
+interleaved runs each, each started when the machine was idle, compared with `benchstat`:
+
+| | fork point | PRD-39 | change |
+|---|---|---|---|
+| S6 command: daemon CPU per message, both ends (P39-R2, target -30%) | 303.3 µs | **133.0 µs** | **-56%** (p=0.002), met |
+| S6 command: delivered msg/s at 20,000 offered | 8,226 | 15,852 | +93% (p=0.002) |
+| S6 command: p99 with the backlog | 60.8 s | 19.9 s | -67% (p=0.002) |
+| S3 at 50 msg/s: p99 (P39-R3, target -50%) | 3.71 ms | 3.58 ms | no difference (p=0.73), **missed** |
+| S3 at 50 msg/s: p50 | 1.15 ms | 1.15 ms | no difference |
+
+Raw values, in the order of the runs:
+
+- CPU per message, µs: 307.0 303.2 303.4 300.0 303.7 302.2 against 134.5 135.8 132.1 132.7 132.8 133.3
+- msg/s: 8,178 8,233 8,242 8,298 8,220 8,182 against 15,962 15,661 15,920 15,784 16,055 15,708
+- S3 p99, ms: 4.61 4.10 3.58 3.07 3.58 3.84 against 3.84 3.84 3.58 3.58 3.58 3.58
+
+```
+loadtest run -machines 5 -sessions 200 -scenarios latency -seconds 30 -latency-rate 50
+loadtest run -machines 5 -sessions 200 -scenarios chatter -seconds 30 -rate 20000
+```
+
+Every message of every run arrived. S6 (100,000 msg/s) is still missed on one box, and S3's own target (p99 under 10 ms) was already met on this
+Codespace at the fork point; the 41 ms of the table above came from an older build and another Codespace.
+
+What each step is worth, from builds that leave one out (four interleaved runs each, 8 s of load, 139.1 µs with all of them; p=0.029 for each):
+
+| Step | CPU per message without it |
+|---|---|
+| The line to a session's socket is written with four system calls instead of through `net.Dial` (Linux) | 163.2 µs |
+| One dedup record per message instead of two, and a filter in memory that answers "never seen" | 150.0 µs |
+| Pending messages are kept in memory (up to 32 MiB) instead of read back from pebble | 148.8 µs |
+| Batches in a binary form instead of JSON with base64 | 147.7 µs |
+
+The rest of the gain was not measured step by step: no index record per message in the spool, an append starts its lane's worker without a scan
+of the spool, and the dedup locks are not held during an fsync.
+
+Built, measured and dropped: **delivering before the origin's fsync is done.** It took S3's p99 from 4.86 to 2.56 ms (-47%, four runs each,
+p=0.029) and its p50 from 1.34 to 0.74 ms, with no effect on CPU. A trace then shows `link_sent` before `spooled`, which means "fsynced", and a
+session can get a message that its sender was never told was accepted. What is left of the tail is that fsync.
 
 1. **Cross-machine delivery is one message at a time per destination machine**
    (`internal/mesh/deliver.go`, `machineWorker`/`deliverOne`). Each message waits for the round

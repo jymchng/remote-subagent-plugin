@@ -265,6 +265,9 @@ func (m *Mesh) handleGuest(peer string, c *link.Conn) {
 	if offerBatch {
 		c.Handle(meshproto.KindDeliverBatch, m.handleDeliverBatch(peer))
 	}
+	if m.offersBin() {
+		c.Handle(meshproto.KindDeliverBin, m.handleDeliverBin(peer))
+	}
 	c.Handle(meshproto.KindAliasReserve, m.handleGuestAlias(peer))
 	c.Handle(KindSeen, m.handleSeen())
 }

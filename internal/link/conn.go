@@ -143,7 +143,7 @@ func newConn(nc *tls.Conn, o Options, initiator bool, testHello func(*meshproto.
 	}
 	h := meshproto.Hello{
 		Machine: o.Machine, MeshID: o.MeshID, Build: o.Build,
-		ProtoMin: meshproto.ProtoMin, ProtoMax: meshproto.ProtoMax,
+		ProtoMin: meshproto.ProtoMin, ProtoMax: meshproto.ProtoMax, Features: o.Features,
 	}
 	if testHello != nil {
 		testHello(&h)
@@ -194,7 +194,7 @@ func newConn(nc *tls.Conn, o Options, initiator bool, testHello func(*meshproto.
 		Machine: ph.Machine, MeshID: ph.MeshID, Build: ph.Build,
 		ProtoMin: ph.ProtoMin, ProtoMax: ph.ProtoMax,
 		Proto: min(ph.ProtoMax, meshproto.ProtoMax),
-		Addr:  nc.RemoteAddr().String(),
+		Addr:  nc.RemoteAddr().String(), Features: ph.Features,
 	}
 	for i := range c.queues {
 		c.queues[i] = newClassQueue(o.QueueFrames, o.QueueBytes)

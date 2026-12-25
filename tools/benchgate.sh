@@ -6,8 +6,8 @@
 # release). Needs benchstat on PATH. Leaves its files in $OUT (default $RUNNER_TEMP/bench).
 set -euo pipefail
 base="${1:?usage: benchgate.sh BASE_COMMIT}"
-PKGS="${PKGS:-./internal/link ./internal/router ./internal/registry ./internal/wire ./internal/rpc}"
-BENCH="${BENCH:-^Benchmark(FrameEncode|FrameDecode|ShardIndex|Lookup|Parse|RewriteFrom|Place50)$}"
+PKGS="${PKGS:-./internal/link ./internal/router ./internal/registry ./internal/wire ./internal/rpc ./internal/meshproto ./internal/spool}"
+BENCH="${BENCH:-^Benchmark(FrameEncode|FrameDecode|ShardIndex|Lookup|Parse|RewriteFrom|Place50|DeliverBin|WriteSocket|Pending|Delivered)$}"
 ROUNDS="${ROUNDS:-8}"
 THRESHOLD="${THRESHOLD:-10}"
 B="${OUT:-${RUNNER_TEMP:-/tmp}/bench}"
