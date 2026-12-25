@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"runtime/trace"
 	"sync"
 	"syscall"
 	"time"
@@ -32,6 +33,7 @@ func runDaemon(args []string) error {
 	claudeBin := fs.String("claude", "", "stub claude binary")
 	shape := fs.String("shape", "", "shape file (JSON), polled")
 	prof := fs.String("profiles", "", "directory for profiles written at exit")
+	traces := fs.String("trace", "", "directory for an execution trace of the idle sample (SIGUSR1 starts and ends it); without profiles")
 	discover := fs.Duration("discover", time.Second, "discovery interval")
 	maxEnt := fs.Int("max-entities", 1000000, "registry limit")
 	if err := fs.Parse(args); err != nil {
@@ -43,7 +45,9 @@ func runDaemon(args []string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sh := NewShaper(*machine, *shape)
-	go sh.Run(ctx)
+	if *prof != "" { // polling wakes the daemon: not while wake-ups are counted
+		go sh.Run(ctx)
+	}
 
 	var cpuFile *os.File
 	if *prof != "" {
@@ -81,6 +85,12 @@ func runDaemon(args []string) error {
 	}
 	go serveDebug(filepath.Join(*home, "lt-debug.sock"))
 	var mu sync.Mutex // guards cpuFile once the rotation goroutine runs
+	if *traces != "" {
+		_ = os.MkdirAll(*traces, 0o755)
+		go traceOnSignal(filepath.Join(*traces, *machine+".trace"))
+	} else if cpuFile == nil {
+		signal.Ignore(syscall.SIGUSR1)
+	}
 	if cpuFile != nil {
 		// SIGUSR1 starts the next CPU profile segment, so a scenario (idle) gets a profile of
 		// its own window: <machine>.cpu.pprof, then .cpu.idle.pprof, then .cpu.after-idle.pprof.
@@ -126,6 +136,22 @@ func runDaemon(args []string) error {
 		}
 	}
 	return nil
+}
+
+// traceOnSignal records what runs between two SIGUSR1: every goroutine that wakes, and why.
+func traceOnSignal(path string) {
+	usr := make(chan os.Signal, 1)
+	signal.Notify(usr, syscall.SIGUSR1)
+	<-usr
+	f, err := os.Create(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if trace.Start(f) == nil {
+		<-usr
+		trace.Stop()
+	}
 }
 
 // serveDebug answers every connection with one JSON line: goroutines and Go heap figures, so

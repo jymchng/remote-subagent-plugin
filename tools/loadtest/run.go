@@ -41,6 +41,10 @@ type runConfig struct {
 	SoakHours float64
 	SoakRate  float64
 	SoakEvery time.Duration
+	IdleFor   time.Duration // idle: length of the sample
+	Settle    time.Duration // idle: wait before it
+	Profiles  bool          // daemons write profiles and poll the shape file
+	Trace     bool          // idle: the first daemon also records an execution trace of the sample
 }
 
 type machine struct {
@@ -90,6 +94,10 @@ func runOrchestrator(args []string) error {
 	fs.Float64Var(&c.SoakHours, "soak-hours", 24, "soak: hours of load")
 	fs.Float64Var(&c.SoakRate, "soak-rate", 10000, "soak: offered messages/s across the mesh (10% of S6)")
 	fs.DurationVar(&c.SoakEvery, "soak-every", time.Minute, "soak: sampling interval")
+	fs.DurationVar(&c.IdleFor, "idle-for", 20*time.Second, "idle: how long the daemons are measured (at least a minute covers every periodic job)")
+	fs.DurationVar(&c.Settle, "idle-settle", 5*time.Second, "idle: how long to wait before that")
+	fs.BoolVar(&c.Profiles, "profiles", true, "write profiles, and poll the shape file; both wake the daemons, so turn this off to count wake-ups (a partition then has no effect)")
+	fs.BoolVar(&c.Trace, "trace", false, "idle: write an execution trace of each daemon's sample to <out>/profiles (go tool trace)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -356,7 +364,13 @@ func (o *orch) startDaemon(m *machine) (time.Duration, error) {
 		return 0, err
 	}
 	cmd := exec.Command(o.self, "daemon", "-machine", m.name, "-home", m.rsapHome, "-claude-home", m.cHome,
-		"-claude", o.claude, "-shape", o.shapeF, "-profiles", filepath.Join(o.cfg.Out, "profiles"))
+		"-claude", o.claude, "-shape", o.shapeF)
+	switch dir := filepath.Join(o.cfg.Out, "profiles"); {
+	case o.cfg.Trace:
+		cmd.Args = append(cmd.Args, "-trace", dir)
+	case o.cfg.Profiles:
+		cmd.Args = append(cmd.Args, "-profiles", dir)
+	}
 	cmd.Env = o.env(m)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	t0 := time.Now()
@@ -618,6 +632,24 @@ type footprint struct {
 	MeanRSSMiB float64 `json:"mean_rss_mib"`
 	MaxCPUPct  float64 `json:"max_cpu_percent"`
 	MeanCPUPct float64 `json:"mean_cpu_percent"`
+	// Switches are voluntary context switches: a thread of the daemon went to sleep and was woken again. The count is
+	// the kernel's, over all threads.
+	MaxSwitches  float64 `json:"max_switches_per_s"`
+	MeanSwitches float64 `json:"mean_switches_per_s"`
+}
+
+// switches adds up the voluntary context switches of a process's threads.
+func switches(pid int) (n int64) {
+	fs, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/status", pid))
+	for _, f := range fs {
+		b, _ := os.ReadFile(f)
+		if _, v, ok := strings.Cut(string(b), "\nvoluntary_ctxt_switches:"); ok {
+			v, _, _ = strings.Cut(v, "\n")
+			i, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			n += i
+		}
+	}
+	return n
 }
 
 // sampleDaemons measures every running daemon's RSS and CPU over d.
@@ -625,12 +657,13 @@ func (o *orch) sampleDaemons(d time.Duration) footprint {
 	type st struct {
 		cpu time.Duration
 		pid int
+		sw  int64
 	}
 	var before []st
 	for _, m := range o.ms {
 		if m.daemon != nil {
 			c, _, _ := procStat(m.daemon.Process.Pid)
-			before = append(before, st{c, m.daemon.Process.Pid})
+			before = append(before, st{c, m.daemon.Process.Pid, switches(m.daemon.Process.Pid)})
 		}
 	}
 	time.Sleep(d)
@@ -639,6 +672,9 @@ func (o *orch) sampleDaemons(d time.Duration) footprint {
 		c, rss, _ := procStat(b.pid)
 		pct := float64(c-b.cpu) / float64(d) * 100
 		mib := float64(rss) / (1 << 20)
+		sw := float64(switches(b.pid)-b.sw) / d.Seconds()
+		fp.MeanSwitches += sw / float64(len(before))
+		fp.MaxSwitches = max(fp.MaxSwitches, sw)
 		fp.MeanRSSMiB += mib / float64(len(before))
 		fp.MeanCPUPct += pct / float64(len(before))
 		if mib > fp.MaxRSSMiB {
@@ -782,9 +818,9 @@ func (o *orch) drive(hosts []*machine, rate, seconds float64, target string, dur
 
 // idle is S10: every daemon's RSS and CPU with the whole mesh's sessions registered and no load.
 func (o *orch) idle() error {
-	time.Sleep(5 * time.Second)
+	time.Sleep(o.cfg.Settle)
 	o.signalDaemons(syscall.SIGUSR1) // a CPU profile of the idle window alone
-	fp := o.sampleDaemons(20 * time.Second)
+	fp := o.sampleDaemons(o.cfg.IdleFor)
 	o.signalDaemons(syscall.SIGUSR1)
 	o.result("idle", map[string]any{"entities_per_registry": o.cfg.Machines * o.cfg.Sessions, "footprint": fp})
 	return nil
