@@ -33,6 +33,32 @@ type Follower struct {
 	id        entity.ID
 	sessionID string
 	tl        *tailer
+	seen      fileMark // the transcript when it was last read
+
+	status     string // of the session's file when it was statusAt
+	statusFile string
+	statusAt   fileMark
+}
+
+// fileMark tells whether a file has changed.
+type fileMark struct {
+	info os.FileInfo
+	at   time.Time // when it was looked at, before the file was read
+}
+
+// settled is how old a change must be before a file that looks the same is taken to be the same: some filesystems keep
+// times to two seconds, and "busy" and "idle" are equally long.
+const settled = 3 * time.Second
+
+func (m fileMark) same(now fileMark) bool {
+	return m.info != nil && now.info != nil && os.SameFile(m.info, now.info) && m.info.Size() == now.info.Size() &&
+		m.info.ModTime().Equal(now.info.ModTime()) && m.at.Sub(m.info.ModTime()) > settled
+}
+
+func markOf(path string) fileMark {
+	m := fileMark{at: time.Now()}
+	m.info, _ = os.Stat(path)
+	return m
 }
 
 // Follow returns a Follower. It is not safe for concurrent use.
@@ -58,11 +84,21 @@ func (f *Follower) Look() (a Activity, ok bool) {
 		return o.activity(e), !o.hung
 	}
 	if f.tl == nil || f.sessionID != e.SessionID {
-		f.sessionID, f.tl = e.SessionID, s.newTailer(e.SessionID)
+		f.sessionID, f.tl, f.seen = e.SessionID, s.newTailer(e.SessionID), fileMark{}
+		f.statusAt = fileMark{}
 	}
-	a.Turns = f.tl.poll().turns
-	if st, err := os.Stat(f.tl.path); err == nil {
-		a.Last = st.ModTime()
+	at := markOf(f.tl.path)
+	if !f.seen.same(at) {
+		f.tl.poll()
+		at = fileMark{at: at.at}
+		if at.info, _ = os.Stat(f.tl.path); at.info != nil && at.info.Size() != f.tl.off {
+			at.at = time.Time{} // it has grown since: read it again next time
+		}
+		f.seen = at
+	}
+	a.Turns = f.tl.st.turns
+	if at.info != nil {
+		a.Last = at.info.ModTime()
 	}
 	a.Running = e.Status != entity.StatusStopped && e.Status != entity.StatusOrphaned
 	if !a.Running {
@@ -73,7 +109,7 @@ func (f *Follower) Look() (a Activity, ok bool) {
 }
 
 func (f *Follower) rest(e entity.Entity, a Activity) bool {
-	switch status := f.s.sessionStatus(e); {
+	switch status := f.sessionStatus(e); {
 	case status == "busy" || status == "waiting":
 		return false
 	case !f.tl.open && a.Turns > 0 && a.Turns >= f.s.expected(f.id):
@@ -83,14 +119,41 @@ func (f *Follower) rest(e entity.Entity, a Activity) bool {
 	}
 }
 
+// sessionStatus does not read a file again that has not changed.
+func (f *Follower) sessionStatus(e entity.Entity) string {
+	file := f.s.sessionFile(e.PID)
+	at := markOf(file)
+	if f.statusFile == file && f.statusAt.same(at) {
+		return f.status
+	}
+	f.statusFile, f.statusAt = file, at
+	st, own := f.s.readStatus(e)
+	if !own {
+		f.statusAt = fileMark{} // it came from another file
+	}
+	f.status = st
+	return st
+}
+
+func (s *Spawner) sessionFile(pid int) string {
+	return filepath.Join(s.cfg.ClaudeHome, "sessions", strconv.Itoa(pid)+".json")
+}
+
 // sessionStatus is what the session says of itself, "" when that is not known.
 func (s *Spawner) sessionStatus(e entity.Entity) string {
+	st, _ := s.readStatus(e)
+	return st
+}
+
+// readStatus also tells whether it is from the file of the process that the registry knows.
+func (s *Spawner) readStatus(e entity.Entity) (status string, own bool) {
 	var sf sessionFile
-	b, err := os.ReadFile(filepath.Join(s.cfg.ClaudeHome, "sessions", strconv.Itoa(e.PID)+".json"))
+	b, err := os.ReadFile(s.sessionFile(e.PID))
 	if err != nil || json.Unmarshal(b, &sf) != nil || sf.SessionID != e.SessionID { // the registry has an old PID
 		sf, _ = s.findBySession(e.SessionID)
+		return sf.Status, false
 	}
-	return sf.Status
+	return sf.Status, true
 }
 
 // activity: o.mu is held.

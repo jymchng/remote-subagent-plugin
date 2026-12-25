@@ -41,7 +41,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 
 | package | role |
 |---|---|
-| `entity`, `registry` | session identity (`machine/id`, alias) and the in-memory table with Watch |
+| `entity`, `registry` | session identity (`machine/id`, alias) and the in-memory table with Watch; `Registry.Tally` has each machine's digest and session counts, so periodic work never goes through all sessions |
 | `wire` | Claude Code cross-session message lines (parse, rewrite `from`) |
 | `router`, `peers` | sharded delivery behind a paced inbox per session (`inbox.go`); one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
@@ -54,6 +54,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `daemon` | wires everything; `results.go` waits for sessions and tells the parent when one is done (PRD-24); `workspace.go` serves files and `move.go` moves sessions (PRD-25); the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
 | `daemon/policy.go`, `daemon/gc.go` | what ends a session by itself (PRD-26): the table `limits` is the one place for a new limit, `makeRoom` the one that says `machine_full`. Policies stay on the session's machine (`RSAP_HOME/policies.json`), not in the `Entity`: an older rsap rejects registry frames with fields it does not know. `gc.go` deletes directories: read the rules at its top first |
 | `config` | `RSAP_HOME/config.toml` (strict TOML subset), defaults, `RSAP_<SECTION>_<KEY>` overrides, what reloads |
+| `wheel` | the one timer behind the daemon's periodic jobs (PRD-40): `wheel.NewTicker` instead of `time.NewTicker` for a job that runs for the daemon's whole life. A job may run a little early, never late |
 | `lazyre` | package-level regular expressions compiled on first use (start-up time, P16-R11) |
 | `cli` | every `rsap` command, each with `--help` (`help.go`, golden files); `MachineName()` is `machine.name` (`RSAP_MACHINE`), else the mesh identity's name, else the hostname |
 | `workspace` | files between machines (PRD-25): Git snapshots, packs and checkouts, confined file copies (`os.Root`), chunked transfers |

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -280,4 +281,66 @@ func BenchmarkPidAlive(b *testing.B) {
 			pidAlive("/proc/", 1)
 		}
 	})
+}
+
+// A pass with nothing to do reconciles nothing, and everything that gives it something to do is seen.
+func TestUnchanged(t *testing.T) {
+	inBubble(t, nil, func(b *bubble) {
+		s, id := session(t, b.env, os.Getpid(), "bg")
+		b.write(s)
+		b.within("the session", 31*time.Second, b.has(id))
+		time.Sleep(11 * time.Second)
+		steps := func() bool {
+			b.sc.mu.Lock()
+			defer b.sc.mu.Unlock()
+			b.sc.own = b.sc.cfg.Registry.Tally()[b.sc.cfg.Machine].Digest
+			return !b.sc.unchanged(b.sc.order)
+		}
+		if steps() {
+			t.Fatal("work to do with nothing changed")
+		}
+		if err := b.reg.SetStatus(id, entity.StatusBusy); err != nil {
+			t.Fatal(err)
+		}
+		if !steps() {
+			t.Fatal("a change to our entity went unseen")
+		}
+		time.Sleep(11 * time.Second)
+		if steps() {
+			t.Fatal("not settled again")
+		}
+		b.sc.mu.Lock()
+		b.sc.order[0].live = false
+		b.sc.mu.Unlock()
+		if !steps() {
+			t.Fatal("a session that ended went unseen")
+		}
+	})
+}
+
+// Sessions that hang are asked at the same time, not one after the other.
+func TestHungSessionsAreProbedTogether(t *testing.T) {
+	e := newEnv(t)
+	const n = 24
+	var asked atomic.Int32
+	all := make(chan struct{})
+	e.sc.cfg.IsClaude = func(int) bool {
+		if asked.Add(1) == n {
+			close(all)
+		}
+		select {
+		case <-all: // everybody is here
+		case <-time.After(10 * time.Second):
+			t.Error("the checks wait for one another")
+		}
+		return true
+	}
+	work := make([]*fileState, n)
+	for i := range work {
+		work[i] = &fileState{name: strconv.Itoa(i), sf: sessionFile{PID: os.Getpid(), MessagingSocketPath: "/nonexistent"}}
+	}
+	e.sc.checkAll(context.Background(), work, time.Now(), false)
+	if asked.Load() != n {
+		t.Fatalf("%d of %d checked", asked.Load(), n)
+	}
 }

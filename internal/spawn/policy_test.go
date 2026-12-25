@@ -295,3 +295,55 @@ func TestPoliciesOnAnotherAgent(t *testing.T) {
 		t.Fatal("it came back")
 	}
 }
+
+// Files that have not changed are not read again, and every change is seen: a status of the same length, a turn, a new file.
+func TestFollowerReadsOnlyWhatChanged(t *testing.T) {
+	w := newWorld(t, map[string]string{"FAKE_STATUS": "1"})
+	r := w.spawn("one")
+	f := w.sp.Follow(r.ID)
+	w.rests(f)
+	file, _ := w.sp.findBySession(r.SessionID)
+	sess, tp := w.sp.sessionFile(file.PID), w.sp.Transcript(r.SessionID)
+	age := func() {
+		t.Helper()
+		old := time.Now().Add(-10 * time.Second)
+		for _, p := range []string{sess, tp} {
+			if err := os.Chtimes(p, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.Look()
+	}
+	age()
+	// Marks in memory that a read would overwrite show whether there was one.
+	f.status, f.tl.st.turns = "waiting", 7
+	if a, _ := f.Look(); a.AtRest || a.Turns != 7 {
+		t.Fatalf("read again without a change: %+v", a)
+	}
+	b, err := os.ReadFile(sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.status, f.tl.st.turns = "idle", 1
+	write := func(st string) {
+		if err := os.WriteFile(sess, []byte(strings.Replace(string(b), `"idle"`, `"`+st+`"`, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, st := range []string{"busy", "idle", "busy", "idle"} { // equally long, and as close together as can be
+		write(st)
+		if a, _ := f.Look(); a.AtRest != (st == "idle") {
+			t.Fatalf("%s: %+v", st, a)
+		}
+	}
+	age()
+	tf, err := os.OpenFile(tp, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = tf.WriteString(`{"type":"system","subtype":"turn_duration"}` + "\n")
+	tf.Close()
+	if a, _ := f.Look(); a.Turns != 2 {
+		t.Fatalf("a turn was missed: %+v", a)
+	}
+}

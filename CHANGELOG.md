@@ -5,6 +5,18 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added
+- `rsap status --json` has `wakeups_per_second`: how often the daemon's threads were woken (PRD-40).
+
+### Changed
+- An idle daemon uses much less CPU and wakes less often (PRD-40, `docs/PERFORMANCE.md`): its periodic jobs share one timer, discovery looks at the
+  sessions only when something is due, and digests and session counts are kept per part of the registry instead of computed again. Nothing
+  is noticed later than before.
+- Sessions with an idle stop or a turn budget cost the daemon a seventh of the CPU they did: files that have not changed are not read again.
+
+### Fixed
+- `docs/schemas/status.schema.json` did not allow `reachable`, which `rsap status --json` prints in a mesh.
+
 ## [2.15.0] - 2026-12-25
 
 ### Added

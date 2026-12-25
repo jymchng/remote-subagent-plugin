@@ -99,6 +99,9 @@ type Scanner struct {
 	early    time.Duration // how much too early this pass makes the full checks that come before the next one
 	recheck  bool          // a pid was gone: look again at the next Interval
 	own      string        // the digest of our entities before the last pass
+	dirty    bool          // a file came, went or changed since the last reconciliation
+	waiting  bool          // a session that has gone is in its grace
+	agreed   string        // the digest of our entities before the last reconciliation
 	order    []*fileState  // s.files sorted by name; nil when the set changed
 	files    map[int]*fileState
 	tracked  map[entity.ID]*trackedSession
@@ -311,9 +314,11 @@ func (s *Scanner) plan() {
 			next = t
 		}
 	}
-	for _, t := range s.tracked {
-		if !t.missing.IsZero() && t.missing.Add(s.cfg.Grace).Before(next) {
-			next = t.missing.Add(s.cfg.Grace)
+	if s.waiting {
+		for _, t := range s.tracked {
+			if !t.missing.IsZero() && t.missing.Add(s.cfg.Grace).Before(next) {
+				next = t.missing.Add(s.cfg.Grace)
+			}
 		}
 	}
 	s.next.Store(&next)
@@ -407,7 +412,7 @@ func (s *Scanner) scan(ctx context.Context, full bool, names []string) error {
 		for pid := range s.files {
 			if !seen[pid] {
 				delete(s.files, pid)
-				s.order = nil
+				s.order, s.dirty = nil, true
 			}
 		}
 	} else {
@@ -420,7 +425,7 @@ func (s *Scanner) scan(ctx context.Context, full bool, names []string) error {
 			if err != nil || info.IsDir() {
 				if fsd := s.files[pid]; fsd != nil && fsd.name == name {
 					delete(s.files, pid)
-					s.order = nil
+					s.order, s.dirty = nil, true
 				}
 				continue
 			}
@@ -443,6 +448,12 @@ func (s *Scanner) scan(ctx context.Context, full bool, names []string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+
+	if s.unchanged(work) {
+		s.plan()
+		return nil
+	}
+	s.agreed, s.dirty = s.own, false
 
 	// Phase 3 (serial): reconcile.
 	liveIDs := make(map[entity.ID]bool, len(work))
@@ -493,21 +504,40 @@ func (s *Scanner) scan(ctx context.Context, full bool, names []string) error {
 	return nil
 }
 
+// unchanged reports that there is nothing to reconcile, which is so in nearly every pass: every file has the verdict that
+// the registry was last brought in line with, and nobody has touched our entities since.
+func (s *Scanner) unchanged(work []*fileState) bool {
+	if s.dirty || s.waiting || s.recheck || s.own != s.agreed {
+		return false
+	}
+	for _, fsd := range work {
+		if fsd.live != fsd.regd || !fsd.live && fsd.parseErr == nil && fsd.reason != fsd.lastReason {
+			return false
+		}
+	}
+	return true
+}
+
 // refresh records what lstat says about <pid>.json and re-reads it when it changed.
 func (s *Scanner) refresh(pid int, name string, info fs.FileInfo) {
 	fsd := s.files[pid]
 	if fsd == nil || fsd.name != name {
 		fsd = &fileState{name: name}
 		s.files[pid] = fsd
-		s.order = nil
+		s.order, s.dirty = nil, true
 	}
 	if !fsd.mtime.Equal(info.ModTime()) || fsd.size != info.Size() || fsd.sf.SessionID == "" && fsd.parseErr == nil {
 		fsd.mtime, fsd.size = info.ModTime(), info.Size()
 		fsd.needRead = true                                                   // read and parsed by a check worker, in parallel
 		fsd.haveTicks, fsd.claudeOK, fsd.probedAt = false, false, time.Time{} // new content: re-verify
 		fsd.staggered, fsd.regd = false, false
+		s.dirty = true
 	}
 }
+
+// alone is how long the liveness checks run in one goroutine before others help. The ordinary ones take microseconds,
+// which many goroutines only make dearer; they are for sessions that hang and for the first scan of thousands.
+const alone = 20 * time.Millisecond
 
 // checkAll runs the liveness checks on a pool of at most cfg.Workers goroutines.
 func (s *Scanner) checkAll(ctx context.Context, all []*fileState, now time.Time, pids bool) {
@@ -540,12 +570,23 @@ func (s *Scanner) checkAll(ctx context.Context, all []*fileState, now time.Time,
 			s.check(ctx, work[i-1], now)
 		}
 	}
-	var wg sync.WaitGroup
-	for i := 1; i < n; i++ {
-		wg.Go(run)
+	if n == 1 {
+		run()
+		return
 	}
-	run() // the one or two files of an ordinary pass start no goroutine
-	wg.Wait()
+	var wg sync.WaitGroup
+	helped := make(chan struct{})
+	help := time.AfterFunc(alone, func() {
+		for i := 1; i < n; i++ {
+			wg.Go(run)
+		}
+		close(helped)
+	})
+	run()
+	if !help.Stop() {
+		<-helped
+		wg.Wait()
+	}
 }
 
 // check decides liveness (P10-R2), cheapest test first:
@@ -843,6 +884,7 @@ func sanitize(s string) string {
 // reap handles tracked sessions that are not live this scan (P10-R7): a bg session is
 // marked stopped and kept; any other is removed once it has been missing for Grace.
 func (s *Scanner) reap(live map[entity.ID]bool, now time.Time) {
+	s.waiting = false
 	for id, t := range s.tracked {
 		if live[id] {
 			t.missing = time.Time{}
@@ -865,9 +907,10 @@ func (s *Scanner) reap(live map[entity.ID]bool, now time.Time) {
 			continue
 		}
 		if t.missing.IsZero() {
-			t.missing = now
+			t.missing, s.waiting = now, true
 			continue
 		}
+		s.waiting = true
 		if now.Sub(t.missing) >= s.cfg.Grace {
 			if err := s.cfg.Registry.Remove(id); err != nil && !errors.Is(err, registry.ErrNotFound) {
 				s.log.Warn("discover: cannot remove", "id", id, "err", err)

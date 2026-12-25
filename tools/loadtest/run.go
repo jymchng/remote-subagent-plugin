@@ -43,7 +43,7 @@ type runConfig struct {
 	SoakEvery time.Duration
 	IdleFor   time.Duration // idle: length of the sample
 	Settle    time.Duration // idle: wait before it
-	Profiles  bool          // daemons write profiles and poll the shape file
+	Quiet     bool          // daemons write no profiles and do not poll the shape file: both wake them
 	Trace     bool          // idle: the first daemon also records an execution trace of the sample
 }
 
@@ -96,11 +96,12 @@ func runOrchestrator(args []string) error {
 	fs.DurationVar(&c.SoakEvery, "soak-every", time.Minute, "soak: sampling interval")
 	fs.DurationVar(&c.IdleFor, "idle-for", 20*time.Second, "idle: how long the daemons are measured (at least a minute covers every periodic job)")
 	fs.DurationVar(&c.Settle, "idle-settle", 5*time.Second, "idle: how long to wait before that")
-	fs.BoolVar(&c.Profiles, "profiles", true, "write profiles, and poll the shape file; both wake the daemons, so turn this off to count wake-ups (a partition then has no effect)")
+	profiles := fs.Bool("profiles", true, "write profiles, and poll the shape file; both wake the daemons, so turn this off to count wake-ups (a partition then has no effect)")
 	fs.BoolVar(&c.Trace, "trace", false, "idle: write an execution trace of each daemon's sample to <out>/profiles (go tool trace)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	c.Quiet = !*profiles
 	if c.Work == "" {
 		c.Work = filepath.Join(os.TempDir(), "rsap-loadtest")
 	}
@@ -368,7 +369,7 @@ func (o *orch) startDaemon(m *machine) (time.Duration, error) {
 	switch dir := filepath.Join(o.cfg.Out, "profiles"); {
 	case o.cfg.Trace:
 		cmd.Args = append(cmd.Args, "-trace", dir)
-	case o.cfg.Profiles:
+	case !o.cfg.Quiet:
 		cmd.Args = append(cmd.Args, "-profiles", dir)
 	}
 	cmd.Env = o.env(m)
