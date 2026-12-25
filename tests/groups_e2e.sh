@@ -58,14 +58,24 @@ print(len(set(re.findall(r"id \S+, address (uds:\S+\.sock)", t))), t.count("firs
 await "b knows the members" "r-1 r-2 r-3 r-4" members b review
 [ -n "$OLD" ] || await "c knows the members" "r-1 r-2 r-3 r-4" members c review
 
+if [ -n "$OLD" ]; then
+  say "the older machine shows nothing of the group, and has no address for it"
+  names() { m "$1" ls | awk 'NR>1 {print $2}' | sort | xargs; }
+  await "sessions listed on c" "r-1 r-2 r-3 r-4" names c
+  has "$(m c send @group:review x 2>&1 || true)" unknown_destination || fail "send on c: $(m c send @group:review x 2>&1)"
+fi
+
 say "a message to the group is seen by each member once, and not by the member that sends it"
 await "the socket of the group on b" yes sh -c "[ -S '$E/b/.rsap/peers/@group:review.sock' ] && echo yes"
 OUT=$(m a send @group:review "to-all-of-you" 2>&1) || fail "send: $OUT"
 ID=$(echo "$OUT" | awk '$1=="msg_id" {print $2}')
 seen() { m a msg "$ID" --json | python3 -c 'import json,sys
 print(sum(1 for x in json.load(sys.stdin)["messages"] if x["state"]=="seen"))'; }
-await "seen by" 4 seen
-N=0; for w in a b c; do N=$((N + $(count $w to-all-of-you))); done; [ "$N" = 4 ] || fail "it arrived $N times"
+SEES=4 # up to 2.15.0 a machine gives such a message an ID of its own, and cannot tell that it was seen
+[ -z "$OLD" ] || SEES=$((4 - $(machines_of a review | tr ' ' '\n' | grep -cx c)))
+await "seen by" "$SEES" seen
+reached() { local n=0 w; for w in a b c; do n=$((n + $(count $w "$1"))); done; echo $n; }
+await "members it arrived at" 4 reached to-all-of-you
 python3 - "$E" "$(m a resolve r-1 --json)" <<'PY' || fail "send as a member"
 import json, os, socket, sys
 e, r = sys.argv[1], json.loads(sys.argv[2])
@@ -78,9 +88,10 @@ s.sendall((json.dumps({"msgV": 1, "type": "user", "from": "uds:" + own, "message
 PY
 W1=$(m a resolve r-1 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"].split("/")[0])')
 if [ "$W1" != c ] || [ -z "$OLD" ]; then
-  arrived() { local n=0 w; for w in a b c; do n=$((n + $(count $w from-a-member))); done; echo $n; }
-  await "a member's message arrives" 3 arrived
+  await "a member's message arrives" 3 reached from-a-member
 fi
+
+[ "$(reached to-all-of-you)" = 4 ] || fail "it arrived $(reached to-all-of-you) times"
 
 say "wait and result"
 OUT=$(m b wait @group:review --all --timeout 30s) || fail "wait: $OUT"
@@ -97,7 +108,7 @@ has "$OUT" "reply to: 1: port to linux." && has "$OUT" "reply to: 2: port to {in
 [ ! -e "$E/pwned" ] || fail "an item reached a shell"
 OUT=$(m a spawn local --name os --each "linux|darwin" --wait 15 "build for {item}") || fail "--each: $OUT"
 has "$OUT" "reply to: build for darwin" && has "$OUT" "rsap wait @group:os" || fail "--each: $OUT"
-R="$E/repo"; git init -q -b main "$R"; git -C "$R" -c user.name=t -c user.email=t@localhost commit -q --allow-empty -m first
+R="$E/repo"; git init -q -b main "$R"; echo x > "$R/f"; git -C "$R" add f; git -C "$R" -c user.name=t -c user.email=t@localhost commit -q -m first
 OUT=$(m a spawn local --name wt --count 3 --worktree main --cwd "$R" --wait 15 "x") || fail "--worktree: $OUT"
 [ "$(git -C "$R" worktree list | grep -c 'rsap/wt-[123]')" = 3 ] || fail "$(git -C "$R" worktree list)"
 OUT=$(m a spawn remote --machine b --name rp --count 3 --repo "$R" --wait 15 "x") || fail "--repo: $OUT"
