@@ -77,7 +77,8 @@ export GOFLAGS="${GOFLAGS:-} -cover -covermode=atomic -coverpkg=$COVERPKG"
 # This one test times the start of rsap, which counters make slower; the CI job `go` runs it. What it runs still counts.
 FAILED= # measure to the end all the same: a run in CI should show everything that is wrong
 SKIP='^TestStartupSpeed$'
-GOCOVERDIR="$OUT/raw/procs" go test -count=1 -skip "$SKIP" "${PKGS[@]}" -args -test.gocoverdir="$OUT/raw/tests" || FAILED="Go tests"
+# go test points GOCOVERDIR at a directory that it deletes, so -exec sets it once more, behind go test's back
+go test -exec "env GOCOVERDIR=$OUT/raw/procs" -count=1 -skip "$SKIP" "${PKGS[@]}" -args -test.gocoverdir="$OUT/raw/tests" || FAILED="Go tests"
 text "$OUT/tests.txt" "$OUT/raw/tests"
 RAW=("$OUT/raw/tests")
 [ -z "$(ls "$OUT/raw/procs")" ] || RAW+=("$OUT/raw/procs")
@@ -87,6 +88,9 @@ if [ $# = 0 ]; then
     echo "== tests/$s.sh"; t0=$SECONDS
     GOCOVERDIR="$OUT/raw/scripts" bash "tests/$s.sh" >"$OUT/$s.log" 2>&1 || { cat "$OUT/$s.log"; FAILED="$FAILED tests/$s.sh"; }
     echo "   $((SECONDS - t0)) s"
+  done
+  for d in procs scripts; do
+    [ -n "$(ls "$OUT/raw/$d")" ] || { echo "coverage: no process wrote its counters into raw/$d" >&2; exit 1; }
   done
   text "$OUT/scripts.txt" "$OUT/raw/scripts"; RAW+=("$OUT/raw/scripts")
 fi
