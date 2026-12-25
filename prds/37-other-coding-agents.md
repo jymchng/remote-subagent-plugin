@@ -104,6 +104,8 @@ Other findings:
   `acceptEdits` and `auto` allow as rules, because fdx leaves these two modes to the attached terminal. fdx has one writer per session, so an open
   terminal keeps messages out. onlybash queues the permission requests of a turn that a message started where only its API shows them; RSAP reads
   that list and answers nothing.
+- Since 2.13.2: fdx answers for the mode itself when no terminal does (4.0.158), which allows `dontAsk`, and takes messages that name their sender
+  while one is attached (4.0.157). The rules stay for older versions. onlybash 0.8.174 shows the requests above in the terminal.
 - Not built, on purpose: moving (see below) and OpenCode 2, which is not what npm installs.
 
 ## Work, in order

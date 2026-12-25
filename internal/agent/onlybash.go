@@ -166,13 +166,13 @@ func (o *Onlybash) Status(ctx context.Context, s *Session) (st Status, err error
 		}
 	}
 	if len(running) > 0 && o.queued(ctx, running) {
-		st.Dialog = "permission request that onlybash does not show: press Esc in its terminal and ask again there"
+		st.Dialog = "permission request that onlybash does not show: press Esc in its terminal and ask again there (onlybash 0.8.174 and later show it)"
 	}
 	return st, err
 }
 
 // queued reports whether one of the tasks waits for an approval in onlybash's queue. A turn that a message started asks
-// there, stays RUNNING, and no terminal shows it (0.8.169); only the daemon's API lists it. Any failure means no.
+// there, stays RUNNING, and no terminal shows it (before 0.8.174); only the daemon's API lists it. Any failure means no.
 func (o *Onlybash) queued(ctx context.Context, tasks []string) bool {
 	out, err := o.run(ctx, "", nil, "status")
 	at, log := daemonURLRe.FindStringSubmatch(out), daemonLogRe.FindStringSubmatch(out)

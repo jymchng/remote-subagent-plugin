@@ -157,7 +157,50 @@ func TestFdxModesAsRules(t *testing.T) {
 			t.Errorf("%q: %s", mode, b)
 		}
 	}
-	if i, _ := Lookup("fdx"); i.CheckMode("dontAsk") == nil {
-		t.Error("dontAsk is accepted")
+}
+
+func TestFdxModeNeedsAVersion(t *testing.T) {
+	i, _ := Lookup("fdx")
+	if err := i.CheckMode("dontAsk"); err != nil {
+		t.Error(err)
+	}
+	for v, ok := range map[string]bool{"4.0.121": false, "4.0.157": false, "4.0.158": true, "4.1.0": true} {
+		if err := i.CheckModeVersion("dontAsk", v); (err == nil) != ok {
+			t.Errorf("%s: %v", v, err)
+		}
+		if err := i.CheckModeVersion("auto", v); err != nil {
+			t.Errorf("auto with %s: %v", v, err)
+		}
+	}
+}
+
+// While a terminal shows the session, a message must say who sent it: fdx takes only the terminal's word for the user's.
+func TestFdxWithATerminal(t *testing.T) {
+	bin, env := fakes(t)
+	ctx, dir := context.Background(), shortDir(t)
+	d := New("fdx", Host{Bin: filepath.Join(bin, "fdx"), Dir: dir, Env: env}, "")
+	s := &Session{Agent: "fdx", Dir: dir, Cwd: dir, Name: "x", Key: Secret()}
+	if err := d.Start(ctx, s, "SAY one"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Stop(ctx, s) }()
+	k, err := dialFdx(ctx, s.Addr, "controller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.c.Close()
+	if err := k.call("system.hello", map[string]any{"client": "terminal", "role": "controller"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Deliver(ctx, s, Message{From: "uds:/a", Name: "a", Text: "SAY two"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool {
+		ts, err := d.Turns(ctx, s)
+		return err == nil && len(ts) > 0 && ts[len(ts)-1].Done && strings.HasPrefix(ts[len(ts)-1].Text, "two")
+	})
+	var e *Error
+	if _, err := d.Deliver(ctx, s, Message{Text: "SAY three"}); !errors.As(err, &e) || e.Code != "busy" || !strings.Contains(e.Msg, "4.0.157") {
+		t.Errorf("%v", err)
 	}
 }
