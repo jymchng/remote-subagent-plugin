@@ -443,8 +443,7 @@ func TestStuck(t *testing.T) {
 	if d.stuck.quiet(mute.ID) == 0 {
 		t.Error("the other is not flagged")
 	}
-	var l []Listed
-	l = d.list().Entities
+	l := d.list().Entities
 	d.listPolicies(context.Background(), l)
 	for _, x := range l {
 		if x.Alias == "w" && x.StuckFor != "10m" {
