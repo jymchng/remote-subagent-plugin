@@ -302,10 +302,14 @@ func TestGCKeepsIgnoredFiles(t *testing.T) {
 	// The daily clean-up does not take it either.
 	r.session("gc_after = \"1s\"")
 	until(t, long, "the daily clean-up", func() bool {
+		r.d.life.mu.Lock()
+		r.d.life.lastGC = 0 // another day: the first run may come before the session has been stopped for a second
+		r.d.life.mu.Unlock()
 		r.d.life.wakeUp()
 		b, _ := os.ReadFile(filepath.Join(r.d.cfg.Home, "audit.log"))
 		return strings.Count(string(b), "kept: it has files that Git ignores") >= 2
 	})
+	r.session("gc_after = \"0\"")
 	if !exists(filepath.Join(env.Cwd, "repo", ".env")) || r.status(env.ID) == "" {
 		t.Fatal("the daily clean-up deleted ignored files")
 	}
