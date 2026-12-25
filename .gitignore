@@ -6,6 +6,7 @@
 /spool.test
 __pycache__/
 /dist/
+/coverage-out/
 /PRIVATE_RULES.md
 /REQUIREMENTS.md
 /PROGRESS.md

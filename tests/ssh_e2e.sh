@@ -11,7 +11,7 @@ say()  { echo "== $*"; }
 has()  { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
 m() { local w=$1; shift; PATH="$E/bin:$PATH" HOME=$E/$w FAKE_STATE=$E/$w/state FAKE_CLAUDE_HOME=$E/$w/.claude RSAP_HOME=$E/$w/.rsap RSAP_MACHINE=$w \
   RSAP_HOOK_ADDR=127.0.0.1:0 RSAP_SSH_BINARY=$E/bin/ssh SSH_AUTH_SOCK='' timeout 100 "$E/bin/rsap" "$@"; }
-on() { local h=$1; shift; env -i HOME="$E/$h" PATH="$E/$h/tools:/usr/bin:/bin" "$@"; } # as somebody on that machine
+on() { local h=$1; shift; env -i ${GOCOVERDIR:+GOCOVERDIR="$GOCOVERDIR"} HOME="$E/$h" PATH="$E/$h/tools:/usr/bin:/bin" "$@"; } # as somebody on that machine
 fail() {
   echo "SSH E2E FAIL: $*" >&2
   for f in "$E"/[ab]/.rsap/log/rsapd.log "$E"/box*/.rsap-guest/*/log/rsapd.* "$E"/box*/.rsap/log/rsapd.log "$E"/sshd*.log; do [ -s "$f" ] && { echo "--- $f"; tail -n 8 "$f"; }; done
@@ -46,7 +46,7 @@ for i in 1 2; do
 printf '%s\n' "\$SSH_ORIGINAL_COMMAND" >> $E/ssh/commands$i
 cd $E/$h || exit 1
 echo "Welcome to $h"
-exec env -i HOME=$E/$h PATH=/usr/bin:/bin SHELL=/bin/sh /bin/sh -c "\$SSH_ORIGINAL_COMMAND"
+exec env -i ${GOCOVERDIR:+GOCOVERDIR="$GOCOVERDIR"} HOME=$E/$h PATH=/usr/bin:/bin SHELL=/bin/sh /bin/sh -c "\$SSH_ORIGINAL_COMMAND"
 RUN
   chmod +x "$E/ssh/run$i"
   cat > "$E/ssh/sshd$i" <<CONF

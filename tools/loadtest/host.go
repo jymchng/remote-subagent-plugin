@@ -382,7 +382,24 @@ func (h *host) refreshTargets(remoteOnly bool) (int, error) {
 		ts = append(ts, target{ID: e.ID, Addr: strings.TrimPrefix(e.Address, "uds:")})
 	}
 	h.targets.Store(&ts)
+	h.dropConns()
 	return len(ts), nil
+}
+
+// dropConns closes the idle connections of the load before this one: the daemon behind them may have been restarted
+// since (churn, startup), and each would count as a send error of a load that has none.
+func (h *host) dropConns() {
+	h.pool.Range(func(_, v any) bool {
+		for p := v.(*connPool); ; {
+			select {
+			case c := <-p.c:
+				c.Close()
+				continue
+			default:
+			}
+			return true
+		}
+	})
 }
 
 // connPool keeps a few connections to one peer socket. Each line costs the daemon a spool

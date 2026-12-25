@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces the run of the push before it. Every push to main and dev has a group of its
+# own (the run's ID): in a shared group GitHub would also cancel a run that is still waiting for a machine.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   go:
     runs-on: ubuntu-latest
@@ -48,6 +54,37 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
+
+  # Statement coverage of the whole module (PRD-38), counted across packages and processes: the daemon's tests also
+  # cover the mesh code they run, and so do the real rsap processes that tests and end-to-end scripts start.
+  # COVERAGE_MIN is the gate on the total; the report names the packages with the most statements that nothing ran.
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COVERAGE_MIN: "80"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: tests and end-to-end scripts with coverage
+        run: bash tools/coverage.sh
+      - name: report
+        if: always()
+        run: cat coverage-out/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: gate self-test (a threshold one point above the total must fail)
+        run: |
+          total=$(sed -n 's/^\*\*\([0-9.]*\)%\*\* everything.*/\1/p' coverage-out/report.md)
+          above=$(awk -v t="$total" 'BEGIN { print t + 1 }')
+          if COVERAGE_MIN=$above bash tools/coverage.sh --report coverage-out >/dev/null; then
+            echo "the gate passed a total of $total% with a threshold of $above%: it is broken" >&2
+            exit 1
+          fi
+          echo "self-test OK: a threshold of $above% fails a total of $total%"
+      - name: code that nothing ran, by function
+        if: always()
+        run: go tool cover -func=coverage-out/all.txt | awk '$NF=="0.0%"'
 
   # P19-R8: correctness must not depend on parallelism. The perf-owned packages run once more
   # with one P (the full suite above runs with every core).

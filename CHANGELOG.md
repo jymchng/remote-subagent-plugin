@@ -5,6 +5,17 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added
+- CI measures test coverage over the whole module, processes that tests start included (`tools/coverage.sh`, job `coverage`), and prints it per
+  package.
+
+### Changed
+- CI runs of a pull request are cancelled when a newer push replaces them.
+
+### Fixed
+- The daemon's log file stayed closed for good after one failed rotation, for example on a full disk. It is opened again at the next line.
+- `loadtest`: connections that a restarted daemon had closed counted as send errors, and `-churn 0` crashed the churn scenario.
+
 ## [2.14.0] - 2026-12-25
 
 ### Added
