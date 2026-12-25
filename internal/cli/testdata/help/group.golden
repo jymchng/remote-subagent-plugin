@@ -1,0 +1,17 @@
+usage: rsap group ls [<group>] [--json]
+       rsap group add <group> <addr>... [--json]
+       rsap group rm <group> <addr>... [--json]
+
+Groups of sessions, on any machines: list them, put sessions in one (it is made when there
+is none) or take them out, which does not stop them. `rsap send`, `wait`, `result` and
+`stop` take @group:<name>; a session writes with SendMessage to the address that this
+command shows, uds:<RSAP_HOME>/peers/group:<name>.sock, and the message goes to every member
+but itself. The same name on two machines is one group. A group is forgotten group.gc_after
+(default 24h) after its last session is gone.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message

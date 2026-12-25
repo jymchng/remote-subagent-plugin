@@ -1,8 +1,9 @@
-usage: rsap wait <addr>... [--any] [--timeout DURATION] [--json]
+usage: rsap wait <addr>|@group:<name>... [--all | --any] [--timeout DURATION] [--json]
 
 Wait until every session given, on any machine, is done with what it is working on, or one
-of them with --any, and print the answers. Exits 0 when all are done, 1 when one failed or
-ended early, 8 when --timeout (default 10m) passed, 9 when one has stopped to ask something.
+of them with --any, and print the answers. A group stands for the background sessions that
+are in it when the command starts. Exits 0 when all are done, 1 when one failed or ended
+early, 8 when --timeout (default 10m) passed, 9 when one has stopped to ask something.
 
 exit codes:
   0  ok

@@ -79,8 +79,9 @@ func cmdFetch(args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-// sessionPath splits "<addr>:<path>". An address may hold colons only at its start (uds:, @machine:).
-var sessionPath = lazyre.New(`^((?:uds:)?[^:]+):(.*)$`)
+// sessionPath splits "<addr>:<path>". An address may hold colons only at its start (uds:) and in the
+// name of a socket (alias:builder.sock).
+var sessionPath = lazyre.New(`^((?:uds:)?(?:[^:]*/alias:)?[^:]+):(.*)$`)
 
 func splitSide(s string) (addr, path string, remote bool) {
 	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, ".") {

@@ -17,6 +17,8 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
 	"github.com/jymchng/remote-subagent-plugin/internal/hook"
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
+	"github.com/jymchng/remote-subagent-plugin/internal/peers"
+	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 	"github.com/jymchng/remote-subagent-plugin/internal/sshhost"
@@ -154,6 +156,7 @@ type adminRequest struct {
 	// stop, spool purge
 	DryRun bool `json:"dry_run"` // resolve and check only
 	Tree   bool `json:"tree"`    // stop: the session and all below it
+	Force  bool `json:"force"`   // stop, for the session CallerID: also members of a group that it did not start
 
 	// alias, spool: the subcommand; spool purge --all
 	Sub string `json:"sub"`
@@ -172,13 +175,15 @@ type adminRequest struct {
 	AgentSock string        `json:"agent_sock"` // the caller's SSH_AUTH_SOCK
 
 	// PRD-26: flags as they were typed; spawn, policy
-	Timeout  string `json:"timeout"`
-	IdleStop string `json:"idle_stop"`
-	MaxTurns string `json:"max_turns"`
-	Older    string `json:"older_than"` // gc
-	Ignored  bool   `json:"ignored"`    // gc: files that Git ignores may be lost
-	Policies bool   `json:"policies"`   // ls: with the deadlines
-	Keep     bool   `json:"keep"`       // stop: the work dir is not for gc to delete
+	Timeout  string   `json:"timeout"`
+	IdleStop string   `json:"idle_stop"`
+	MaxTurns string   `json:"max_turns"`
+	Older    string   `json:"older_than"` // gc
+	Ignored  bool     `json:"ignored"`    // gc: files that Git ignores may be lost
+	Policies bool     `json:"policies"`   // ls: with the deadlines
+	Fan      hook.Fan `json:"fan"`        // spawn: several at once (PRD-30)
+
+	Keep bool `json:"keep"` // stop: the work dir is not for gc to delete
 }
 
 // serveAdmin accepts requests from the `rsap` CLI and from `rsap hook <event>` (PRD-14
@@ -252,17 +257,9 @@ func (d *Daemon) handleAdmin(ctx context.Context, c net.Conn) {
 	case "mesh":
 		reply(c, d.meshStatus())
 	case "stop":
-		if req.Keep && !req.DryRun { // first: a clean-up may come right after the stop
-			if r := d.policyOp(ctx, req.To, &policyOrder{Keep: true}); r.Code != "" {
-				reply(c, StopReply{Code: r.Code, Error: r.Error})
-				break
-			}
-		}
-		if req.Tree {
-			reply(c, d.stopTree(ctx, req.To, req.DryRun))
-		} else {
-			reply(c, d.stop(ctx, req.To, req.DryRun))
-		}
+		reply(c, d.stopOp(ctx, req))
+	case "group":
+		reply(c, d.groupOp(req.Sub, req.To, req.Addrs))
 	case "machines":
 		reply(c, d.machines())
 	case "resolve":
@@ -465,20 +462,19 @@ func escapeBody(s string) string {
 // (PRD-03 P03-R7).
 func (d *Daemon) resolve(addr string) (string, bool) {
 	addr = strings.TrimPrefix(addr, "uds:")
-	if strings.HasPrefix(addr, "/") { // a peer socket path
-		b := strings.TrimSuffix(filepath.Base(addr), ".sock")
-		if strings.HasPrefix(b, "@") {
-			addr = b
-		} else if i := strings.LastIndex(b, "-"); i > 0 {
-			addr = b[:i] + "/" + b[i+1:]
-		}
+	if isPath(addr) {
+		addr = peers.Destination(filepath.Base(addr))
 	}
 	addr = strings.TrimPrefix(addr, "[REMOTE]")
 	addr = strings.TrimPrefix(addr, "[LOCAL]")
 	if addr == "@all" || strings.HasPrefix(addr, "@machine:") {
 		return addr, true
 	}
-	if e, ok := d.Registry.Snapshot().Follow(entity.ID(addr)); ok {
+	if g, ok := groupOf(addr); ok {
+		_, ok = d.Registry.Snapshot().Group(g)
+		return groupPrefix + g, ok
+	}
+	if e, ok := d.Registry.Snapshot().Follow(entity.ID(addr)); ok && registry.GroupName(e) == "" {
 		return string(e.ID), true
 	}
 	if e, ok := d.Registry.ByAlias(strings.TrimPrefix(addr, "@")); ok {
@@ -516,6 +512,11 @@ type SpawnReply struct {
 	Cwd          string `json:"cwd,omitempty"`       // with --worktree: the worktree
 	Branch       string `json:"branch,omitempty"`    // with --worktree: its branch
 	Copy         bool   `json:"copy,omitempty"`      // cwd is a copy of the repository given with --repo
+
+	Group        string       `json:"group,omitempty"`
+	GroupAddress string       `json:"group_address,omitempty"`
+	Item         string       `json:"item,omitempty"`
+	Sessions     []SpawnReply `json:"sessions,omitempty"` // a fan-out: one for each session, with its own code when it did not start
 }
 
 const maxAdminWait = 10 * time.Minute
@@ -601,7 +602,14 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		}
 		req.Prompt += hook.Note(firstNonEmpty(e.Alias, string(e.ID)), req.Notify != hook.NotifyOff, req.With)
 	}
-	res, err := spawnerAdapter{d}.Spawn(ctx, hook.SpawnRequest{
+	if f := req.Fan.EachFile; f != "" && !filepath.IsAbs(f) {
+		if callerCwd == "" {
+			return fail(string(spawn.CodeBadRequest), "--each-file %s is not an absolute path", f)
+		}
+		req.Fan.EachFile = filepath.Join(callerCwd, f)
+	}
+	order := hook.SpawnRequest{
+		Fan:  req.Fan,
 		With: req.With, CallerCwd: callerCwd,
 		Parent: parent, AllowSpawn: req.AllowSpawn, Notify: req.Notify, Worktree: req.Worktree, Repo: req.Repo, Untracked: req.RepoUntracked,
 		Kind: kind, Machine: machine, Alias: alias, AliasGiven: alias != "",
@@ -609,7 +617,16 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		Task: req.Prompt, Wait: wait, AgentSock: req.AgentSock, FromCLI: req.CallerID == "",
 		MinRAM: parseSize(req.MinRAM), MinDisk: parseSize(req.MinDisk), Tags: req.Tags, Exclude: req.Exclude,
 		Policy: policy,
-	})
+	}
+	var res hook.SpawnResult
+	if req.Fan.Many() {
+		var all hook.FanResult
+		if all, err = d.fanOut(ctx, order); err == nil {
+			return fanReply(all, mode)
+		}
+	} else {
+		res, err = spawnerAdapter{d}.Spawn(ctx, order)
+	}
 	if err != nil {
 		code := string(spawn.CodeOf(err))
 		var ce interface{ ErrorCode() string }
@@ -621,16 +638,7 @@ func (d *Daemon) spawnLocal(ctx context.Context, req adminRequest) SpawnReply {
 		}
 		return SpawnReply{Code: code, Error: err.Error()}
 	}
-	out := SpawnReply{
-		OK: true, Alias: res.Alias, ID: string(res.ID), Label: string(res.Label), Machine: res.Machine,
-		Model: res.Model, Agent: res.Agent, Mode: mode, Status: string(res.Status),
-		AliasAddress: "@" + res.Alias, FirstReply: res.FirstReply, Note: res.Note, Placement: res.Placement,
-		Cwd: res.Cwd, Branch: res.Branch, Copy: res.Copy, With: res.With,
-	}
-	if res.Peer != "" {
-		out.Address = "uds:" + res.Peer
-	}
-	return out
+	return spawnReply(res, mode)
 }
 
 // StopReply answers the "stop" op. Result is "stopped", "already_stopped" or, for a dry
@@ -645,7 +653,8 @@ type StopReply struct {
 	Role   string      `json:"role,omitempty"`
 	Label  string      `json:"label,omitempty"`
 	Status string      `json:"status,omitempty"`
-	Tree   []StopReply `json:"tree,omitempty"` // stop --tree: every session below, in the order they were stopped
+	Group  string      `json:"group,omitempty"`
+	Tree   []StopReply `json:"tree,omitempty"` // stop --tree and of a group: every session, in the order they were stopped
 }
 
 // stop resolves addr like `send` does and stops a background session. Foreground sessions

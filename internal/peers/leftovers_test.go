@@ -30,7 +30,7 @@ func TestLeftoversOfAKilledDaemon(t *testing.T) {
 		ln.Close()
 		return p
 	}
-	gone := []string{dead("a-0000dead.sock"), dead("@old.sock")}
+	gone := []string{dead("a-0000dead.sock"), dead("@old.sock"), dead("alias:old.sock"), dead("group:old.sock"), dead("machine:old.sock"), dead("all.sock"), dead(".tmp-1-2")}
 	for _, l := range []string{"@cat.sock", ".tmp-1-1"} {
 		p := filepath.Join(dir, l)
 		if err := os.Symlink("a-0000dead.sock", p); err != nil {
@@ -38,7 +38,7 @@ func TestLeftoversOfAKilledDaemon(t *testing.T) {
 		}
 		gone = append(gone, p)
 	}
-	kept := []string{filepath.Join(dir, "@notes.sock"), filepath.Join(dir, ".tmp-file"), filepath.Join(dir, "a-0000beef.sock")}
+	kept := []string{filepath.Join(dir, "@notes.sock"), filepath.Join(dir, "alias:notes.sock"), filepath.Join(dir, ".tmp-file"), filepath.Join(dir, "a-0000beef.sock")}
 	for _, p := range kept {
 		if err := os.WriteFile(p, []byte("mine"), 0o600); err != nil {
 			t.Fatal(err)
@@ -46,6 +46,9 @@ func TestLeftoversOfAKilledDaemon(t *testing.T) {
 	}
 	start(t, Config{Dir: dir}, registry.New("a"), &fakeHandler{})
 	for _, p := range gone {
+		if filepath.Base(p) == "all.sock" {
+			continue // the new daemon has one, and it must have replaced the dead one to start
+		}
 		if exists(p) {
 			t.Errorf("%s is left", filepath.Base(p))
 		}

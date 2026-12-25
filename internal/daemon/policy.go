@@ -726,13 +726,25 @@ func (l *life) ending(id entity.ID, why string) {
 	}
 }
 
-func (l *life) evict(ctx context.Context, from []entity.Entity, limit int) bool {
-	type idler struct {
-		id    entity.ID
-		since int64
-		turns int
+// free is how many sessions may still start here, with the idle ones that would be stopped for them; nil: any number.
+func (l *life) free() *int {
+	limit := int(l.d.wsInt("session.max_running"))
+	if limit <= 0 {
+		return nil
 	}
-	var idle []idler
+	now := l.occupied("")
+	n := max(limit-len(now)+len(l.idlers(now)), 0)
+	return &n
+}
+
+type idler struct {
+	id    entity.ID
+	since int64
+	turns int
+}
+
+// idlers are the sessions that may be stopped to make room, the one idle longest first.
+func (l *life) idlers(from []entity.Entity) (idle []idler) {
 	for _, e := range from {
 		if e.ID == "" || !running(&e) {
 			continue
@@ -754,6 +766,11 @@ func (l *life) evict(ctx context.Context, from []entity.Entity, limit int) bool 
 		}
 	}
 	slices.SortFunc(idle, func(a, b idler) int { return cmp.Or(cmp.Compare(a.since, b.since), cmp.Compare(a.id, b.id)) })
+	return idle
+}
+
+func (l *life) evict(ctx context.Context, from []entity.Entity, limit int) bool {
+	idle := l.idlers(from)
 	why := fmt.Sprintf("idle, and its machine may run %d session(s) (session.max_running)", limit)
 	for _, x := range idle {
 		l.ending(x.id, why)

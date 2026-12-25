@@ -85,6 +85,8 @@ var Defs = []Def{
 	{Section: "spawn", Key: "max_depth", Kind: Int, Default: "3", Meaning: "how deep sessions may start sessions (1: only sessions you started yourself may)", check: positive},
 	{Section: "spawn", Key: "max_tree", Kind: Int, Default: "16", Meaning: "live sessions started by spawned sessions, per tree", check: positive},
 	{Section: "spawn", Key: "max_tree_total", Kind: Int, Default: "64", Meaning: "the same over a tree's life, ended sessions included", check: positive},
+	{Section: "spawn", Key: "max_count", Kind: Int, Default: "16", Hot: true, Meaning: "sessions that one call may start (spawn --count, --each, --each-file)", check: positive},
+	{Section: "group", Key: "gc_after", Default: "24h", Hot: true, Meaning: "forget a group this long after its last session is gone from the mesh (0: never)", check: span},
 	{Section: "session", Key: "default_timeout", Default: "0", Hot: true, Meaning: "stop new sessions this long after they were started, like spawn --timeout (0: never)", check: span},
 	{Section: "session", Key: "default_idle_stop", Default: "0", Hot: true, Meaning: "stop new sessions after this long without work, like spawn --idle-stop; a message wakes them (0: never)", check: span},
 	{Section: "session", Key: "max_running", Kind: Int, Default: "0", Hot: true, Meaning: "sessions started by RSAP that may run here at once: one more stops the one idle longest, or is refused (0: no limit)", check: notNegative},

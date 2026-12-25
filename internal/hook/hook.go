@@ -59,6 +59,7 @@ type SpawnRequest struct {
 	Repo          string        // Git repository on this machine to hand to the session, absolute (PRD-25)
 	Untracked     bool          // Repo: with untracked files
 	Policy        entity.Policy // what ends the session by itself (PRD-26)
+	Fan           Fan           // several sessions at once, and their group (PRD-30); each has a policy, directory and branch of its own
 	FromCLI       bool          // typed by a person (`rsap spawn`), not called by a model
 }
 
@@ -73,6 +74,7 @@ type SpawnResult struct {
 	Agent      string
 	With       string // the coding agent, "" for Claude Code
 	Peer       string // peer socket path on the caller's machine; the reply shows "uds:"+Peer
+	AliasPeer  string // the same by its alias, "" when there is none
 	Status     entity.Status
 	FirstReply string
 	Placement  string // Remote auto: why this machine
@@ -80,6 +82,8 @@ type SpawnResult struct {
 	Branch     string // the worktree's branch, or that of the copy
 	Copy       bool   // Cwd is a copy of the caller's repository (--repo)
 	WillTell   bool   // the caller gets a message when the work is done
+	Group      string // the group it was put in, and the group's socket
+	GroupPeer  string
 	Note       string // anything else the spawner wants to tell the model (for example a late spawn)
 }
 
@@ -112,7 +116,8 @@ type MachineInfo struct {
 // PreToolUse; a nil func means "unknown".
 type Handler struct {
 	Spawner Spawner
-	Machine string // this machine's name, for default aliases
+	FanOut  func(ctx context.Context, req SpawnRequest) (FanResult, error) // starts req.Fan; an error: nothing was started
+	Machine string                                                         // this machine's name, for default aliases
 
 	// Configured reports whether the daemon has a usable configuration. When it returns
 	// false PreToolUse answers "" so Claude proceeds (P14-R4). nil means configured.
@@ -125,6 +130,7 @@ type Handler struct {
 	// socket on this machine ("" when it has none).
 	Live     func() []entity.Entity
 	PeerPath func(entity.Entity) string
+	PeersDir string // where the sockets are: SendMessage takes whole paths only, without ~
 	// Session finds the caller's entity by Claude session id (for Parent and "you are").
 	Session func(sessionID string) (entity.Entity, bool)
 
@@ -198,7 +204,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 	if h.Spawner == nil {
 		return deny(errorText(&Error{Code: CodeNotConfigured, Msg: "the RSAP daemon has no spawner"})), decError
 	}
-	if reply, ok := h.controlReply(ctx, kind, p.ToolInput.Prompt, p.Cwd); ok {
+	if reply, ok := h.controlReply(ctx, kind, p.ToolInput.Prompt, p.Cwd, self.ID); ok {
 		return reply, decDeny
 	}
 	c, err := ParseCall(kind, p.ToolInput, ParseOptions{
@@ -213,10 +219,13 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		Wait: c.Wait, MinRAM: c.MinRAM, MinDisk: c.MinDisk, Tags: c.Tags, Exclude: c.Exclude,
 		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd, AgentSock: agentSock(ctx),
 		AllowSpawn: c.AllowSpawn, Notify: c.Notify, Worktree: c.Worktree, Repo: c.Repo, Untracked: c.Untracked,
-		Policy: c.Policy,
+		Policy: c.Policy, Fan: c.Fan,
 	}
 	if c.Repo != "" && !filepath.IsAbs(c.Repo) {
 		req.Repo = filepath.Join(p.Cwd, c.Repo)
+	}
+	if f := c.Fan.EachFile; f != "" && !filepath.IsAbs(f) {
+		req.Fan.EachFile = filepath.Join(p.Cwd, f)
 	}
 	caller := ""
 	if known {
@@ -229,6 +238,16 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		}
 	}
 	req.Task += Note(caller, req.Parent != "" && c.Notify != NotifyOff, c.With)
+	if c.Fan.Many() && h.FanOut != nil {
+		res, err := h.FanOut(ctx, req)
+		if err != nil {
+			return deny(errorText(err)), decError
+		}
+		if res.Started() == 0 {
+			return deny(fanText(kind, c.With, res)), decError
+		}
+		return deny(fanText(kind, c.With, res)), decDeny
+	}
 	res, err := h.Spawner.Spawn(ctx, req)
 	if err != nil {
 		return deny(errorText(err)), decError
@@ -309,17 +328,8 @@ func noteParts(caller string, told bool) (answer, who string) {
 // errorText renders a failure. It does not start with the notice: this one is a real
 // failure, and the model should be able to tell it from a successful reply.
 func errorText(err error) string {
-	code := CodeSpawnFailed
-	if ce, ok := err.(interface{ ErrorCode() string }); ok && ce.ErrorCode() != "" {
-		code = ce.ErrorCode()
-	}
-	msg := err.Error()
-	if e, ok := err.(*Error); ok {
-		msg = e.Msg
-	} else if strings.HasPrefix(msg, code+": ") {
-		msg = msg[len(code)+2:]
-	}
-	return fmt.Sprintf("[RSAP ERROR %s] %s. No session was started.", code, strings.TrimRight(msg, ". "))
+	code, msg := ErrText(err)
+	return fmt.Sprintf("[RSAP ERROR %s] %s. No session was started.", code, msg)
 }
 
 func notice(kind Kind, with string) string {
@@ -360,11 +370,16 @@ func resultText(kind Kind, r SpawnResult) string {
 	}
 	if r.Peer != "" {
 		fmt.Fprintf(&b, "  address: uds:%s\n", r.Peer)
-		fmt.Fprintf(&b, "  also: uds:~/.rsap/peers/@%s.sock\n", r.Alias)
+		if r.AliasPeer != "" {
+			fmt.Fprintf(&b, "  also: uds:%s\n", r.AliasPeer)
+		}
 		fmt.Fprintf(&b, "Message it: SendMessage(to=\"uds:%s\", message=\"...\"). Its replies arrive as "+
 			"<cross-session-message from=\"uds:...\">; answer to that same address. It keeps running after this call.\n", r.Peer)
 	} else {
-		fmt.Fprintf(&b, "Message it: SendMessage(to=\"uds:~/.rsap/peers/@%s.sock\", message=\"...\"). It keeps running after this call.\n", r.Alias)
+		fmt.Fprintf(&b, "It keeps running after this call. The prompt /list shows its address for SendMessage as soon as this machine knows it.\n")
+	}
+	if r.Group != "" {
+		fmt.Fprintf(&b, "It is in the group %s: a message to uds:%s goes to all of its sessions.\n", r.Group, r.GroupPeer)
 	}
 	if r.Copy {
 		fmt.Fprintf(&b, "It has its own copy of your repository, with your uncommitted changes: %s, on branch %s. Nothing it does there reaches yours until you fetch it: "+

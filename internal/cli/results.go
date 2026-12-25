@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"io"
@@ -61,6 +62,13 @@ func cmdResult(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: rsap result <addr> [--turn N] [--json]")
 		return ExitUsage
 	}
+	if daemon.IsGroup(pos[0]) {
+		if *turn != 0 {
+			fmt.Fprintln(stderr, "rsap result: --turn is for one session")
+			return ExitUsage
+		}
+		return printWait("result", pos, false, true, 0, *asJSON, stdout, stderr)
+	}
 	var r daemon.ResultReply
 	if err := adminRPCTimeout(map[string]any{"op": "result", "to": pos[0], "n": *turn}, &r, 2*time.Minute); err != nil {
 		if !running() {
@@ -90,42 +98,53 @@ func cmdResult(args []string, stdout, stderr io.Writer) int {
 func cmdWait(args []string, stdout, stderr io.Writer) int {
 	fs, asJSON := newFlags("wait", stderr)
 	anyOne := fs.Bool("any", false, "return as soon as one of the sessions is done")
+	all := fs.Bool("all", false, "wait for all of them (the default)")
 	timeout := fs.Duration("timeout", 10*time.Minute, "give up after this long, such as 90s or 2h")
 	pos, err := parseInterspersed(fs, args)
-	if err != nil || len(pos) == 0 || *timeout < 0 {
-		fmt.Fprintln(stderr, "usage: rsap wait <addr>... [--any] [--timeout DURATION] [--json]")
+	if err != nil || len(pos) == 0 || *timeout < 0 || *all && *anyOne {
+		fmt.Fprintln(stderr, "usage: rsap wait <addr>|@group:<name>... [--all | --any] [--timeout DURATION] [--json]")
 		return ExitUsage
 	}
+	return printWait("wait", pos, *anyOne, false, *timeout, *asJSON, stdout, stderr)
+}
+
+// printWait is `rsap wait`, and with working and no time `rsap result` for a group: also what a session that is at work
+// answered before.
+func printWait(cmd string, pos []string, anyOne, working bool, timeout time.Duration, asJSON bool, stdout, stderr io.Writer) int {
 	var r daemon.WaitReply
-	req := map[string]any{"op": "wait", "addrs": pos, "any": *anyOne, "wait": timeout.Seconds()}
-	if err := adminRPCTimeout(req, &r, *timeout+2*time.Minute); err != nil {
+	req := map[string]any{"op": "wait", "addrs": pos, "any": anyOne, "wait": timeout.Seconds()}
+	if err := adminRPCTimeout(req, &r, timeout+2*time.Minute); err != nil {
 		if !running() {
-			return notRunning("wait", stderr)
+			return notRunning(cmd, stderr)
 		}
-		fmt.Fprintln(stderr, "rsap wait:", err)
+		fmt.Fprintf(stderr, "rsap %s: %v\n", cmd, err)
 		return ExitTimeout
 	}
-	if *asJSON {
+	if asJSON {
 		printJSON(stdout, r)
 	}
 	for i, x := range r.Results {
-		if *asJSON {
+		if asJSON {
 			break
 		}
 		if x.Code != "" {
-			fmt.Fprintf(stderr, "rsap wait: %s: [%s] %s\n", pos[i], x.Code, x.Error)
+			name := cmp.Or(x.Alias, x.Addr)
+			if name == "" && i < len(pos) { // a daemon from before groups
+				name = pos[i]
+			}
+			fmt.Fprintf(stderr, "rsap %s: %s: [%s] %s\n", cmd, name, x.Code, x.Error)
 			continue
 		}
-		if len(pos) > 1 {
+		if len(r.Results) > 1 || x.Group != "" {
 			fmt.Fprintf(stdout, "== %s: %s\n", resultName(x), stateText(x))
 		} else {
 			fmt.Fprintf(stderr, "%s: %s\n", resultName(x), stateText(x))
 		}
-		if x.Text != "" && x.State != spawn.TurnWorking {
+		if x.Text != "" && (working || x.State != spawn.TurnWorking) {
 			fmt.Fprintln(stdout, x.Text)
 		}
 	}
-	return waitExit(r.Results, *anyOne)
+	return waitExit(r.Results, anyOne)
 }
 
 // waitExit is the worst outcome of all sessions, or with --any the outcome of those that are done.

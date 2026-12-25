@@ -323,7 +323,7 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	worktree := fs.String("worktree", "", "make a Git worktree and branch for the session from this branch or commit")
 	repo := fs.String("repo", "", "give the session a copy of this Git repository of yours, uncommitted changes included")
 	untracked := fs.Bool("repo-untracked", false, "with --repo: send untracked files too")
-	policy := policyFlags(fs)
+	policy, fan := policyFlags(fs), fanFlags(fs)
 	minRAM := fs.String("min-ram", "", "auto placement: at least this much free RAM, e.g. 16g")
 	minDisk := fs.String("min-disk", "", "auto placement: at least this much free disk")
 	tag := fs.String("tag", "", "auto placement: only machines with this tag")
@@ -354,14 +354,22 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	if *exclude != "" {
 		req["exclude"] = []string{*exclude}
 	}
+	patience, err := fan(req, time.Duration(*wait*float64(time.Second))+180*time.Second)
+	if err != nil {
+		fmt.Fprintln(stderr, "rsap spawn: [bad_request]", err)
+		return ExitUsage
+	}
 	var r daemon.SpawnReply
-	if err := adminRPCTimeout(req, &r, time.Duration(*wait*float64(time.Second))+180*time.Second); err != nil {
+	if err := adminRPCTimeout(req, &r, patience); err != nil {
 		if !running() {
 			fmt.Fprintln(stderr, "rsap spawn remote: daemon not running (start it with `rsap up`)")
 			return ExitNotRunning
 		}
 		fmt.Fprintln(stderr, "rsap spawn remote:", err)
 		return ExitGeneric
+	}
+	if len(r.Sessions) > 0 {
+		return printFan(r, *asJSON, stdout, stderr)
 	}
 	if *asJSON {
 		printJSON(stdout, r)
@@ -375,6 +383,9 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		if r.Model != "" {
 			fmt.Fprintf(stdout, "  model:   %s\n", r.Model)
 		}
+		if r.Group != "" {
+			fmt.Fprintf(stdout, "  group:   %s\n", r.GroupAddress)
+		}
 		if r.Branch != "" {
 			fmt.Fprintf(stdout, "  branch:  %s\n  cwd:     %s\n", r.Branch, r.Cwd)
 		}
@@ -386,7 +397,7 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		}
 	}
 	if !r.OK {
-		if r.Code == "depth_exceeded" || r.Code == "tree_budget" {
+		if r.Code == "depth_exceeded" || r.Code == "tree_budget" || r.Code == "fan_out_limit" {
 			return ExitAuth
 		}
 		return ExitGeneric

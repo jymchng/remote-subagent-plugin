@@ -42,13 +42,13 @@ func parseInterspersed(fs *flag.FlagSet, args []string) (pos []string, err error
 // exitForCode maps a stable error code to an exit code (P16-R5).
 func exitForCode(code string) int {
 	switch code {
-	case "bad_alias", "bad_machine", "bad_request", "unknown_machine", "model_rejected", "agent_unknown":
+	case "bad_alias", "bad_machine", "bad_request", "bad_flag_value", "unknown_machine", "model_rejected", "agent_unknown":
 		return ExitUsage
 	case "spawn_timeout", "resume_failed":
 		return ExitTimeout
 	case "not_found", "unknown_session":
 		return ExitNotFound
-	case "not_trusted", "depth_exceeded", "tree_budget", "foreground_session", "not_stoppable", "forbidden_role", "bad_path":
+	case "not_trusted", "fan_out_limit", "depth_exceeded", "tree_budget", "foreground_session", "not_stoppable", "forbidden_role", "bad_path":
 		return ExitAuth
 	}
 	return ExitGeneric
@@ -96,7 +96,7 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	repo := fs.String("repo", "", "give the session a copy of this Git repository of yours, uncommitted changes included")
 	untracked := fs.Bool("repo-untracked", false, "with --repo: send untracked files too")
 	machine := fs.String("machine", "", "not allowed for local sessions")
-	policy := policyFlags(fs)
+	policy, fan := policyFlags(fs), fanFlags(fs)
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -139,8 +139,12 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": shellCaller(),
 	}
 	policy(req)
+	patience, err := fan(req, time.Duration(*wait*float64(time.Second))+120*time.Second)
+	if err != nil {
+		return fail("bad_request", err.Error(), ExitUsage)
+	}
 	var r daemon.SpawnReply
-	if err := adminRPCTimeout(req, &r, time.Duration(*wait*float64(time.Second))+120*time.Second); err != nil {
+	if err := adminRPCTimeout(req, &r, patience); err != nil {
 		if !running() {
 			msg := "daemon not running (start it with `rsap up`)"
 			if *asJSON {
@@ -151,6 +155,9 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return ExitNotRunning
 		}
 		return fail("spawn_timeout", "no reply from the daemon: "+err.Error(), ExitTimeout)
+	}
+	if len(r.Sessions) > 0 {
+		return printFan(r, *asJSON, stdout, stderr)
 	}
 	if !r.OK {
 		return fail(r.Code, r.Error, exitForCode(r.Code))
@@ -169,6 +176,9 @@ func cmdSpawn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "  address: %s\n", r.Address)
 	fmt.Fprintf(stdout, "  also:    %s\n", r.AliasAddress)
+	if r.Group != "" {
+		fmt.Fprintf(stdout, "  group:   %s\n", r.GroupAddress)
+	}
 	if r.Branch != "" {
 		fmt.Fprintf(stdout, "  branch:  %s\n  cwd:     %s\n", r.Branch, r.Cwd)
 	}
@@ -202,10 +212,10 @@ var isTerminal = func(r io.Reader) bool {
 }
 
 // cmdStop is `rsap stop <addr> [--yes]` (PRD-16 P16-R1, R10, PRD-11 P11-R8).
-// stopTree is `rsap stop --tree` (P29-R5).
+// stopTree is `rsap stop --tree` (P29-R5) and `rsap stop @group:<name>` (P30-R5).
 func stopTree(addr string, yes, asJSON bool, stdin io.Reader, stdout, stderr io.Writer) int {
 	op := func(dry bool) (r daemon.StopReply, code int) {
-		if err := adminRPCTimeout(map[string]any{"op": "stop", "to": addr, "tree": true, "dry_run": dry}, &r, 5*time.Minute); err != nil {
+		if err := adminRPCTimeout(map[string]any{"op": "stop", "to": addr, "tree": !daemon.IsGroup(addr), "dry_run": dry}, &r, 5*time.Minute); err != nil {
 			if !running() {
 				return r, notRunning("stop", stderr)
 			}
@@ -234,7 +244,11 @@ func stopTree(addr string, yes, asJSON bool, stdin io.Reader, stdout, stderr io.
 			names = append(names, s.ID+" ("+s.Alias+")")
 		}
 		what := fmt.Sprintf("stopping %d session(s): %s", len(names), strings.Join(names, ", "))
-		if code := confirm(yes, stdin, stderr, "stop --tree", what, "Stop "+strings.Join(names, ", ")+"?"); code != ExitOK {
+		cmd := "stop --tree"
+		if r.Group != "" {
+			cmd = "stop"
+		}
+		if code := confirm(yes, stdin, stderr, cmd, what, "Stop "+strings.Join(names, ", ")+"?"); code != ExitOK {
 			return code
 		}
 		if r, code = op(false); code != ExitOK {
@@ -249,7 +263,11 @@ func stopTree(addr string, yes, asJSON bool, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintf(stdout, "stopped %s (%s)\n", s.ID, s.Alias)
 	}
 	if len(r.Tree) == 0 {
-		fmt.Fprintf(stdout, "nothing runs in the tree of %s\n", r.ID)
+		if r.Group != "" {
+			fmt.Fprintf(stdout, "nothing runs in the group %s\n", r.Group)
+		} else {
+			fmt.Fprintf(stdout, "nothing runs in the tree of %s\n", r.ID)
+		}
 	}
 	return ExitOK
 }
@@ -266,12 +284,12 @@ func cmdStop(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return ExitUsage
 	}
-	if len(pos) != 1 || *keep && *tree {
-		fmt.Fprintln(stderr, "usage: rsap stop [--tree | --keep-workdir] <addr> [--yes] [--json]")
+	if len(pos) != 1 || *keep && *tree || daemon.IsGroup(pos[0]) && (*keep || *tree) {
+		fmt.Fprintln(stderr, "usage: rsap stop [--tree | --keep-workdir] <addr> | @group:<name> [--yes] [--json]")
 		return ExitUsage
 	}
 	addr := pos[0]
-	if *tree {
+	if *tree || daemon.IsGroup(addr) {
 		return stopTree(addr, *yes, *asJSON, stdin, stdout, stderr)
 	}
 	report := func(r daemon.StopReply, exit int) int {

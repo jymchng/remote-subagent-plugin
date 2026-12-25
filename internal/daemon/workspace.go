@@ -613,6 +613,12 @@ func handoffErr(err error) error {
 
 // handoff sends the repository that dir is in to machine, for the session alias (P25-R1).
 func (d *Daemon) handoff(ctx context.Context, machine, dir, alias string, untracked bool) (*handed, error) {
+	select { // a fan-out may ask for many at once (PRD-30)
+	case d.fan.repos <- struct{}{}:
+		defer func() { <-d.fan.repos }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	h, bytes, excluded, err := d.sendRepo(ctx, wsPeer{d, machine}, dir, alias, "rsap/"+alias, untracked)
 	if machine != d.cfg.Machine || err != nil {
 		d.wsAudit(ctx, audit.OpHandoff, machine, alias, bytes, excluded, err)

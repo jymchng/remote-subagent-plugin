@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -63,7 +62,16 @@ const (
 // and this is the caller's check. nested: the caller's machine says that parent was started by RSAP. done ends the
 // reservation.
 func (d *Daemon) admit(ctx context.Context, parent entity.ID, alias string, allow int, nested, own bool) (t entity.Tree, done func(bool), err error) {
-	refuse := func(code, format string, a ...any) (entity.Tree, func(bool), error) {
+	t, all, err := d.admitAll(ctx, parent, []string{alias}, allow, nested, own)
+	if err != nil {
+		return t, nil, err
+	}
+	return t, all[0], nil
+}
+
+// admitAll is admit for several sessions: all of them get their place, or none does. done has one function for each.
+func (d *Daemon) admitAll(ctx context.Context, parent entity.ID, aliases []string, allow int, nested, own bool) (t entity.Tree, done []func(bool), err error) {
+	refuse := func(code, format string, a ...any) (entity.Tree, []func(bool), error) {
 		return entity.Tree{}, nil, &codedErr{code, fmt.Sprintf(format, a...)}
 	}
 	lim := d.cfg.Tree.orDefaults()
@@ -103,7 +111,10 @@ func (d *Daemon) admit(ctx context.Context, parent entity.ID, alias string, allo
 		return refuse(hook.CodeDepth, "sessions can be at most %d levels deep on %s (spawn.max_depth), and this one would be at level %d with %d below it", lim.Depth, d.cfg.Machine, t.Depth, allow)
 	}
 	if t.Depth < 2 {
-		return t, func(bool) {}, nil
+		for range aliases {
+			done = append(done, func(bool) {})
+		}
+		return t, done, nil
 	}
 
 	s := &d.tree
@@ -142,16 +153,29 @@ func (d *Daemon) admit(ctx context.Context, parent entity.ID, alias string, allo
 			known++
 		}
 	}
+	if n := len(aliases); n > 1 && (live+n > lim.Live || max(total, known)+n > lim.Total) {
+		return refuse(codeTreeBudget, "%d more sessions are too many for this tree: %d run of at most %d (spawn.max_tree), and it has started %d of at most %d (spawn.max_tree_total)",
+			n, live, lim.Live, max(total, known), lim.Total)
+	}
 	if live >= lim.Live {
 		return refuse(codeTreeBudget, "this tree already has %d running sessions, the limit (spawn.max_tree): wait for some to finish and stop them, or do the rest here", live)
 	}
 	if n := max(total, known); n >= lim.Total {
 		return refuse(codeTreeBudget, "this tree has started %d sessions, the limit over its life (spawn.max_tree_total): do the rest here", n)
 	}
-	ps := &pendingSpawn{t.Root, alias}
-	s.pending[ps] = true
+	for _, alias := range aliases {
+		ps := &pendingSpawn{t.Root, alias}
+		s.pending[ps] = true
+		done = append(done, d.admitted(ps, parent, own))
+	}
+	return t, done, nil
+}
+
+// admitted returns the function that ends a reservation.
+func (d *Daemon) admitted(ps *pendingSpawn, parent entity.ID, own bool) func(started bool) {
+	s := &d.tree
 	var once sync.Once
-	return t, func(started bool) {
+	return func(started bool) {
 		once.Do(func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -167,7 +191,7 @@ func (d *Daemon) admit(ctx context.Context, parent entity.ID, alias string, allo
 			s.started[parent] = n
 			_ = d.Registry.Update(parent, func(e *entity.Entity) { e.Started = n })
 		})
-	}, nil
+	}
 }
 
 // admitRemote is the second check, on the machine that is to run the session.
@@ -310,40 +334,9 @@ func (d *Daemon) stopTree(ctx context.Context, addr string, dry bool) StopReply 
 	defer func() { s.mu.Lock(); delete(s.closing, top); s.mu.Unlock() }()
 
 	failed := map[string]bool{}
-	stopAll := func(list []entity.Entity) (n int) {
-		for len(list) > 0 { // one level at a time, a few sessions at once
-			depth := list[0].TreeDepth()
-			end := slices.IndexFunc(list, func(e entity.Entity) bool { return e.TreeDepth() != depth })
-			if end < 0 {
-				end = len(list)
-			}
-			res := make([]StopReply, end)
-			var wg sync.WaitGroup
-			slots := make(chan struct{}, 4)
-			for i, e := range list[:end] {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					slots <- struct{}{}
-					defer func() { <-slots }()
-					res[i] = d.stop(ctx, string(e.ID), false)
-				}()
-			}
-			wg.Wait()
-			for _, x := range res {
-				if x.Code != "" {
-					failed[x.ID] = true
-				} else {
-					delete(failed, x.ID)
-				}
-				if x.Result != "already_stopped" {
-					r.Tree = append(r.Tree, x)
-				}
-				n++
-			}
-			list = list[end:]
-		}
-		return n
+	stopAll := func(list []entity.Entity) int {
+		r.Tree = append(r.Tree, d.stopAll(ctx, list, failed)...)
+		return len(list)
 	}
 	// A session that was just starting others, here or on another machine, may have added some meanwhile: look again
 	// until a pass finds nothing.

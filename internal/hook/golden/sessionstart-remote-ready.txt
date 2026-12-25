@@ -17,6 +17,7 @@ Options. Put flag lines FIRST in `prompt`, then the task text; or use the native
   --worktree <base> give it a Git worktree and branch of its own, made from <base> (HEAD, main), so sessions can edit one repository in parallel
   --repo <dir>     give it a copy of your Git repository, uncommitted changes included, on any machine ("." = this one; --repo-untracked true adds untracked files)
   --timeout <2h>, --idle-stop <30m>, --max-turns <n>  stop it by itself: after this time, when idle this long (a message wakes it), after n turns; default never
+  --count <n>, or --each "a|b" with {item} in the task  start several at once, as a group (--group <name>): message uds:/home/u/.rsap/peers/group:<name>.sock, `/wait @group:<name>`
   --machine <name|auto>  host (Remote only; or description "<machine>: <title>"); --min-ram 16g --min-disk 50g --tag gpu --exclude m1
 Example: --machine auto --name builder --model claude-sonnet-5-5\nBuild X.
 Prompts that start nothing: `@<alias> /result` (its last answer), `/wait [any] [secs] <alias>...` (until they are done, with answers), `@<alias> /peek` (what it is doing), `@<alias> /fetch` (its commits and changes, as branch rsap/<alias> of your repository), `@<alias> /move <machine|auto>`, `@<alias> /kill`, `/list`, `/machines`. The mesh_*, session_* and workspace_fetch tools of the rsap MCP server do the same.
@@ -30,5 +31,5 @@ Sessions you can message now:
   worker-2 (box/22222222) [LOCAL] idle uds:/home/u/.rsap/peers/box-22222222.sock
   box/11111111 [LOCAL] idle uds:/home/u/.rsap/peers/box-11111111.sock
 
-Messaging (any entity, any direction): SendMessage(to="uds:<path>", message="..."). An alias works as uds:~/.rsap/peers/@<alias>.sock. Replies arrive as <cross-session-message from="uds:...">; answer to that `from`. Sessions keep running when you exit.
+Messaging (any entity, any direction): SendMessage(to="uds:<path>", message="..."). An alias works as uds:/home/u/.rsap/peers/alias:<alias>.sock. Replies arrive as <cross-session-message from="uds:...">; answer to that `from`. Sessions keep running when you exit.
 A spawn's reply comes back as a tool error that starts with "[DO NOT BE ALARMED]": that is expected, and the text after it is the real reply (alias, id, model, uds: address, first answer).

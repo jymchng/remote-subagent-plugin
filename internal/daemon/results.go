@@ -26,18 +26,23 @@ type ResultReply struct {
 	OpError
 	ID    string `json:"id,omitempty"`
 	Alias string `json:"alias,omitempty"`
+	Addr  string `json:"addr,omitempty"`  // wait: what was asked for
+	Group string `json:"group,omitempty"` // wait: it is a member of this group
 	spawn.TurnResult
 }
 
 // Finished reports whether there is nothing more to wait for.
 func (r ResultReply) Finished() bool { return r.Code != "" || r.State != spawn.TurnWorking }
 
-// WaitReply answers "wait": one entry per session, in the order asked.
+// WaitReply answers "wait": one entry per session, in the order asked, a group's in the order of their aliases.
 type WaitReply struct {
 	Results []ResultReply `json:"results"`
 }
 
 func (d *Daemon) resultOp(ctx context.Context, addr string, turn, after int, wait time.Duration) ResultReply {
+	if g, ok := groupOf(addr); ok {
+		return ResultReply{OpError: opErr("bad_request", "a group has a result for each session: use `rsap wait @group:%s` or `rsap result @group:%s`", g, g)}
+	}
 	dest, ok := d.resolve(addr)
 	var e *entity.Entity
 	if ok {
@@ -115,15 +120,21 @@ func sleep(ctx context.Context, t time.Duration) error {
 
 // waitOp waits until every session (or, with anyOne, one of them) has finished, for at most wait.
 func (d *Daemon) waitOp(ctx context.Context, addrs []string, anyOne bool, wait time.Duration) WaitReply {
-	out := WaitReply{Results: make([]ResultReply, len(addrs))}
+	list := d.expand(addrs)
+	out := WaitReply{Results: make([]ResultReply, len(list))}
 	wctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
-	for i, a := range addrs {
+	for i, a := range list {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out.Results[i] = d.resultOp(wctx, a, 0, 0, wait)
+			if a.group == "" {
+				out.Results[i] = d.resultOp(wctx, a.addr, 0, 0, wait)
+			} else {
+				out.Results[i] = d.memberResult(wctx, a, wait)
+			}
+			out.Results[i].Addr, out.Results[i].Group = a.addr, a.group
 			if anyOne && out.Results[i].Finished() && out.Results[i].Code == "" {
 				cancel()
 			}
@@ -134,7 +145,7 @@ func (d *Daemon) waitOp(ctx context.Context, addrs []string, anyOne bool, wait t
 }
 
 func resultLine(r ResultReply) string {
-	name := firstNonEmpty(r.Alias, r.ID)
+	name := firstNonEmpty(r.Alias, r.ID, r.Addr)
 	if r.Code != "" {
 		return fmt.Sprintf("%s: [%s] %s", name, r.Code, r.Error)
 	}
@@ -168,6 +179,9 @@ func stateText(s string) string {
 }
 
 func (c controlAdapter) Result(ctx context.Context, addr string) string {
+	if _, ok := groupOf(addr); ok {
+		return c.Wait(ctx, []string{addr}, false, 0)
+	}
 	return resultLine(c.d.resultOp(ctx, addr, 0, 0, 0))
 }
 

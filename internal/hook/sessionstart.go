@@ -107,6 +107,7 @@ func (h *Handler) SessionStartContext(p Payload) string {
 	b.WriteString("  --worktree <base> give it a Git worktree and branch of its own, made from <base> (HEAD, main), so sessions can edit one repository in parallel\n")
 	b.WriteString("  --repo <dir>     give it a copy of your Git repository, uncommitted changes included, on any machine (\".\" = this one; --repo-untracked true adds untracked files)\n")
 	b.WriteString("  --timeout <2h>, --idle-stop <30m>, --max-turns <n>  stop it by itself: after this time, when idle this long (a message wakes it), after n turns; default never\n")
+	b.WriteString("  --count <n>, or --each \"a|b\" with {item} in the task  start several at once, as a group (--group <name>): message uds:" + h.PeersDir + "/group:<name>.sock, `/wait @group:<name>`\n")
 	if h.RemoteEnabled {
 		b.WriteString("  --machine <name|auto>  host (Remote only; or description \"<machine>: <title>\"); --min-ram 16g --min-disk 50g --tag gpu --exclude m1\n")
 		b.WriteString("Example: --machine auto --name builder --model claude-sonnet-5-5\\nBuild X.\n")
@@ -125,7 +126,7 @@ func (h *Handler) SessionStartContext(p Payload) string {
 			b.WriteString("\nMachines (free/total):\n")
 			for i, m := range ms {
 				if i == 8 {
-					fmt.Fprintf(&b, "  ... and %d more (send any message to @rsap)\n", len(ms)-i)
+					fmt.Fprintf(&b, "  ... and %d more (send any message to uds:%s/rsap.sock)\n", len(ms)-i, h.PeersDir)
 					break
 				}
 				if m.SSH == "cold" {
@@ -151,7 +152,7 @@ func (h *Handler) SessionStartContext(p Payload) string {
 	b.WriteString(h.liveLines(p))
 
 	b.WriteString("\nMessaging (any entity, any direction): SendMessage(to=\"uds:<path>\", message=\"...\"). " +
-		"An alias works as uds:~/.rsap/peers/@<alias>.sock. Replies arrive as <cross-session-message from=\"uds:...\">; answer to that `from`. " +
+		"An alias works as uds:" + h.PeersDir + "/alias:<alias>.sock. Replies arrive as <cross-session-message from=\"uds:...\">; answer to that `from`. " +
 		"Sessions keep running when you exit.\n")
 	b.WriteString("A spawn's reply comes back as a tool error that starts with \"[DO NOT BE ALARMED]\": that is expected, and the text after it is the real reply " +
 		"(alias, id, model, uds: address, first answer).\n")
@@ -237,7 +238,7 @@ func (h *Handler) liveLines(p Payload) string {
 	})
 	for i, e := range list {
 		if i == maxListed {
-			fmt.Fprintf(&out, "  ... and %d more (send any message to @rsap)\n", len(list)-i)
+			fmt.Fprintf(&out, "  ... and %d more (the prompt /list shows them)\n", len(list)-i)
 			break
 		}
 		fmt.Fprintf(&out, "  %s", ident(e))

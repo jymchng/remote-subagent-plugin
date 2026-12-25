@@ -41,7 +41,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 
 | package | role |
 |---|---|
-| `entity`, `registry` | session identity (`machine/id`, alias) and the in-memory table with Watch |
+| `entity`, `registry` | session identity (`machine/id`, alias) and the in-memory table with Watch; `registry/groups.go`: groups (PRD-30), one record per machine and group that older versions take for the trace of a moved session |
 | `wire` | Claude Code cross-session message lines (parse, rewrite `from`) |
 | `router`, `peers` | sharded delivery behind a paced inbox per session (`inbox.go`); one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
@@ -202,6 +202,9 @@ Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-ma
 - A turn has finished when the transcript (`~/.claude/projects/*/<uuid>.jsonl`) contains one more
   `{"type":"system","subtype":"turn_duration"}` record.
 - A message from another session is a `user` record with `"isMeta":true` and `"origin":{"kind":"peer"}` (2.1.356). It starts a turn.
+  One that arrives in the middle of a turn is a record with `attachment.type` = `"queued_command"` instead (2.1.358); do not count its `queue-operation` lines.
+- `SendMessage` refuses a `to` with an `@` anywhere, does not expand `~`, and refuses a socket that is a symlink; a hard link is taken (2.1.358). Every
+  address RSAP prints for a session must pass this: `peers.AliasSocket`, `GroupSocket`, `SocketFor` (`daemon/address_test.go`).
 - A session that stopped in the middle of a turn to ask its user something (a permission) has `"status":"waiting"` and `"waitingFor"` in
   `~/.claude/sessions/<pid>.json`. One that ended its turn with a question is `"state":"blocked"` in `claude agents`.
 - `claude agents --json` takes seconds on a busy machine: cache it briefly and share one call between threads.
@@ -223,11 +226,12 @@ Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-ma
   hostnames, home paths or keys in tracked files).
 - Live runs with real Claude Code: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`,
   `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`, `tests/w7_pacing_e2e.sh` (a burst to one session),
-  `tests/w10_workspace_e2e.sh` (hand-off, fetch, move, MCP), `tests/w11_lifecycle_e2e.sh` (idle stop, wake, time limit).
+  `tests/w10_workspace_e2e.sh` (hand-off, fetch, move, MCP), `tests/w11_lifecycle_e2e.sh` (idle stop, wake, time limit), `tests/w12_groups_e2e.sh` (groups).
   Where and with what to run them is in `PRIVATE_RULES.md`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
 - `tests/w8_reach_e2e.sh`: outbound-only machines, a join through a member, links over a real `sshd` (needs `sshd`).
 - `tests/nested_e2e.sh`: sessions that start sessions, on two daemons with a fake claude: rights, budgets, `stop --tree`.
+- `tests/groups_e2e.sh`: fan-out spawns and groups, on three daemons with a fake claude; `GROUPS_OLD=<older rsap>` runs one of them with that version.
 - `tests/results_e2e.sh`: results, waiting, notices to the parent and worktrees, on two daemons with a fake claude;
   `tests/w9_results_e2e.sh` is the same with real Claude Code.
 - `tests/lifecycle_e2e.sh`: time limits, idle stops, turn budgets, `session.max_running` and `rsap gc`, on two daemons with a fake claude.

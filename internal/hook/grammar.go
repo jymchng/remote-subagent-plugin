@@ -27,7 +27,7 @@ import (
 // Claude Code keeps a native Agent field, that field is used as the fallback (R7a).
 
 // Flags is the list of valid flags, in the order the error and the context show them.
-var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude", "allow-spawn", "notify", "worktree", "repo", "repo-untracked", "timeout", "idle-stop", "max-turns"}
+var Flags = []string{"machine", "name", "model", "mode", "agent", "cwd", "wait", "min-ram", "min-disk", "tag", "exclude", "allow-spawn", "notify", "worktree", "repo", "repo-untracked", "timeout", "idle-stop", "max-turns", "count", "each", "each-file", "group", "spread"}
 
 // When the session that started another one is told what became of the work (PRD-24).
 const (
@@ -96,6 +96,7 @@ type Call struct {
 	Repo       string // the Git repository of the caller to give the session a copy of; "" = none
 	Untracked  bool   // with its untracked files
 	Policy     entity.Policy
+	Fan        Fan // several sessions at once, and their group (PRD-30)
 }
 
 // ParseOptions carries what the parser needs from outside.
@@ -352,6 +353,12 @@ func ParseCall(kind Kind, in ToolInput, o ParseOptions) (Call, error) {
 
 	if c.Task == "" {
 		return Call{}, errf(CodeEmptyTask, "the prompt has no task text: put flags first, then a line saying what the session should do")
+	}
+	if c.Fan, err = ParseFan(flags); err == nil {
+		err = c.Fan.Check(kind, c.Machine, c.Task)
+	}
+	if err != nil {
+		return Call{}, err
 	}
 	return c, nil
 }

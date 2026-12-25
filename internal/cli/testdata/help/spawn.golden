@@ -1,5 +1,5 @@
-usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--with AGENT] [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off] [--worktree BASE | --repo DIR [--repo-untracked]] [--timeout D] [--idle-stop D] [--max-turns N] [--json] "<prompt>"|-
-       rsap spawn remote --machine NAME|auto|ssh:NAME|ssh://[USER@]HOST[:PORT] [--min-ram N] [--min-disk N] [--tag T] [--exclude M] [same flags] "<prompt>"
+usage: rsap spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--with AGENT] [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off] [--worktree BASE | --repo DIR [--repo-untracked]] [--timeout D] [--idle-stop D] [--max-turns N] [--count N | --each "A|B|C" | --each-file FILE] [--group NAME] [--json] "<prompt>"|-
+       rsap spawn remote --machine NAME|auto|ssh:NAME|ssh://[USER@]HOST[:PORT] [--min-ram N] [--min-disk N] [--tag T] [--exclude M] [--spread machine] [same flags] "<prompt>"
 
 Start a [LOCAL] background session on this machine, or a [REMOTE] one on a machine of the
 mesh (auto: the one with the most free resources that matches; ssh: a registered SSH host,
@@ -19,7 +19,16 @@ after its start, whatever it does; --idle-stop D stops it when it has had no wor
 a message wakes it again; --max-turns N stops it after N turns, and it takes no more
 messages. D is a time such as 90s, 30m, 2h or 7d, and 0 means never. Without them
 session.default_timeout and session.default_idle_stop decide, which are off; see `rsap
-policy`. A prompt of - is read from standard input.
+policy`. --count N starts N sessions with the same prompt, named ALIAS-1 to ALIAS-N; --each
+starts one per item and --each-file one per line of a file, with {item} and {index} (from 1)
+in the prompt replaced. Every session has its own time limits, directory and branch. They
+are placed together before the first one starts, and the call is refused when there is no
+room for all, when it asks for more than spawn.max_count, or when a session may not start
+that many; after that each one stands alone, and one that fails is listed and does not undo
+the others. --spread machine gives no machine a second session before every other that can
+take one has one. The sessions of such a call are a group, named ALIAS or --group NAME,
+which can also be used for a single session; see `rsap group`. A prompt of - is read from
+standard input.
 
 exit codes:
   0  ok

@@ -1,8 +1,8 @@
 // Package router is the W1 subset of PRD-08, the message router.
 //
 // A SendMessage written to a peer socket arrives here as one NDJSON line plus the
-// name derived from the socket it was written to (an entity ID, "@alias", "@all" or
-// "@machine:<name>"). The router resolves the destination in the registry, works out who
+// name derived from the socket it was written to (an entity ID, "@alias", "@all",
+// "@machine:<name>" or "@group:<name>"). The router resolves the destination in the registry, works out who
 // the sender is, rewrites from/from-name so a reply goes back through this machine's
 // peer socket for the sender, and delivers by dialing the destination session's own
 // messaging socket (write line + '\n', close).
@@ -38,9 +38,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,6 +102,7 @@ type Envelope struct {
 	Local   entity.ID
 	Hops    int    // router hops already crossed
 	TraceID string // rsap_trace_id; generated when empty
+	MsgID   string // the ID the message has on the machine it comes from, for a line that carries none
 	// Sender, when set, names the sending entity directly (a line that came from another
 	// machine: the mesh has already checked that the link's machine owns it). The router then
 	// looks the sender up by ID and does not guess it from the line's `from` path, which is a
@@ -448,7 +451,9 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 		r.reject(done, base, Malformed, err.Error())
 		return
 	}
-	base.MsgID = sc.MsgID()
+	if base.MsgID = sc.MsgID(); base.MsgID == "" {
+		base.MsgID = env.MsgID
+	}
 	if base.MsgID == "" {
 		// P08-R12: the line is not edited to add one (its bytes stay Claude's); the id is
 		// for the result and for W2 dedup only.
@@ -575,9 +580,12 @@ func (r *Router) submit(ctx context.Context, dest string, line []byte, env Envel
 	r.st.broadcasts.Add(1)
 	col := &collector{r: r, base: base, left: len(targets), total: len(targets), done: done}
 	child := col.child
-	if env.Sender == "" && !env.Control && env.As == "" && r.cfg.Observe != nil {
-		kept := append([]byte(nil), line...)
+	kept, observed := append([]byte(nil), line...), !env.Control && env.As == ""
+	if env.Sender == "" && observed && r.cfg.Observe != nil {
 		child = func(res Result) { r.cfg.Observe(sender, kept, res); col.child(res) }
+	}
+	if r.cfg.Remote != nil && r.cfg.Waker != nil && env.Sender == "" {
+		child = r.follow(sender, kept, observed, child)
 	}
 	for _, e := range targets {
 		if !r.rl.take(sender.ID, 1) { // one token per recipient
@@ -750,6 +758,12 @@ func (r *Router) resolve(dest string, sender entity.Entity) (ts []entity.Entity,
 			return nil, true, UnknownDestination, "no live recipients for " + d
 		}
 		return ts, true, "", ""
+	case strings.HasPrefix(d, "@group:"):
+		ts, detail = groupTargets(snap, strings.TrimPrefix(d, "@group:"), sender.ID)
+		if len(ts) == 0 {
+			return nil, true, UnknownDestination, detail
+		}
+		return ts, true, "", ""
 	case d == "@rsap":
 		return nil, false, UnknownDestination, "control entity is not in W1"
 	}
@@ -761,10 +775,29 @@ func (r *Router) resolve(dest string, sender entity.Entity) (ts []entity.Entity,
 	} else {
 		e, ok = snap.ByAlias(d)
 	}
+	if ok {
+		_, group := e.GroupBody() // a record of the registry, not a session
+		ok = !group
+	}
 	if !ok {
 		return nil, false, UnknownDestination, "no entity " + dest
 	}
 	return []entity.Entity{*e}, false, "", ""
+}
+
+// groupTargets are the members of a group that a message goes to (P30-R4): all but the sender and those that are stopped.
+// One whose machine cannot be reached now counts as live: the message waits for it, as one sent to it alone would.
+func groupTargets(snap *registry.Snapshot, name string, sender entity.ID) (ts []entity.Entity, none string) {
+	g, ok := snap.Group(name)
+	if !ok {
+		return nil, "no group " + name
+	}
+	for _, e := range g.Members {
+		if e.ID != sender && (live(e.Status) || e.Status == entity.StatusUnreachable || e.MovedTo() != "") {
+			ts = append(ts, *e)
+		}
+	}
+	return ts, "no live members in the group " + name
 }
 
 func live(s entity.Status) bool {
@@ -1000,7 +1033,7 @@ func (c *collector) child(res Result) {
 		c.counts = map[Code]int{}
 	}
 	c.counts[res.Result]++
-	if res.Result != Delivered {
+	if res.Result != Delivered && res.Result != Queued {
 		if c.failed == nil {
 			c.failed = map[string]Code{}
 		}
@@ -1019,12 +1052,22 @@ func (c *collector) child(res Result) {
 	switch {
 	case c.counts[Delivered] == c.total:
 		out.Result = Delivered
+	case c.counts[Delivered]+c.counts[Queued] == c.total: // all of them get it, some later
+		out.Result = Queued
 	case len(c.counts) == 1:
 		for k := range c.counts {
 			out.Result = k
 		}
 	default:
 		out.Result = Partial
+	}
+	if len(c.failed) > 0 {
+		var why []string
+		for id, code := range c.failed {
+			why = append(why, id+" ("+string(code)+")")
+		}
+		slices.Sort(why)
+		out.Detail = fmt.Sprintf("not sent to %d of %d: %s", c.total-c.counts[Delivered]-c.counts[Queued], c.total, strings.Join(why, ", "))
 	}
 	c.done(out)
 }

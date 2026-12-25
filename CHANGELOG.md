@@ -5,6 +5,28 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added
+- One call can start several sessions (PRD-30), from the Agent tool, `rsap spawn` and the MCP server: `--count 4` with the same task, or `--each "linux|darwin"` and
+  `--each-file <file>` with one per item, where `{item}` and `{index}` in the task are replaced. One reply lists them all. The whole call is checked against the caller's
+  rights and budgets and the room on the machines before the first session starts. `--spread machine` puts them on as many machines as it can.
+- Groups of sessions: `--group <name>`, or the name of the call that started them. `@group:<name>` takes messages for all of them, and works with
+  `rsap send`, `wait`, `result` and `stop`, with `/result`, `/kill` and `/wait`, and in the MCP tools. `rsap group ls|add|rm` shows and changes groups. A mesh with older machines keeps
+  working; a session on one of those can be in a group but cannot write to it.
+  A session can stop only a group whose members it started; `rsap stop @group:<name>` asks and stops all.
+- Settings `spawn.max_count` (16) and `group.gc_after` (24h). `rsap wait --all` is the default, spelled out.
+
+### Changed
+- A broadcast (`@all`, `@machine:<name>`) whose messages were all queued says `queued` and no longer `partial`, and one that reached only some says which it missed and why.
+
+### Fixed
+- `SendMessage` to an alias, to `@all` or to `@machine:<name>` never worked from a Claude Code session, although RSAP recommended the first: Claude Code refuses an
+  address with an `@`, one that begins with `~`, and a symlink. These sockets now have names that it takes, `alias:<alias>.sock`, `all.sock` and `machine:<name>.sock`, as
+  groups have with `group:<name>.sock`. Every address that RSAP prints is one of these, with its whole path. The names with `@` stay for scripts.
+- An answer to a notice from RSAP itself could not be sent, for the same reason.
+- `rsap msg` never said `seen` for a message from `rsap send`, or any other without an ID of its own, to a session of another machine. The other machine had given it a new ID.
+- `rsap spawn local`, and `--machine auto` when it chose this machine, failed with `not_trusted` in a shell without `--cwd`, unless `~/.rsap/work` had been
+  trusted by hand. Such a session now gets a trusted directory of its own, `~/.rsap/work/<alias>`, as sessions of other machines do.
+
 ## [2.15.0] - 2026-12-25
 
 ### Added

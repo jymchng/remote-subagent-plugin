@@ -27,11 +27,15 @@ import (
 // line is only valid until Handle returns: it may point into the connection's read buffer,
 // so a handler that keeps it must copy it.
 //
-// dest is "m1/aaaaaaaa" for an entity socket, "@all" or "@machine:<name>" for a
+// dest is "m1/aaaaaaaa" for an entity socket, "@all", "@machine:<name>" or "@group:<name>" for a
 // well-known fan-out socket and "@rsap" for the control socket. Alias symlinks lead to
 // the entity socket, so a line sent through "@builder.sock" arrives with the entity's ID
 // as dest: the kernel resolves the alias, which is the point of using symlinks. The
 // "@<alias>" form is accepted by routers (P03-R7) but is never produced here.
+//
+// Claude Code's SendMessage refuses an address with an "@" and one whose file is a symlink (2.1.358). For sessions every
+// such name therefore has a second one: rsap.sock, all.sock, machine:<name>.sock, group:<name>.sock and
+// alias:<alias>.sock, hard links to the socket. No entity's file name has a colon or lacks the ID at its end.
 type Handler interface {
 	Handle(ctx context.Context, dest string, line []byte) []byte
 }
@@ -92,7 +96,8 @@ type Peers struct {
 
 	mu      sync.Mutex // guards socks, links, started, closed
 	socks   map[string]*sock
-	links   map[string]string // alias file name -> target file name
+	links   map[string]string // file name -> target file name: symlinks (@...), and hard links for SendMessage
+	noHard  bool              // the directory takes no hard links to sockets: such a name gets a listener. Set by Start
 	started bool
 	closed  bool
 
@@ -138,6 +143,7 @@ func New(cfg Config, reg *registry.Registry, h Handler) *Peers {
 
 var (
 	entFileRe     = lazyre.New(`^[a-z0-9][a-z0-9-]{0,31}-[0-9a-f]{8}\.sock$`)
+	plainFileRe   = lazyre.New(`^(?:all|rsap|(?:alias|group|machine):.+)\.sock$`)
 	errAlreadyRun = errors.New("peers: already started")
 )
 
@@ -158,6 +164,45 @@ func aliasName(alias string) string {
 		return ""
 	}
 	return checkName("@" + alias + ".sock")
+}
+
+// plainAlias is the name of an alias for SendMessage, "" for one that has none.
+func plainAlias(alias string) string {
+	if aliasName(alias) == "" {
+		return ""
+	}
+	return checkName("alias:" + alias + ".sock")
+}
+
+// GroupSocket is the path that a session writes to for a group.
+func (p *Peers) GroupSocket(name string) string {
+	return filepath.Join(p.cfg.Dir, "group:"+name+".sock")
+}
+
+// AliasSocket is the path that a session writes to for an alias, "" when there can be none.
+func (p *Peers) AliasSocket(alias string) string {
+	n := plainAlias(alias)
+	if path := filepath.Join(p.cfg.Dir, n); n != "" && len(path) < maxSunPath {
+		return path
+	}
+	return ""
+}
+
+// Destination is what the file name of a socket stands for: "@all", "@group:x", "@builder", "m1/aaaaaaaa".
+func Destination(file string) string {
+	b := strings.TrimSuffix(file, ".sock")
+	switch kind, name, ok := strings.Cut(b, ":"); {
+	case strings.HasPrefix(b, "@"):
+		return b
+	case b == "all" || b == "rsap" || ok && (kind == "group" || kind == "machine"):
+		return "@" + b
+	case ok && kind == "alias":
+		return "@" + name
+	}
+	if i := strings.LastIndex(b, "-"); i > 0 {
+		return b[:i] + "/" + b[i+1:]
+	}
+	return b
 }
 
 func machineName(m string) string {
@@ -209,6 +254,7 @@ func (p *Peers) Start(ctx context.Context) error {
 	}
 	p.ctx, p.cancel = context.WithCancel(ctx)
 	p.sweepStale()
+	p.noHard = !p.hardLinks()
 
 	// Watch before the first sync so no event falls into the gap.
 	events, cancelWatch := p.reg.Watch()
@@ -319,13 +365,26 @@ func (p *Peers) shutdown() {
 // desired computes the wanted state from a snapshot.
 type desired struct {
 	socks map[string]string // file name -> dest
-	links map[string]string // alias file name -> target file name
+	links map[string]string // file name -> target file name
+}
+
+// plain gives the socket target the name that SendMessage takes.
+func (p *Peers) plain(d desired, name, target, dest string) {
+	switch {
+	case name == "":
+	case p.noHard:
+		d.socks[name] = dest
+	default:
+		d.links[name] = target
+	}
 }
 
 func (p *Peers) desire(snap *registry.Snapshot) desired {
 	d := desired{socks: map[string]string{}, links: map[string]string{}}
 	d.socks["@rsap.sock"] = "@rsap"
 	d.socks["@all.sock"] = "@all"
+	p.plain(d, "rsap.sock", "@rsap.sock", "@rsap")
+	p.plain(d, "all.sock", "@all.sock", "@all")
 	for _, e := range snap.All() {
 		if e.Machine == p.cfg.Machine && !p.cfg.MirrorLocal {
 			continue
@@ -336,6 +395,14 @@ func (p *Peers) desire(snap *registry.Snapshot) desired {
 		if m, _, ok := e.ID.Split(); !ok || m != e.Machine {
 			continue
 		}
+		if _, group := e.GroupBody(); group {
+			if g := registry.GroupName(e); g != "" {
+				gn := checkName("@group:" + g + ".sock")
+				d.socks[gn] = "@group:" + g
+				p.plain(d, gn[1:], gn, "@group:"+g)
+			}
+			continue
+		}
 		name := entityName(e.ID)
 		if name == "" {
 			continue
@@ -343,10 +410,12 @@ func (p *Peers) desire(snap *registry.Snapshot) desired {
 		d.socks[name] = string(e.ID)
 		if mn := machineName(e.Machine); mn != "" {
 			d.socks[mn] = "@machine:" + e.Machine
+			p.plain(d, mn[1:], mn, "@machine:"+e.Machine)
 		}
 		if e.Alias != "" {
 			if an := aliasName(e.Alias); an != "" {
 				d.links[an] = name
+				p.plain(d, plainAlias(e.Alias), name, string(e.ID))
 			}
 		}
 	}
@@ -369,7 +438,7 @@ func (p *Peers) sync(initial bool) error {
 	p.mu.Lock()
 	var rm []*sock
 	for name, s := range p.socks {
-		if _, ok := d.socks[name]; !ok {
+		if dest, ok := d.socks[name]; !ok || dest != s.dest {
 			rm = append(rm, s)
 			delete(p.socks, name)
 		}
@@ -430,7 +499,7 @@ func (p *Peers) sync(initial bool) error {
 		}
 	}
 
-	// Aliases: link only to a socket that exists.
+	// Links lead only to a socket that exists.
 	var mk [][2]string
 	p.mu.Lock()
 	for an, target := range d.links {
@@ -445,7 +514,7 @@ func (p *Peers) sync(initial bool) error {
 	p.mu.Unlock()
 	for _, l := range mk {
 		if err := p.makeLink(l[0], l[1]); err != nil {
-			p.cfg.Logf("peers: alias %s: %v", l[0], err)
+			p.cfg.Logf("peers: name %s: %v", l[0], err)
 			failed.Store(true)
 			continue
 		}
@@ -572,7 +641,7 @@ func removeIfStale(path string) error {
 	return nil
 }
 
-// sweepStale removes what a crashed daemon left: our alias symlinks and dead sockets
+// sweepStale removes what a crashed daemon left: our links and dead sockets
 // with names this package would create. Live sockets and other files are not touched.
 func (p *Peers) sweepStale() {
 	ents, err := os.ReadDir(p.cfg.Dir)
@@ -584,8 +653,12 @@ func (p *Peers) sweepStale() {
 		path := filepath.Join(p.cfg.Dir, name)
 		switch {
 		case strings.HasPrefix(name, ".tmp-"):
-			if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			if fi, err := os.Lstat(path); err != nil {
+				continue
+			} else if fi.Mode()&os.ModeSymlink != 0 {
 				os.Remove(path)
+			} else if fi.Mode()&os.ModeSocket != 0 {
+				_ = removeIfStale(path)
 			}
 		case strings.HasPrefix(name, "@") && strings.HasSuffix(name, ".sock"):
 			fi, err := os.Lstat(path)
@@ -597,7 +670,7 @@ func (p *Peers) sweepStale() {
 			} else if fi.Mode()&os.ModeSocket != 0 {
 				_ = removeIfStale(path)
 			}
-		case entFileRe.MatchString(name):
+		case entFileRe.MatchString(name), plainFileRe.MatchString(name):
 			if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket != 0 {
 				_ = removeIfStale(path)
 			}
@@ -605,26 +678,54 @@ func (p *Peers) sweepStale() {
 	}
 }
 
-// makeLink atomically points <Dir>/<name> at the sibling <target>. The link target is a
-// bare file name, so it can only ever resolve inside Dir.
+// makeLink atomically points <Dir>/<name> at the sibling <target>: a symlink for a name with "@", else a hard link. The
+// target is a bare file name, so it can only ever resolve inside Dir.
 func (p *Peers) makeLink(name, target string) error {
 	if checkName(name) == "" || checkName(target) == "" {
 		return fmt.Errorf("refusing unsafe link %q -> %q", name, target)
 	}
 	tmp := filepath.Join(p.cfg.Dir, fmt.Sprintf(".tmp-%d-%d", os.Getpid(), p.tmpSeq.Add(1)))
-	if err := os.Symlink(target, tmp); err != nil {
+	var err error
+	if strings.HasPrefix(name, "@") {
+		err = os.Symlink(target, tmp)
+	} else {
+		err = os.Link(filepath.Join(p.cfg.Dir, target), tmp)
+	}
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(p.cfg.Dir, name)); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	err = os.Rename(tmp, filepath.Join(p.cfg.Dir, name))
+	os.Remove(tmp) // it is still there after an error, and when both names were the same file already
+	return err
 }
 
+// hardLinks reports whether a hard link to a socket works here: not every file system has them.
+func (p *Peers) hardLinks() bool {
+	a := filepath.Join(p.cfg.Dir, fmt.Sprintf(".tmp-%d-%d", os.Getpid(), p.tmpSeq.Add(1)))
+	ln, err := listenUnix(a)
+	if err != nil {
+		return true // nothing to go by; the names themselves will say why they fail
+	}
+	defer ln.Close()
+	b := a + "b"
+	if err := os.Link(a, b); err != nil {
+		p.cfg.Logf("peers: no hard links to sockets in %s (%v): using more listeners", p.cfg.Dir, err)
+		return false
+	}
+	defer os.Remove(b)
+	c, err := net.DialTimeout("unix", b, time.Second)
+	if err != nil {
+		p.cfg.Logf("peers: a hard link to a socket in %s does not answer (%v): using more listeners", p.cfg.Dir, err)
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// removeLink removes a name that makeLink made.
 func (p *Peers) removeLink(name string) {
 	path := filepath.Join(p.cfg.Dir, name)
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&(os.ModeSymlink|os.ModeSocket) != 0 {
 		os.Remove(path)
 	}
 }
