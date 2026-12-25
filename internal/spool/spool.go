@@ -1108,20 +1108,6 @@ func (s *Spool) DestsWhere(keep func(entity.ID) bool) []entity.ID {
 	return out
 }
 
-// Idle reports, without waiting, that nothing is pending. While the spool is busy it is false.
-func (s *Spool) Idle() bool {
-	if !s.mu.TryRLock() {
-		return false
-	}
-	defer s.mu.RUnlock()
-	for _, c := range s.dests {
-		if c.n > 0 {
-			return false
-		}
-	}
-	return true
-}
-
 // DepthWhere counts the pending messages of the destinations that keep accepts.
 func (s *Spool) DepthWhere(keep func(entity.ID) bool) int {
 	s.mu.RLock()

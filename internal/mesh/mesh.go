@@ -505,7 +505,6 @@ func (m *Mesh) AddPeer(p Peer) {
 func (m *Mesh) handleMember(peer string, c *link.Conn) {
 	c.Handle(meshproto.KindGossip, m.handleGossip(peer, c))
 	c.Handle(meshproto.KindProbe, m.handleProbe(peer))
-	c.HandleNow(meshproto.KindProbe, m.probeNow)
 	c.Handle(meshproto.KindProbeReq, m.handleProbeReq(peer))
 	c.Handle(meshproto.KindSync, m.handleSync(peer, c))
 	c.Handle(meshproto.KindRegistry, m.handleRegistry(peer))

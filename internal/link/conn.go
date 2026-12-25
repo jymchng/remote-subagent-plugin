@@ -112,7 +112,6 @@ type Conn struct {
 
 	hmu      sync.RWMutex
 	handlers map[string]Handler
-	now      map[string]func(body []byte) (reply []byte, ok bool) // see HandleNow
 
 	pmu     sync.Mutex
 	pending map[uint64]chan Frame
@@ -305,35 +304,6 @@ func (c *Conn) Handle(kind string, h Handler) {
 	c.hmu.Unlock()
 }
 
-// HandleNow registers f for requests of a kind of the control class. The reader calls it itself, which saves waking a
-// worker for a question that is answered from memory: f must neither block nor take long. When it reports false, the
-// handler of the kind gets the request.
-func (c *Conn) HandleNow(kind string, f func(body []byte) (reply []byte, ok bool)) {
-	c.hmu.Lock()
-	defer c.hmu.Unlock()
-	if c.now == nil {
-		c.now = map[string]func([]byte) ([]byte, bool){}
-	}
-	c.now[kind] = f
-}
-
-func (c *Conn) answerNow(q Frame) bool {
-	if q.Class != meshproto.ClassCtrl || q.Flags&FlagRequest == 0 {
-		return false
-	}
-	c.hmu.RLock()
-	f := c.now[q.Kind]
-	c.hmu.RUnlock()
-	if f == nil {
-		return false
-	}
-	b, ok := f(q.Body)
-	if ok {
-		c.replyNow(q, meshproto.KindReply, b)
-	}
-	return ok
-}
-
 // Send writes a one-way frame. It blocks up to Options.SendTimeout on a full class queue and
 // then returns ErrBusy.
 func (c *Conn) Send(class meshproto.Class, kind string, body []byte) error {
@@ -433,7 +403,6 @@ func (c *Conn) readLoop() {
 			c.replyNow(f, meshproto.KindReply, nil)
 		case f.Kind == meshproto.KindHello:
 			// A repeated hello is harmless; ignore.
-		case c.answerNow(f):
 		default:
 			c.dispatch(f)
 		}

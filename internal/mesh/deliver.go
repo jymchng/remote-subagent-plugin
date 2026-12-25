@@ -183,13 +183,10 @@ func (m *Mesh) startLane(key laneKey) {
 }
 
 // senderLoop starts workers for what was queued before this daemon started, and is the safety net
-// for the rest: it looks at the whole spool when a link comes up and, unless it is empty, once a second.
+// for the rest: it looks at the whole spool when a link comes up and once a second.
 func (m *Mesh) senderLoop(ctx context.Context) {
-	defer wheel.Every(time.Second, func() {
-		if !m.cfg.Spool.Idle() {
-			m.wake()
-		}
-	})()
+	t := wheel.NewTicker(time.Second)
+	defer t.Stop()
 	for {
 		want := map[laneKey]bool{}
 		m.cfg.Spool.DestsWhere(func(d entity.ID) bool {
@@ -205,6 +202,7 @@ func (m *Mesh) senderLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-m.notify:
+		case <-t.C:
 		}
 	}
 }

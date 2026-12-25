@@ -291,15 +291,8 @@ func (g *guests) detach(name string) {
 func (g *guests) run(ctx context.Context) {
 	next := map[string]time.Time{}
 	wait := map[string]time.Duration{}
-	tick := make(chan struct{}, 1)
-	defer wheel.Every(2*time.Second, func() {
-		if !g.table.Idle() {
-			select {
-			case tick <- struct{}{}:
-			default:
-			}
-		}
-	})()
+	t := wheel.NewTicker(2 * time.Second)
+	defer t.Stop()
 	for {
 		for _, h := range g.table.All() {
 			if g.d.Mesh.IsMember(h.Name) { // another member promoted it: it is no host any more
@@ -346,7 +339,7 @@ func (g *guests) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick:
+		case <-t.C:
 		}
 	}
 }

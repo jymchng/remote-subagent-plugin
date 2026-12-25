@@ -206,22 +206,12 @@ func (m *Mesh) swimViewLocked(name, fallback string) (string, uint64) {
 
 // ---------------------------------------------------------------- handlers
 
-// probeNow answers the ordinary probe, that of a machine which holds us for alive.
-func (m *Mesh) probeNow(body []byte) ([]byte, bool) {
-	var p meshproto.Probe
-	if m.swim.frozen.Load() || json.Unmarshal(body, &p) != nil || p.Suspect {
-		return nil, false
-	}
-	wheel.Nudge() // our own probe goes out with the answer when it is nearly due
-	b, err := reply(meshproto.ProbeReply{OK: true, Inc: m.selfIncarnation()})
-	return b, err == nil
-}
-
 func (m *Mesh) handleProbe(peer string) link.Handler {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
 		if m.swim.frozen.Load() {
 			return nil, coded("unavailable", "not answering")
 		}
+		wheel.Nudge() // our own probe goes out with the answer when it is nearly due
 		var p meshproto.Probe
 		_ = json.Unmarshal(body, &p)
 		if p.Suspect && p.Inc >= m.selfIncarnation() {
