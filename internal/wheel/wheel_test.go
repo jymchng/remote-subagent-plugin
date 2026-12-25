@@ -32,6 +32,7 @@ func TestJobsShareWakeUpsAndAreNeverLate(t *testing.T) {
 		}
 		w.wakes.Store(0)
 		time.Sleep(10 * time.Minute)
+		synctest.Wait()
 		if n := w.wakes.Load(); n > 660 {
 			t.Errorf("%d wake-ups in 10 minutes, want about one a second", n)
 		}

@@ -28,6 +28,8 @@ type wheel struct {
 	// Atomic so that tests can count them.
 	wakes atomic.Int64
 
+	fmu sync.Mutex // held while functions run: one at a time, whoever woke the wheel
+
 	mu    sync.Mutex
 	jobs  map[*job]struct{}
 	timer *time.Timer
@@ -91,8 +93,8 @@ func (w *wheel) ticker(d time.Duration) *Ticker {
 // Stop ends the ticks. It does not close C.
 func (t *Ticker) Stop() { t.w.remove(t.j) }
 
-// Every calls f at least every d, until stop is called. All jobs wait for f: it must return at once, take no lock that
-// is held for long and do no I/O.
+// Every calls f at least every d, until stop is called. Functions run one at a time and never overlap. All jobs wait for
+// f: it must return at once, take no lock that is held for long, do no I/O and not call Nudge.
 func Every(d time.Duration, f func()) (stop func()) { return std.every(d, f) }
 
 func (w *wheel) every(d time.Duration, f func()) (stop func()) {
@@ -168,6 +170,11 @@ func (w *wheel) run(timer bool) {
 	}
 	w.arm(now)
 	w.mu.Unlock()
+	if len(fs) == 0 {
+		return
+	}
+	w.fmu.Lock()
+	defer w.fmu.Unlock()
 	for _, f := range fs {
 		f()
 	}
