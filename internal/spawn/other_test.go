@@ -12,6 +12,7 @@ import (
 
 	"github.com/jymchng/remote-subagent-plugin/internal/agent"
 	"github.com/jymchng/remote-subagent-plugin/internal/entity"
+	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 )
 
@@ -265,5 +266,52 @@ func TestTurnThatIsAboutToEnd(t *testing.T) {
 	o.st.Busy = false
 	if r, rest, _ = o.result(0, r.Turns); !rest || r.State != TurnDone || r.Text != "new" || r.Turns != 2 {
 		t.Fatalf("%+v %v", r, rest)
+	}
+}
+
+// rsap log and the stuck detection, for a session of another agent (PRD-27).
+func TestOtherAgentLogAndPulse(t *testing.T) {
+	w := newOtherWorld(t, "codex")
+	ctx := context.Background()
+	r := w.start(t, "codex", "one", "SAY token=abcdefgh1234")
+	out, err := w.sp.Log(ctx, r.ID, meshproto.LogRequest{N: 5})
+	if err != nil || !out.Done || !strings.Contains(string(out.Data), "== turn 1 assistant\n  token=[redacted]") {
+		t.Errorf("%q %v", out.Data, err)
+	}
+	if out, err := w.sp.Log(ctx, r.ID, meshproto.LogRequest{Turn: 1}); err != nil || len(out.Data) == 0 {
+		t.Errorf("turn 1: %q %v", out.Data, err)
+	}
+	if _, err := w.sp.Log(ctx, r.ID, meshproto.LogRequest{Turn: 2}); CodeOf(err) != CodeBadRequest {
+		t.Errorf("turn 2: %v", err)
+	}
+	for _, q := range []meshproto.LogRequest{{Raw: true}, {Follow: true}} {
+		if _, err := w.sp.Log(ctx, r.ID, q); CodeOf(err) != CodeNotSupported || !strings.Contains(err.Error(), "Codex") {
+			t.Errorf("%+v: %v", q, err)
+		}
+	}
+	p := w.sp.Pulse(r.ID)
+	var was string
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		mark, working, ok := p.Look()
+		if was = mark; ok && !working {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("it is at rest and counts as working")
+		}
+	}
+	if err := w.sp.Deliver(ctx, r.ID, []byte("SAY more")); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if mark, _, ok := p.Look(); ok && mark != was {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("a turn leaves the mark as it is")
+		}
+	}
+	if p.Turn() == 0 {
+		t.Error("it has a process")
 	}
 }

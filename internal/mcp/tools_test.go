@@ -70,6 +70,10 @@ func TestToolAnswers(t *testing.T) {
 		{name: "peek at nobody", tool: "session_peek", args: `{"session":"x"}`, answers: map[string]string{"peek": `{"code":"unknown_address","error":"no x"}`}, fail: "[unknown_address] no x"},
 		{name: "peek, daemon gone", tool: "session_peek", args: `{"session":"x"}`, answers: map[string]string{"peek": "down"}, fail: "rsap up"},
 
+		{name: "log", tool: "session_log", args: `{"session":"kid","records":5}`, answers: map[string]string{"log_text": `{"text":"== user\n  go\n"}`}, want: []string{"== user\n  go"}, asks: `{"n":5,"op":"log_text","to":"kid","turn":0}`},
+		{name: "log of nobody", tool: "session_log", args: `{"session":"x"}`, answers: map[string]string{"log_text": `{"code":"not_found","error":"no x"}`}, fail: "[not_found] no x"},
+		{name: "log, daemon gone", tool: "session_log", args: `{"session":"x"}`, answers: map[string]string{"log_text": "down"}, fail: "rsap up"},
+
 		{name: "stop oneself", tool: "session_stop", args: `{"session":"me","force":true}`, answers: map[string]string{"whoami": me, "stop?": `{"id":"a/11111111"}`}, fail: "that is this session"},
 		{name: "stop nobody", tool: "session_stop", args: `{"session":"x"}`, answers: map[string]string{"whoami": me, "stop?": `{"code":"unknown_address","error":"no x"}`}, fail: "[unknown_address] no x"},
 		{name: "stop fails", tool: "session_stop", args: `{"session":"kid","force":true}`, answers: map[string]string{"whoami": me, "stop?": `{"id":"b/2"}`, "stop": `{"code":"unreachable","error":"b is away"}`}, fail: "[unreachable] b is away"},

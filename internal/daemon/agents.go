@@ -91,7 +91,7 @@ func (d *Daemon) attachOp(addr string) (r AttachReply) {
 	case !ok || !found:
 		r.OpError = opErr("not_found", "no session matches %q (see `rsap ls`)", addr)
 	case e.Machine != d.cfg.Machine:
-		r.OpError = opErr("wrong_machine", "%s runs on %s: run `rsap attach %s` there", addr, e.Machine, firstNonEmpty(e.Alias, string(e.ID)))
+		r.OpError = d.attachElsewhere(addr, *e)
 	case e.With() != "":
 		args, env, err := d.Spawner.Attach(e.ID)
 		if err != nil {

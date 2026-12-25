@@ -2,7 +2,8 @@ usage: rsap attach <addr> [--json]
 
 Open a background session of this machine in this terminal, with the program of its coding
 agent (for Claude Code: `claude attach`). This is how a person answers a question for
-permission. --json prints the command instead.
+permission. --json prints the command instead. For a session of another machine it prints
+the ssh command that does this there, and exits 1.
 
 exit codes:
   0  ok

@@ -21,6 +21,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/meshproto"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
 	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
+	"github.com/jymchng/remote-subagent-plugin/internal/sshhost"
 )
 
 // reader collects what readLog gives out.
@@ -364,6 +365,29 @@ func TestLogErrors(t *testing.T) {
 	}
 	a.RPCClient = nil
 	if oe := readFrom(t, a, "far", meshproto.LogRequest{N: 1}).finish(t); oe.Code != "not_in_mesh" {
+		t.Errorf("%+v", oe)
+	}
+}
+
+func TestAttachElsewhere(t *testing.T) {
+	a, b := twoDaemons(t)
+	e := farSession(t, a, b, "far")
+	r := a.attachOp("far")
+	if r.Code != "wrong_machine" || !strings.Contains(r.Error, `ssh -t 127.0.0.1 '$SHELL -lc "rsap attach far"'`) {
+		t.Errorf("%+v", r.OpError)
+	}
+	if err := a.guests.table.Put(sshhost.Host{Name: "beta", Dest: "joe@box", Port: 2222}); err != nil {
+		t.Fatal(err)
+	}
+	if s := a.attachThere(e); s != `ssh -t -p 2222 joe@box '$SHELL -lc "claude attach abcdef01"'` {
+		t.Error(s)
+	}
+	e.Machine = "gone"
+	if s := a.attachThere(e); !strings.HasPrefix(s, "ssh -t gone ") {
+		t.Error(s)
+	}
+	e.Role = entity.RoleFG
+	if oe := a.attachElsewhere("far", e); oe.Code != "foreground_session" {
 		t.Errorf("%+v", oe)
 	}
 }

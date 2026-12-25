@@ -5,6 +5,23 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added
+- `rsap log <address>`: the transcript of a background session on any machine as text (`-n N`, `--turn N`), with credentials and control
+  characters hidden, or unchanged with `--raw`. `-f` follows it, also after the link was down and when the session is resumed or moves.
+  Also as `@<alias> /log N` and as the MCP tool `session_log`. `inspect.raw = false` refuses `--raw` for a machine's sessions,
+  `inspect.max_streams` limits how many readers follow them (PRD-27).
+- A session that has written nothing for `inspect.stuck_after` (10 minutes) in the middle of a turn is marked in `rsap ls` and `rsap peek`, and
+  the session that started it is told once per turn, with the last tool call. Nothing is stopped.
+- Every read of a transcript, `rsap peek` included, is in the audit trail of the machine that has the session.
+
+### Changed
+- `rsap attach` for a session of another machine prints the `ssh` command that opens it there.
+- Transcripts are read as a stream, and `rsap peek`, `rsap result` and the session policies read only what is new since the last time.
+- Redaction also knows private keys, signed web tokens, and passwords in `Authorization` headers and addresses.
+
+### Fixed
+- `rsap peek` printed control characters of the session's text to the terminal.
+
 ## [2.15.0] - 2026-12-25
 
 ### Added
