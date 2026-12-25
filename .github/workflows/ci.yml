@@ -57,12 +57,12 @@ jobs:
 
   # Statement coverage of the whole module (PRD-38), counted across packages and processes: the daemon's tests also
   # cover the mesh code they run, and so do the real rsap processes that tests and end-to-end scripts start.
-  # COVERAGE_MIN is the gate: 0 only reports. It becomes 80 when the total is above that (Wave 9).
+  # COVERAGE_MIN is the gate on the total; the report names the packages with the most statements that nothing ran.
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      COVERAGE_MIN: "0"
+      COVERAGE_MIN: "80"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
