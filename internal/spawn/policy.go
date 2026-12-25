@@ -139,13 +139,8 @@ func (s *Spawner) sessionFile(pid int) string {
 	return filepath.Join(s.cfg.ClaudeHome, "sessions", strconv.Itoa(pid)+".json")
 }
 
-// sessionStatus is what the session says of itself, "" when that is not known.
-func (s *Spawner) sessionStatus(e entity.Entity) string {
-	st, _ := s.readStatus(e)
-	return st
-}
-
-// readStatus also tells whether it is from the file of the process that the registry knows.
+// readStatus is what the session says of itself, "" when that is not known. own: it is from the file of the process that
+// the registry knows.
 func (s *Spawner) readStatus(e entity.Entity) (status string, own bool) {
 	var sf sessionFile
 	b, err := os.ReadFile(s.sessionFile(e.PID))

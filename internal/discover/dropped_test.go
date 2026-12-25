@@ -38,9 +38,8 @@ func (d *deaf) Close()         {}
 
 type bubble struct {
 	*env
-	t  *testing.T
-	w  *deaf
-	t0 time.Time
+	t *testing.T
+	w *deaf
 }
 
 // inBubble runs a scanner with the product's periods and a deaf watch on a fake clock. before runs outside of the bubble.
