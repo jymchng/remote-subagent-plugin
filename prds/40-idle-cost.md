@@ -1,6 +1,6 @@
 # PRD-40: Idle cost: a daemon nobody uses costs nothing
 
-Status: built (2026-12-25) except P40-R3, which is missed; see "As built". Extends PRD-10, PRD-05 and PRD-19 (S10).
+Status: in progress (2026-12-25). P40-R3 is missed; the timer inventory of P40-R1 is not in `docs/PERFORMANCE.md` yet; see "As built". Extends PRD-10, PRD-05 and PRD-19 (S10).
 
 ## Summary
 
