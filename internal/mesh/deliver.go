@@ -210,6 +210,7 @@ func (m *Mesh) senderLoop(ctx context.Context) {
 func (m *Mesh) machineWorker(ctx context.Context, key laneKey, l *lane) {
 	machine := key.machine
 	backoff := m.cfg.RetryMin
+	busy := false // this worker has just sent a batch
 	for ctx.Err() == nil {
 		m.lanes.mu.Lock()
 		l.more = false
@@ -218,6 +219,13 @@ func (m *Mesh) machineWorker(ctx context.Context, key laneKey, l *lane) {
 		if len(msgs) == 0 {
 			return
 		}
+		if busy {
+			// The first message in a quiet lane goes at once, before its fsync is done. Those that
+			// follow each other closely wait for it, and so gather into fewer, larger batches.
+			m.cfg.Spool.WaitDurable(msgs)
+			msgs = m.pendingFor(machine, key.lane, 256)
+		}
+		busy = true
 		path := m.pathChange() // before looking, so that a path found meanwhile is not missed
 		c := m.connTo(machine)
 		if c == nil {
@@ -290,9 +298,6 @@ var workerDoneHook func(machine string, ctx context.Context)
 
 // offerBatch is false only in tests that play a build from before deliver_batch.
 var offerBatch = true
-
-// offerBin is false only in tests that play a build from before deliver_bin.
-var offerBin = true
 
 // deliverAll delivers msgs in order over c and returns how many finished, stopping at the first
 // that did not. A peer that refused deliver_batch (an older build) gets one message at a time.
@@ -367,7 +372,7 @@ func (m *Mesh) deliverBatch(ctx context.Context, c *link.Conn, msgs []spool.Mess
 	kind := meshproto.KindDeliverBatch
 	var body []byte
 	var err error
-	if slices.Contains(c.Peer().Features, meshproto.FeatureDeliverBin) {
+	if slices.Contains(c.Peer().Features, meshproto.FeatureDeliverBin) && !m.cfg.noDeliverBin {
 		kind = meshproto.KindDeliverBin
 		size := 16
 		for i := range msgs {
@@ -687,6 +692,7 @@ func (m *Mesh) handleDeliverBatch(peer string) link.Handler {
 // handleDeliverBin serves deliver_bin.
 func (m *Mesh) handleDeliverBin(peer string) link.Handler {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
+		m.stats.BinBatchesIn.Add(1)
 		var items []deliverFrame
 		err := meshproto.ParseDeliverBin(body, func(n int) { items = make([]deliverFrame, 0, n) },
 			func(d meshproto.Deliver, trace string) { items = append(items, deliverFrame{Deliver: d, Trace: trace}) })

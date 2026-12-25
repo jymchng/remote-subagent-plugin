@@ -203,6 +203,9 @@ func decode(dest entity.ID, v []byte) (Message, error) {
 
 type quiet struct{}
 
+// fatalf ends the daemon when an fsync has failed, as pebble does for a commit (a variable for tests).
+var fatalf = quiet{}.Fatalf
+
 func (quiet) Infof(string, ...interface{})  {}
 func (quiet) Errorf(string, ...interface{}) {}
 func (quiet) Fatalf(f string, a ...interface{}) {
@@ -331,13 +334,17 @@ type Spool struct {
 	keyBuf  []byte
 
 	syncs    chan syncJob
+	syncMu   sync.Mutex
+	syncCond *sync.Cond
+	synced   uint64 // every message up to this gseq is on disk (or gone)
 	onAppend atomic.Pointer[func(entity.ID)]
 }
 
 // syncJob is a committed batch whose fsync is still under way, and the appends to answer once it is done.
 type syncJob struct {
-	b   *pebble.Batch // nil: the batch had nothing to sync, but its answers wait for the ones before it
-	out []pending
+	gseq uint64        // the last one of the batch
+	b    *pebble.Batch // nil: the batch had nothing to sync, but its answers wait for the ones before it
+	out  []pending
 }
 
 // maxSyncs is how many batches may wait for their fsync behind the one being waited for. A bound
@@ -370,6 +377,8 @@ func Open(dir string, opts Options) (*Spool, error) {
 		return nil, err
 	}
 	s.replayD = time.Since(t0)
+	s.synced = s.gseq
+	s.syncCond = sync.NewCond(&s.syncMu)
 	go s.commitLoop()
 	go s.syncLoop()
 	return s, nil
@@ -574,10 +583,14 @@ func (s *Spool) syncLoop() {
 			if err := j.b.SyncWait(); err != nil {
 				// What pebble does when a commit fails. The messages are already visible, perhaps even
 				// delivered, and nothing after them can be made durable.
-				quiet{}.Fatalf("pebble: fatal commit error: %v", err)
+				fatalf("pebble: fatal commit error: %v", err)
 			}
 			j.b.Close()
 		}
+		s.syncMu.Lock()
+		s.synced = j.gseq
+		s.syncMu.Unlock()
+		s.syncCond.Broadcast()
 		for _, p := range j.out {
 			p.o.res <- p.r
 		}
@@ -637,7 +650,7 @@ func (s *Spool) process(group []*op) {
 			b = nil
 		}
 		if b != nil || len(wait) > 0 {
-			s.syncs <- syncJob{b, wait}
+			s.syncs <- syncJob{s.gseq, b, wait}
 		}
 		out = out[:0]
 		bs = s.newBatch()
@@ -1079,6 +1092,19 @@ func (s *Spool) Pending(dest entity.ID, limit int) []Message {
 		}
 	}
 	return out
+}
+
+// WaitDurable returns once every one of ms, which Pending returned, is on disk.
+func (s *Spool) WaitDurable(ms []Message) {
+	var last uint64
+	for i := range ms {
+		last = max(last, ms[i].gseq)
+	}
+	s.syncMu.Lock()
+	for s.synced < last { // syncLoop gets to every committed batch, also when the spool is closing
+		s.syncCond.Wait()
+	}
+	s.syncMu.Unlock()
 }
 
 // Dests lists the destinations that have pending messages, sorted.

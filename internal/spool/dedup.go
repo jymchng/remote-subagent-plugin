@@ -168,6 +168,7 @@ func (d *Dedup) Delivered(senderMachine string, msgIDs []string) ([]bool, error)
 		return nil, ErrDedupClosed
 	}
 	out := make([]bool, len(msgIDs))
+	found := false
 	k := make([]byte, 0, 128)
 	for i, id := range msgIDs {
 		k = append(append(append(k[:0], senderMachine...), 0), id...)
@@ -182,7 +183,16 @@ func (d *Dedup) Delivered(senderMachine string, msgIDs []string) ([]bool, error)
 			return nil, err
 		}
 		out[i] = len(v) > 0 && v[0] == 2
+		found = found || out[i]
 		c.Close()
+	}
+	if found {
+		// The origin forgets a message that is answered as delivered, so the record behind the answer
+		// must be on disk, and it is visible before its fsync is done. Syncing an empty log entry
+		// waits for everything written before it.
+		if err := d.db.LogData(nil, pebble.Sync); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -291,7 +301,10 @@ func (d *Dedup) DoneMany(senderMachine string, msgIDs []string) error {
 	if err != nil {
 		return err
 	}
-	return b.SyncWait()
+	if err := b.SyncWait(); err != nil {
+		fatalf("pebble: fatal commit error: %v", err)
+	}
+	return nil
 }
 
 // Prune drops entries older than the window, then the oldest entries of any sender holding
