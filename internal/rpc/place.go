@@ -27,6 +27,7 @@ type Candidate struct {
 	RTT         time.Duration
 	Stale       bool
 	InventoryAt time.Time
+	Room        *int // sessions that may still start there (session.max_running); nil: no limit, or not known
 }
 
 // PlaceRequest describes what the new session needs.
@@ -208,6 +209,9 @@ func lacks(c *Candidate, req PlaceRequest, now time.Time) []string {
 	}
 	if c.Stale || (!c.InventoryAt.IsZero() && now.Sub(c.InventoryAt) > StaleAfter) {
 		l = append(l, "stale inventory")
+	}
+	if c.Room != nil && *c.Room <= 0 {
+		l = append(l, "room for one more session (session.max_running)")
 	}
 	if c.FreeRAM < req.MinRAM {
 		l = append(l, fmt.Sprintf("%s more free RAM", humanBytes(req.MinRAM-c.FreeRAM)))

@@ -115,6 +115,7 @@ func (c Config) RegistryFile() string { return filepath.Join(c.Home, "registry.d
 type Daemon struct {
 	agents atomic.Pointer[[]inventory.Agent] // see agentLoop
 	tree   treeState
+	fan    fanState
 	cfg    Config
 	log    *slog.Logger
 
@@ -217,6 +218,7 @@ func New(cfg Config) (*Daemon, error) {
 	d.initObs()
 	d.notify = newNotifier(d)
 	d.life = newLife(d)
+	d.fan = newFanState()
 	d.ws.cache.Dir = filepath.Join(cfg.Home, "workspaces")
 	d.ws.xfer.Dir = filepath.Join(d.ws.cache.Dir, "xfer")
 	d.Registry.OnAliasRenamed = func(e entity.Entity, old string) { d.aliasRenamed(e, old) }
@@ -315,7 +317,7 @@ func New(cfg Config) (*Daemon, error) {
 		Session:  d.sessionByClaudeID,
 		Agents:   func() []string { return d.Inventory.Current().AgentNames() },
 	}
-	d.Hook.Control = controlAdapter{d}
+	d.Hook.Control, d.Hook.FanOut = controlAdapter{d}, d.fanOut
 	if d.Mesh != nil { // RemoteClaudeSession exists only on a machine that is in a mesh
 		d.Hook.RemoteEnabled = true
 		d.Hook.Machines = d.machineTable
@@ -421,6 +423,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.goRun(func() { d.sampleLookups(ctx) })
 	d.goRun(func() { d.auditLoop(ctx) })
 	d.goRun(func() { d.life.run(ctx) })
+	d.goRun(func() { d.sweepGroups(ctx) })
 	if d.hookSrv != nil {
 		d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
 	}
@@ -579,6 +582,13 @@ func (d *Daemon) sessionCounts() inventory.SessionCounts {
 type spawnerAdapter struct{ d *Daemon }
 
 func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.SpawnResult, error) {
+	if r.Tree == nil && (r.Fan.Group != "" || r.Fan.Many()) { // one session, in a group
+		all, err := a.d.fanOut(ctx, r)
+		if err != nil {
+			return hook.SpawnResult{}, err
+		}
+		return all.Items[0].Res, all.Items[0].Err
+	}
 	if r.Tree == nil {
 		if r.Alias == "" {
 			r.Alias = hook.DefaultAlias(a.d.cfg.Machine, r.Kind)

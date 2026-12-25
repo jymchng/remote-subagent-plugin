@@ -50,7 +50,7 @@
    "properties": {
     "session": {
      "type": "string",
-     "description": "alias or ID"
+     "description": "alias, ID or @group:\u003cname\u003e"
     },
     "turn": {
      "type": "integer",
@@ -80,7 +80,7 @@
       "type": "string"
      },
      "minItems": 1,
-     "description": "aliases or IDs"
+     "description": "aliases, IDs or @group:\u003cname\u003e"
     },
     "any": {
      "type": "boolean",
@@ -132,7 +132,7 @@
    "properties": {
     "session": {
      "type": "string",
-     "description": "alias or ID"
+     "description": "alias, ID or @group:\u003cname\u003e"
     },
     "force": {
      "type": "boolean",

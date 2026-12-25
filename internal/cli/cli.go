@@ -109,6 +109,8 @@ func usage(w io.Writer) {
                    --wait prints its answer
   result <addr> [--turn N] [--json]       what a session answered last
   wait <addr>... [--any] [--timeout D] [--json]   wait until sessions are done, print their answers
+  group ls [<group>] | add|rm <group> <addr>...   groups of sessions: send, wait, result and stop
+                   take @group:<name>
   peek <addr> [--json]   what a session is doing: last tool calls, last text
   attach <addr> [--json]         open a background session of this machine in this terminal
   fetch <addr> [--into REPO] [--branch NAME] [--json]
@@ -119,9 +121,11 @@ func usage(w io.Writer) {
   spawn local [--name ALIAS] [--model M] [--mode MODE] [--agent TYPE] [--with AGENT]
               [--cwd DIR] [--wait SECONDS] [--allow-spawn N] [--notify auto|every|off]
               [--worktree BASE | --repo DIR [--repo-untracked]]
-              [--timeout D] [--idle-stop D] [--max-turns N] [--json] "<prompt>"|-
+              [--timeout D] [--idle-stop D] [--max-turns N]
+              [--count N | --each "A|B" | --each-file FILE] [--group NAME] [--json] "<prompt>"|-
                    start a [LOCAL] background session on this machine (--with codex, fdx,
-                   onlybash or opencode: of that coding agent)
+                   onlybash or opencode: of that coding agent). --count and --each start
+                   several, {item} and {index} in the prompt stand for the item
   stop [--tree] <addr> [--yes] [--json]   stop a background session (asks on a terminal;
                    --tree: and every session below it)
                    --keep-workdir: rsap gc never deletes its work dir
@@ -207,6 +211,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdResume(rest, stdout, stderr)
 	case "tail":
 		return cmdTail(rest, stdout, stderr)
+	case "group":
+		return cmdGroup(rest, stdout, stderr)
 	case "policy":
 		return cmdPolicy(rest, stdout, stderr)
 	case "gc":

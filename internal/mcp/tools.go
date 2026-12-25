@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,7 +53,14 @@ func schema(required string, props ...string) json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{` + strings.Join(props, ",") + `}` + req + `,"additionalProperties":false}`)
 }
 
-const session = `"session":{"type":"string","description":"alias or ID"}`
+const (
+	session        = `"session":{"type":"string","description":"alias or ID"}`
+	sessionOrGroup = `"session":{"type":"string","description":"alias, ID or @group:<name>"}`
+)
+
+func isGroup(addr string) bool {
+	return strings.HasPrefix(addr, "@group:") || strings.HasPrefix(addr, "group:") || strings.Contains(addr, "/@group:")
+}
 
 var readOnly = map[string]any{"readOnlyHint": true, "openWorldHint": false}
 
@@ -113,11 +121,11 @@ func (e Env) tools() []Tool {
 			Run: run(e.sessions)},
 		{Name: "session_result", Annotations: readOnly,
 			Description: "Last answer of a background session, and whether it still works.",
-			Schema:      schema("session", session, `"turn":{"type":"integer","minimum":1,"description":"an earlier turn"}`),
+			Schema:      schema("session", sessionOrGroup, `"turn":{"type":"integer","minimum":1,"description":"an earlier turn"}`),
 			Run:         run(e.result)},
 		{Name: "session_wait", Annotations: readOnly,
 			Description: "Wait until background sessions are done with their turn and return their answers. With timed_out, call it again.",
-			Schema: schema("sessions", `"sessions":{"type":"array","items":{"type":"string"},"minItems":1,"description":"aliases or IDs"}`,
+			Schema: schema("sessions", `"sessions":{"type":"array","items":{"type":"string"},"minItems":1,"description":"aliases, IDs or @group:<name>"}`,
 				`"any":{"type":"boolean","description":"return when one is done"}`,
 				fmt.Sprintf(`"seconds":{"type":"number","minimum":0,"maximum":%d,"description":"default %d"}`, maxWait, defaultWait)),
 			Run: run(e.wait)},
@@ -126,7 +134,7 @@ func (e Env) tools() []Tool {
 			Schema:      schema("session", session), Run: run(e.peek)},
 		{Name: "session_stop", Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 			Description: "Stop a background session that you started. A message starts it again.",
-			Schema:      schema("session", session, `"force":{"type":"boolean","description":"also one you did not start; only when the user asked for it"}`),
+			Schema:      schema("session", sessionOrGroup, `"force":{"type":"boolean","description":"also one you did not start; only when the user asked for it"}`),
 			Run:         run(e.stop)},
 		{Name: "message_status", Annotations: readOnly,
 			Description: "What became of messages you sent to sessions: queued, written, seen or dropped.",
@@ -268,6 +276,12 @@ func (e Env) result(ctx context.Context, a struct {
 	bySession
 	Turn int `json:"turn"`
 }) (string, any, error) {
+	if isGroup(a.Session) {
+		if a.Turn != 0 {
+			return "", nil, errors.New("[bad_request] turn is for one session, not for a group")
+		}
+		return e.waitFor(ctx, []string{a.Session}, false, 0)
+	}
 	var r daemon.ResultReply
 	if err := e.Ask(ctx, map[string]any{"op": "result", "to": a.Session, "n": a.Turn}, &r, 2*time.Minute); err != nil {
 		return "", nil, err
@@ -292,8 +306,12 @@ func (e Env) wait(ctx context.Context, a struct {
 	if a.Seconds != nil {
 		secs = min(max(*a.Seconds, 0), maxWait)
 	}
+	return e.waitFor(ctx, a.Sessions, a.Any, secs)
+}
+
+func (e Env) waitFor(ctx context.Context, sessions []string, anyOne bool, secs float64) (string, any, error) {
 	var r daemon.WaitReply
-	if err := e.Ask(ctx, map[string]any{"op": "wait", "addrs": a.Sessions, "any": a.Any, "wait": secs}, &r, time.Duration(secs*float64(time.Second))+2*time.Minute); err != nil {
+	if err := e.Ask(ctx, map[string]any{"op": "wait", "addrs": sessions, "any": anyOne, "wait": secs}, &r, time.Duration(secs*float64(time.Second))+2*time.Minute); err != nil {
 		return "", nil, err
 	}
 	out := struct {
@@ -308,13 +326,17 @@ func (e Env) wait(ctx context.Context, a struct {
 			done++
 		}
 		if x.Code != "" {
-			fmt.Fprintf(&b, "%s: [%s] %s\n", a.Sessions[i], x.Code, x.Error)
+			name := cmp.Or(x.Alias, x.Addr)
+			if name == "" && i < len(sessions) { // a daemon from before groups
+				name = sessions[i]
+			}
+			fmt.Fprintf(&b, "%s: [%s] %s\n", name, x.Code, x.Error)
 			continue
 		}
 		b.WriteString(resultText(*x))
 		x.Text = cut(x.Text)
 	}
-	if out.TimedOut = done < len(r.Results) && !(a.Any && done > 0); out.TimedOut {
+	if out.TimedOut = done < len(r.Results) && !(anyOne && done > 0); out.TimedOut {
 		b.WriteString("Not all are done yet: call session_wait again.\n")
 	}
 	return b.String(), out, nil
@@ -343,26 +365,51 @@ func (e Env) stop(ctx context.Context, a struct {
 	if r.Code != "" {
 		return "", nil, fmt.Errorf("[%s] %s", r.Code, r.Error)
 	}
-	if r.ID == me {
-		return "", nil, errors.New("[bad_request] that is this session")
+	targets := r.Tree // of a group
+	if r.Group == "" {
+		targets = []daemon.StopReply{r}
+	}
+	for _, x := range targets {
+		if x.ID == me {
+			if r.Group != "" {
+				return "", nil, fmt.Errorf("[bad_request] this session is in the group %s: stop the others one by one", r.Group)
+			}
+			return "", nil, errors.New("[bad_request] that is this session")
+		}
 	}
 	if !a.Force {
 		all, err := e.list(ctx)
 		if err != nil {
 			return "", nil, err
 		}
-		for _, x := range all {
-			if x.ID == r.ID && x.Parent != me {
-				return "", nil, fmt.Errorf("[not_yours] you did not start %s: ask your user, then use force", r.ID)
+		for _, t := range targets {
+			for _, x := range all {
+				if x.ID == t.ID && x.Parent != me {
+					return "", nil, fmt.Errorf("[not_yours] you did not start %s: ask your user, then use force", t.ID)
+				}
 			}
 		}
 	}
 	r = daemon.StopReply{}
-	if err := e.Ask(ctx, map[string]any{"op": "stop", "to": a.Session}, &r, 2*time.Minute); err != nil {
+	if err := e.Ask(ctx, map[string]any{"op": "stop", "to": a.Session}, &r, 5*time.Minute); err != nil {
 		return "", nil, err
 	}
 	if r.Code != "" {
-		return "", nil, fmt.Errorf("[%s] %s", r.Code, r.Error)
+		var left strings.Builder
+		for _, x := range r.Tree {
+			if x.Code != "" {
+				fmt.Fprintf(&left, "; %s: [%s] %s", x.ID, x.Code, x.Error)
+			}
+		}
+		return "", nil, fmt.Errorf("[%s] %s%s", r.Code, r.Error, left.String())
+	}
+	if r.Group != "" {
+		var b strings.Builder
+		fmt.Fprintf(&b, "group %s: %d session(s) stopped\n", r.Group, len(r.Tree))
+		for _, x := range r.Tree {
+			fmt.Fprintf(&b, "%s %s\n", x.ID, x.Alias)
+		}
+		return b.String(), r, nil
 	}
 	return r.ID + ": " + r.Result, r, nil
 }

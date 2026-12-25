@@ -116,7 +116,7 @@ func (d *Daemon) machines() MachinesReply {
 type ResolveReply struct {
 	OpError
 	Input   string `json:"input"`
-	Kind    string `json:"kind,omitempty"` // session, broadcast, machine
+	Kind    string `json:"kind,omitempty"` // session, broadcast, machine, group
 	ID      string `json:"id,omitempty"`
 	Alias   string `json:"alias,omitempty"`
 	Machine string `json:"machine,omitempty"`
@@ -142,6 +142,9 @@ func (d *Daemon) resolveOp(addr string) ResolveReply {
 		return r
 	case strings.HasPrefix(dest, "@machine:"):
 		r.Kind, r.Machine = "machine", strings.TrimPrefix(dest, "@machine:")
+		return r
+	case strings.HasPrefix(dest, groupPrefix):
+		r.Kind, r.Address = "group", "uds:"+d.Peers.GroupSocket(strings.TrimPrefix(dest, groupPrefix))
 		return r
 	}
 	e, ok := d.Registry.Get(entity.ID(dest))

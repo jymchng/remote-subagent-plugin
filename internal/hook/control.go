@@ -19,6 +19,7 @@ import (
 //	@alias /peek                   what the session is doing now (PRD-27)
 //	@alias /fetch                  its work, as a branch of the repository the caller is in (PRD-25)
 //	@alias /move <machine|auto>    move the session to another machine
+//	@group:name /kill|/result      the same for every session of a group (PRD-30); /wait takes @group:name too
 //	/wait [any] [SECONDS] a b      wait until all of these sessions, or any, are done, and show their answers
 //
 // A prompt that is none of these is a task and goes to the Spawner as usual. The daemon
@@ -45,10 +46,10 @@ type Control interface {
 const DefaultWaitFor = 10 * time.Minute
 
 // controlRe matches "@<target> /kill": target is "[REMOTE]machine/id", "[LOCAL]machine/id", "machine/id" or an alias.
-var controlRe = lazyre.New(`^@\s*((?:\[(?:REMOTE|LOCAL)\]\s*)?[A-Za-z0-9_./-]+)\s+/(kill|result|peek|fetch|move)(?:\s+([a-z0-9][a-z0-9-]*))?\s*$`)
+var controlRe = lazyre.New(`^@\s*((?:\[(?:REMOTE|LOCAL)\]\s*|group:)?[A-Za-z0-9_./-]+)\s+/(kill|result|peek|fetch|move)(?:\s+([a-z0-9][a-z0-9-]*))?\s*$`)
 
 // waitRe matches "/wait [any] [SECONDS|DURATION] <target>...".
-var waitRe = lazyre.New(`^/wait((?:[ \t]+[@A-Za-z0-9_./\[\]-]+)+)$`)
+var waitRe = lazyre.New(`^/wait((?:[ \t]+(?:@group:)?[@A-Za-z0-9_./\[\]-]+)+)$`)
 
 // controlReply returns (reply, true) when prompt is a control command.
 func (h *Handler) controlReply(ctx context.Context, kind Kind, prompt, cwd string) (string, bool) {

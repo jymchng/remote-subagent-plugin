@@ -241,6 +241,7 @@ func (d *Daemon) deliverLocalMany(ctx context.Context, to entity.ID, lines []mes
 
 func (d *Daemon) inventoryLine() (string, []byte) {
 	rec := d.Inventory.Current()
+	rec.Room = d.life.free()
 	b, _ := json.Marshal(rec)
 	return rec.Line(), b
 }
@@ -437,6 +438,9 @@ func (c controlAdapter) List(ctx context.Context) string {
 }
 
 func (c controlAdapter) Stop(ctx context.Context, addr string) string {
+	if g, ok := groupOf(addr); ok {
+		return stopGroupText(c.d.stopGroup(ctx, g, false))
+	}
 	r := c.d.stop(ctx, addr, false)
 	if r.Result == "" {
 		return fmt.Sprintf("Could not stop %s: %s (%s).", addr, r.Error, r.Code)
