@@ -94,6 +94,7 @@ func TestFanOutPutsEachItemInOnceAndNamesTheGroup(t *testing.T) {
 }
 
 func TestFanOutThatFailsInPartKeepsTheRest(t *testing.T) {
+	t.Setenv("FAKE_BAD_MODEL", "nope")
 	r := policyRig(t)
 	liveBG(t, r.d, "aaaaaaaa", "w-2")
 	res, err := r.fan(hook.SpawnRequest{Alias: "w", Wait: long, Fan: hook.Fan{Count: 3}})
@@ -104,7 +105,6 @@ func TestFanOutThatFailsInPartKeepsTheRest(t *testing.T) {
 		t.Errorf("the group has %v: a session of that name that was there before is not in it", got)
 	}
 	// what claude refuses fails alone too, and leaves no name behind
-	t.Setenv("FAKE_BAD_MODEL", "nope")
 	res, err = r.fan(hook.SpawnRequest{Alias: "x", Model: "nope", Fan: hook.Fan{Count: 2}})
 	if err != nil || res.Started() != 0 {
 		t.Fatalf("%+v %v", res, err)
@@ -443,8 +443,14 @@ func TestAdmitAllIsAllOrNothing(t *testing.T) {
 	d := treeDaemon(t, TreeLimits{Live: 3, Total: 5})
 	fg := d.seed(t, "alpha/00000001", "", "", 0, 0)
 	boss := d.seed(t, "alpha/00000002", string(fg), string(fg), 1, 1)
+	next := 0
 	ask := func(n int) ([]func(bool), string) {
-		_, done, err := d.admitAll(context.Background(), boss, make([]string, n), 0, false, true)
+		var names []string
+		for range n {
+			next++
+			names = append(names, fmt.Sprintf("s%d", next))
+		}
+		_, done, err := d.admitAll(context.Background(), boss, names, 0, false, true)
 		return done, errCodeOf(err)
 	}
 	if _, code := ask(4); code != codeTreeBudget {

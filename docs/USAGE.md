@@ -36,6 +36,9 @@ The new session does not see your conversation, so put everything it needs into 
 | `--max-turns <n>` | stop it after `n` turns, and refuse messages after that; default no limit |
 | `--worktree <base>` | give the session a Git worktree and branch of its own, made from `<base>` (`HEAD`, `main`, a commit) of the repository at `--cwd` |
 | `--repo <dir>` | give the session a copy of your Git repository, with your uncommitted changes, on whichever machine it runs; `.` is the directory you are in. See [Your repository on another machine](#your-repository-on-another-machine) |
+| `--count <n>` | start `n` sessions with the same task. See [Several sessions at once, and groups](#several-sessions-at-once-and-groups) |
+| `--each "<a>\|<b>\|<c>"`, `--each-file <file>` | start one session per item, or per line of a file of yours, with `{item}` and `{index}` in the task replaced |
+| `--group <name>` | put what is started in this group |
 | `--repo-untracked <true\|false>` | with `--repo`: send untracked files too, except those Git ignores. On the command line it takes no value |
 
 Only for a remote session:
@@ -46,9 +49,11 @@ Only for a remote session:
 | `--min-ram <size>`, `--min-disk <size>` | with `auto`: at least this much free, such as `16g` |
 | `--tag <tag>` | with `auto`: only machines with this tag (`machine.tags` in their settings) |
 | `--exclude <machine>` | with `auto`: not this one |
+| `--spread machine` | with `auto` and several sessions: no machine gets a second one before every other that can take one has one |
 
 Some prompts of an Agent call start nothing: `/machines` lists the machines, `/list` the sessions, `@<alias> /kill` stops a
 session, `@<alias> /peek` says what it is doing, and `@<alias> /result` and `/wait` read answers (next section).
+`@group:<name>` works in place of the alias for `/kill` and `/result`, and in `/wait`.
 `@<alias> /fetch` and `@<alias> /move <machine>` are [further down](#your-repository-on-another-machine). Claude also has
 most of these as [tools](#tools-for-claude).
 
@@ -87,6 +92,52 @@ In Claude, the prompts are `@builder /result` and `/wait [any] [SECONDS] tests d
 
 What is said in a foreground session cannot be read this way. Results, notices and `--worktree` need 2.9.0 or later on the
 machine that runs the session; `rsap peek`, `--repo`, `rsap fetch`, `rsap cp` and `rsap move` need 2.10.1.
+
+## Several sessions at once, and groups
+
+```
+rsap spawn remote --name review --count 4 --spread machine "Review the last commit for bugs."
+rsap spawn remote --name port --each "linux|darwin|windows" --repo . "{index}. Port the build to {item} and commit."
+rsap wait @group:port
+```
+
+The sessions are called `port-1`, `port-2` and so on, and are a group: `port`, or what `--group` says. In Claude it is one
+Agent call with the same flags and one reply, which lists every session with its address and the group's address.
+
+- `{item}` and `{index}` (from 1) are replaced as plain text, in the task and nowhere else, and once: an item that contains
+  `{index}` stays as it is. The lines of `--each-file` are the items, without blank ones; the file may have 256 KiB. A
+  relative path starts at the directory of the caller, on the machine of the caller.
+- Every session gets its own time limits, and with `--worktree` or `--repo` its own directory and branch.
+- **Refused as a whole**, before anything starts: more than `spawn.max_count` sessions (16), more than a session that calls may
+  [still start](#sessions-that-start-sessions), or more than the machines have room for by their free RAM and disk and by
+  `session.max_running`. With `auto` each session is placed with the ones before it counted as load.
+- After that each session stands alone. One that fails is listed with its error code, and the others run. When the call is broken
+  off, what it had begun goes on, and is in the group. A calling session is then told in a message.
+- On a machine with `session.max_running`, each new session may stop the one idle longest there, as a single spawn does, also
+  one that somebody else started. A message wakes it. `--idle-stop 0` protects a session from this.
+
+A group is a name for sessions, on any machines:
+
+```
+rsap group ls
+rsap group add reviewers tests lint      # makes the group when there is none
+rsap group rm reviewers lint             # the session goes on
+rsap send @group:reviewers "Stop at the first bug."
+rsap wait @group:reviewers --any         # --all, the default: until the last one is done
+rsap result @group:reviewers             # the last answer of each
+rsap stop @group:reviewers               # asks first; what they started themselves goes on
+```
+
+A session writes to `uds:~/.rsap/peers/@group:<name>.sock`. The message goes to every session of the group that runs, once, and not to the
+sender. Each answers for itself. A stopped session does not get it and is not woken. Sessions you opened yourself can be in a group:
+they get its messages, and `wait`, `result` and `stop` leave them out.
+
+Groups of the same name made on two machines are one group. When two machines change a group while they cannot reach each
+other, both changes count, and for each session the latest one. A session that [moves](#moving-a-session-to-another-machine) stays in its groups. A group is
+forgotten a day after its last session is gone from the mesh (`group.gc_after`).
+
+Machines with an older RSAP know nothing of groups. Their sessions can be in one and get its messages, and new ones can be placed there. Only
+`@group:<name>` does not exist on such a machine: a session there cannot write to the group.
 
 ## Several sessions in one repository
 
@@ -358,6 +409,8 @@ overrides it. Keys marked "yes" apply with `rsap config reload`, the others afte
 | `spawn.max_depth` | `3` |  | how deep sessions may start sessions (1: only sessions you started yourself may) |
 | `spawn.max_tree` | `16` |  | live sessions started by spawned sessions, per tree |
 | `spawn.max_tree_total` | `64` |  | the same over a tree's life, ended sessions included |
+| `spawn.max_count` | `16` | yes | sessions that one call may start (spawn --count, --each, --each-file) |
+| `group.gc_after` | `24h` | yes | forget a group this long after its last session is gone from the mesh (0: never) |
 | `session.default_timeout` | `0` | yes | stop new sessions this long after they were started, like spawn --timeout (0: never) |
 | `session.default_idle_stop` | `0` | yes | stop new sessions after this long without work, like spawn --idle-stop; a message wakes them (0: never) |
 | `session.max_running` | `0` | yes | sessions started by RSAP that may run here at once: one more stops the one idle longest, or is refused (0: no limit) |
@@ -392,6 +445,8 @@ A refused Agent call answers `[RSAP ERROR <code>]`, `rsap spawn` prints `[<code>
 | `alias_taken` | another session of the mesh has this name: choose another |
 | `depth_exceeded` | the caller may not start sessions, or not this deep: see [above](#sessions-that-start-sessions) |
 | `tree_budget` | the tree is full: stop finished sessions, or let the caller do the rest itself |
+| `fan_out_limit` | one call may start `spawn.max_count` sessions |
+| `partly_started`, `none_started` | of a call for several sessions: some, or all, did not start; each is listed with its own code |
 | `machine_full` | the machine runs as many sessions as `session.max_running` allows, and none is idle: wait, stop one, or use another machine |
 | `time_limit_reached`, `turn_budget_exhausted` | the session has used up its `--timeout` or `--max-turns`: `rsap policy set` gives it more |
 | `workspace_too_large`, `workspace_excluded`, `no_repository`, `git_missing` | the repository of `--repo` cannot be sent; the message says why |

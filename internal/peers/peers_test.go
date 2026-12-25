@@ -787,3 +787,27 @@ func TestEnsureCreatesTheSocketBeforeReturning(t *testing.T) {
 		t.Fatal("Ensure reported a socket for an unregistered entity")
 	}
 }
+
+// A group's socket (PRD-30) is there as long as a machine says something about the group, and its record gets none.
+func TestGroupSocket(t *testing.T) {
+	reg := registry.New("m1")
+	p := start(t, Config{}, reg, &fakeHandler{})
+	reg.Put(ent("m1", 1))
+	if err := reg.GroupAdd("review", string(ent("m1", 1).ID)); err != nil {
+		t.Fatal(err)
+	}
+	path := p.GroupSocket("review")
+	waitFor(t, 2*time.Second, "group socket", func() bool { return exists(path) })
+	if r := roundTrip(t, path, "{}"); r != `{"ok":true,"dest":"@group:review"}` {
+		t.Error(r)
+	}
+	for _, e := range reg.Snapshot().All() {
+		if registry.GroupName(e) != "" && exists(p.SocketFor(*e)) {
+			t.Error("the record of the group has a socket")
+		}
+	}
+	if err := reg.GroupWithdraw("review", string(ent("m1", 1).ID)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Second, "group socket gone", func() bool { return !exists(path) })
+}

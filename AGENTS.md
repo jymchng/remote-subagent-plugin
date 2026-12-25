@@ -41,7 +41,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 
 | package | role |
 |---|---|
-| `entity`, `registry` | session identity (`machine/id`, alias) and the in-memory table with Watch |
+| `entity`, `registry` | session identity (`machine/id`, alias) and the in-memory table with Watch; `registry/groups.go`: groups (PRD-30), one record per machine and group that older versions take for the trace of a moved session |
 | `wire` | Claude Code cross-session message lines (parse, rewrite `from`) |
 | `router`, `peers` | sharded delivery behind a paced inbox per session (`inbox.go`); one silent UDS per session under `~/.rsap/peers/` (`Peers.Ensure` makes a socket exist before a reply names it) |
 | `discover`, `inventory`, `spawn` | find sessions, report CPU/RAM/disk, start `claude --bg` (resource guard: 512 MiB RAM and disk) |
@@ -228,6 +228,7 @@ Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-ma
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
 - `tests/w8_reach_e2e.sh`: outbound-only machines, a join through a member, links over a real `sshd` (needs `sshd`).
 - `tests/nested_e2e.sh`: sessions that start sessions, on two daemons with a fake claude: rights, budgets, `stop --tree`.
+- `tests/groups_e2e.sh`: fan-out spawns and groups, on three daemons with a fake claude; `GROUPS_OLD=<older rsap>` runs one of them with that version.
 - `tests/results_e2e.sh`: results, waiting, notices to the parent and worktrees, on two daemons with a fake claude;
   `tests/w9_results_e2e.sh` is the same with real Claude Code.
 - `tests/lifecycle_e2e.sh`: time limits, idle stops, turn budgets, `session.max_running` and `rsap gc`, on two daemons with a fake claude.

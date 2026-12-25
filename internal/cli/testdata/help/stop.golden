@@ -1,4 +1,5 @@
 usage: rsap stop [--tree | --keep-workdir] <addr> [--yes] [--json]
+       rsap stop @group:<name> [--yes] [--json]
 
 Stop a background session. --tree also stops every session below it, the deepest first;
 given a foreground session it stops only those below. --keep-workdir keeps its work dir from

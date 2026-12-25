@@ -1,9 +1,11 @@
 usage: rsap result <addr> [--turn N] [--json]
+       rsap result @group:<name> [--json]
 
 What a background session of any machine answered in its last finished turn, or in turn N.
 The answer goes to stdout, the state to stderr: working (it prints the answer before that),
 done, needs_input (it has stopped to ask something), failed (an API error) or ended (it
-stopped in the middle of a turn). Exits 8 when no turn has finished yet.
+stopped in the middle of a turn). Exits 8 when no turn has finished yet. For a group it
+prints the answer of every member, with the exit codes of `rsap wait`.
 
 exit codes:
   0  ok

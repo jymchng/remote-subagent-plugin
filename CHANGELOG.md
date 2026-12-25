@@ -5,6 +5,18 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+### Added
+- One call can start several sessions (PRD-30), from the Agent tool, `rsap spawn` and the MCP server: `--count 4` with the same task, or `--each "linux|darwin"` and
+  `--each-file <file>` with one per item, where `{item}` and `{index}` in the task are replaced. One reply lists them all. The whole call is checked against the caller's
+  rights and budgets and the room on the machines before the first session starts. `--spread machine` puts them on as many machines as it can.
+- Groups of sessions: `--group <name>`, or the name of the call that started them. `@group:<name>` takes messages for all of them, and works with
+  `rsap send`, `wait`, `result` and `stop`, with `/result`, `/kill` and `/wait`, and in the MCP tools. `rsap group ls|add|rm` shows and changes groups. A mesh with older machines keeps
+  working; a session on one of those can be in a group but cannot write to it.
+- Settings `spawn.max_count` (16) and `group.gc_after` (24h). `rsap wait --all` is the default, spelled out.
+
+### Changed
+- A broadcast (`@all`, `@machine:<name>`) whose messages were all queued says `queued` and no longer `partial`, and one that reached only some says which it missed and why.
+
 ## [2.15.0] - 2026-12-25
 
 ### Added
