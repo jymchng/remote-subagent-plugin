@@ -116,6 +116,7 @@ type conv struct {
 	mcp   []string
 	env   []string
 	mode  string                                               // fdx: as a client set it
+	held  bool                                                 // fdx: a terminal is attached
 	tools func(name string, in json.RawMessage) (string, bool) // before mcp
 }
 
@@ -550,10 +551,24 @@ func fdxSession(args []string) {
 					Payload struct {
 						Text, From, Name, Mode string
 						ReplyTo                string `json:"reply_to"`
+						Client                 string
 					}
 				}
 				must(json.Unmarshal(b, &q))
 				var out any = map[string]any{}
+				if q.Method == "system.hello" && q.Payload.Client == "terminal" {
+					c.mu.Lock()
+					c.held = true
+					c.mu.Unlock()
+				}
+				c.mu.Lock()
+				held := c.held
+				c.mu.Unlock()
+				if held && (q.Method == "session.set_mode" || q.Method == "agent.send_message" && q.Payload.From == "") {
+					writeFrame(k, map[string]any{"version": 1, "type": "response", "request_id": q.ID, "success": false,
+						"payload": map[string]any{"error": "forbidden", "message": "method requires the controller role"}})
+					continue
+				}
 				switch q.Method {
 				case "session.set_mode":
 					c.mu.Lock()

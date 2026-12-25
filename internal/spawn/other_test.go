@@ -103,7 +103,7 @@ func TestOtherAgentLifecycle(t *testing.T) {
 }
 
 func TestOtherAgentRefusals(t *testing.T) {
-	w := newOtherWorld(t, "onlybash")
+	w := newOtherWorld(t, "onlybash", "fdx")
 	for name, c := range map[string]struct {
 		req  Request
 		code Code
@@ -112,6 +112,7 @@ func TestOtherAgentRefusals(t *testing.T) {
 		"switched off":     {Request{With: "codex"}, CodeAgentMissing},
 		"no approvals":     {Request{With: "onlybash", Mode: "bypassPermissions"}, ""},
 		"starting others":  {Request{With: "onlybash", Tree: entity.Tree{Grant: 1}}, CodeNotSupported},
+		"a mode to come":   {Request{With: "fdx", Mode: "dontAsk"}, "unsupported_version"}, // the fake is 4.0.121
 		"an agent of ours": {Request{With: "onlybash", Agent: "Explore"}, CodeNotSupported},
 	} {
 		c.req.Prompt, c.req.Cwd, c.req.Alias, c.req.Label = "SAY x", w.work, "x", entity.LabelLocal

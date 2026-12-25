@@ -5,6 +5,16 @@ All notable changes to RSAP are recorded here. Format:
 
 ## [Unreleased]
 
+## [2.13.2] - 2026-12-25
+
+### Added
+- `--mode dontAsk` for sessions of fdx, with fdx 4.0.158 or later: what your rules do not allow is declined, and the session goes on.
+
+### Changed
+- A session of fdx 4.0.157 or later takes messages while a terminal shows it. With an older fdx the error says which version is needed.
+- The hint about a permission request that onlybash does not show names the version that shows it, 0.8.174.
+- The guide and the README state the limits of fdx and onlybash as they are now.
+
 ## [2.13.1] - 2026-12-24
 
 ### Fixed
