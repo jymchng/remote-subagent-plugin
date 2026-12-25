@@ -102,4 +102,5 @@ follow, and an interactive attach.
   permission prompts, which RSAP leaves to a person (PRD-24, PRD-37 R8). SSH asks for a login on that machine, so `rsap attach` prints
   `ssh -t <host> '$SHELL -lc "rsap attach <alias>"'`, with the address the mesh knows, or the registered SSH host.
   Other machines choose that address, so only a plain host name or IP address gets into the line, and otherwise the machine's name.
-- **Tests.** `spawn/log_test.go`, `daemon/inspect_test.go`, `cli/log_test.go`, `tests/inspect_e2e.sh`.
+- **Tests.** `spawn/log_test.go`, `daemon/inspect_test.go`, `cli/log_test.go`, `tests/inspect_e2e.sh`. With real Claude Code (2.1.358, two daemons on one host):
+  `tests/w13_inspect_e2e.sh`.
