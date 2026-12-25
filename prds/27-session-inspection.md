@@ -1,6 +1,6 @@
 # PRD-27: Session inspection: progress, transcript and attach
 
-Status: R1 (`rsap peek`, `@x /peek`) built in 2.10.1 (2026-12-23); the rest proposed. Builds on PRD-24 (turn watcher) and PRD-18 (observability).
+Status: R1 (`rsap peek`, `@x /peek`) built in 2.10.1 (2026-12-23); `rsap attach` for local sessions in 2.11.0; the rest scheduled (Wave 7). Builds on PRD-24 (turn watcher) and PRD-18 (observability).
 
 ## Summary
 

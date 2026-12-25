@@ -1,6 +1,6 @@
 # PRD-33: macOS as a full mesh member
 
-Status: proposed (2026-12-19). Extends PRD-10, PRD-15, PRD-17 and PRD-20.
+Status: scheduled (Wave 9). Extends PRD-10, PRD-15, PRD-17 and PRD-20.
 
 ## Summary
 
