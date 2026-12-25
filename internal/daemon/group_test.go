@@ -530,3 +530,85 @@ func TestGroupMessageIsSeenByEachMemberOnce(t *testing.T) {
 		}
 	}
 }
+
+// The figures of a machine are a little old: when it turns out to be full, --machine auto takes the next one, and only a
+// session that no machine takes fails.
+func TestFanOutGoesToTheNextMachineWhenOneIsFull(t *testing.T) {
+	a, b := twoDaemons(t)
+	limit := func(d *Daemon, n string) {
+		t.Helper()
+		if err := os.WriteFile(config.File(d.cfg.Home), []byte("[session]\nmax_running = "+n+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if rep := d.Reload(); rep.Error != "" {
+			t.Fatalf("%+v", rep)
+		}
+	}
+	old := func() {
+		rec := b.Inventory.Current()
+		rec.Room = nil
+		a.inv.put("beta", rec, time.Now().Add(time.Hour))
+	}
+	fan := func(name string) hook.FanResult {
+		t.Helper()
+		old()
+		res, err := a.fanOut(context.Background(), hook.SpawnRequest{Kind: hook.KindRemote, Machine: "auto", Alias: name, Task: "go", Fan: hook.Fan{Count: 2, Spread: hook.SpreadMachine}, Policy: entity.Policy{IdleStop: entity.None}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	busy := entity.Entity{ID: "beta/00000001", Machine: "beta", Role: entity.RoleBG, Label: entity.LabelLocal, Status: entity.StatusBusy}
+	if err := b.Registry.Put(busy); err != nil {
+		t.Fatal(err)
+	}
+	limit(b, "1")
+	if n := b.life.free(); n == nil || *n != 0 {
+		t.Fatalf("free %v", n)
+	}
+	res := fan("w")
+	if res.Started() != 2 || res.Items[0].Machine != "alpha" || res.Items[1].Machine != "alpha" || !strings.Contains(res.Items[0].Res.Placement, "this machine") {
+		t.Fatalf("%+v", res)
+	}
+	limit(a, "3") // room for one more
+	res = fan("x")
+	if res.Started() != 1 {
+		t.Fatalf("%+v", res)
+	}
+	for _, it := range res.Items {
+		if it.Err != nil && errCode(it.Err) != string(spawn.CodeMachineFull) {
+			t.Errorf("%v", it.Err)
+		}
+	}
+	if got := membersOf(a, "x"); len(got) != 1 {
+		t.Errorf("the group has %v", got)
+	}
+}
+
+func TestSpawnOpWithSeveral(t *testing.T) {
+	r := policyRig(t)
+	boss, _ := liveBG(t, r.d, "bbbbbbbb", "boss")
+	dir := t.TempDir()
+	_ = r.d.Registry.Update(boss.ID, func(e *entity.Entity) { e.Role, e.Label, e.Cwd = entity.RoleFG, "", dir })
+	if err := os.WriteFile(filepath.Join(dir, "items"), []byte("one\ntwo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	file := adminRequest{Prompt: "say {item}", Alias: "w", Wait: 20, Fan: hook.Fan{EachFile: "items"}}
+	if s := r.d.spawnLocal(ctx, file); s.Code != "bad_request" { // a shell sends an absolute path
+		t.Errorf("%+v", s)
+	}
+	file.CallerID = string(boss.ID)
+	s := r.d.spawnLocal(ctx, file)
+	if !s.OK || len(s.Sessions) != 2 || s.Sessions[1].Item != "two" || !strings.HasPrefix(s.Sessions[1].FirstReply, "reply to: say two") || !strings.HasSuffix(s.GroupAddress, "/@group:w.sock") {
+		t.Errorf("%+v", s)
+	}
+	s = r.d.spawnLocal(ctx, adminRequest{Prompt: "x", Alias: "one", Wait: 20, Fan: hook.Fan{Group: "w"}})
+	if !s.OK || s.Group != "w" || s.ID == "" || !strings.HasSuffix(s.GroupAddress, "/@group:w.sock") {
+		t.Errorf("%+v", s)
+	}
+	liveBG(t, r.d, "aaaaaaaa", "p-1")
+	if s = r.d.spawnLocal(ctx, adminRequest{Prompt: "x", Alias: "p", Fan: hook.Fan{Count: 2}}); s.OK || s.Code != hook.CodePartly || len(s.Sessions) != 2 {
+		t.Errorf("%+v", s)
+	}
+}
