@@ -117,3 +117,18 @@ func (t *tally) sum() {
 		t.m[m] = s
 	}
 }
+
+// Each calls f with every entity, in no order, until it returns false: for periodic work, which has no use for All's
+// copy and sort. The registry may be written to meanwhile; s does not change.
+func (s *Snapshot) Each(f func(*entity.Entity) bool) {
+	for _, sh := range s.ids {
+		if sh == nil {
+			continue
+		}
+		for _, e := range sh.m {
+			if !f(e) {
+				return
+			}
+		}
+	}
+}

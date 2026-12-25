@@ -857,8 +857,8 @@ func (s *Spawner) ScanOthers(ctx context.Context) {
 
 // dropLost removes the user's sessions that the registry still has from before the daemon restarted and that are not open now.
 func (s *Spawner) dropLost(name string) {
-	for _, e := range s.reg.Snapshot().All() {
-		if e.Machine == s.cfg.Machine && e.Role == entity.RoleFG && e.With() == name && s.other(e.ID) == nil {
+	for e := range s.reg.Snapshot().Each { // every 20 s for each agent
+		if e.Role == entity.RoleFG && e.Machine == s.cfg.Machine && e.With() == name && s.other(e.ID) == nil {
 			_ = s.reg.Remove(e.ID)
 		}
 	}

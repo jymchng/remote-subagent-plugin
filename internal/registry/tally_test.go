@@ -147,3 +147,26 @@ func BenchmarkTallyFromScratch10k(b *testing.B) {
 		r.Tally()
 	}
 }
+
+func TestEach(t *testing.T) {
+	r := New("m0")
+	for i := range 700 {
+		id, _ := entity.MakeID("m0", fmt.Sprintf("%08x", i))
+		if err := r.Put(entity.Entity{ID: id, Machine: "m0", Role: entity.RoleBG, Status: entity.StatusIdle}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := map[entity.ID]bool{}
+	for e := range r.Snapshot().Each {
+		seen[e.ID] = true
+		if err := r.Remove(e.ID); err != nil { // the snapshot stays as it was
+			t.Fatal(err)
+		}
+	}
+	if len(seen) != 700 || r.Snapshot().Len() != 0 {
+		t.Fatalf("saw %d, left %d", len(seen), r.Snapshot().Len())
+	}
+	for range r.Snapshot().Each {
+		t.Fatal("an entity in an empty registry")
+	}
+}
