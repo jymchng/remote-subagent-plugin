@@ -45,6 +45,12 @@ func (r *reader) noted(s string) bool {
 	return strings.Contains(strings.Join(r.notes, "\n"), s)
 }
 
+// allowRaw lets the other machines read the transcripts of d unredacted.
+func allowRaw(t *testing.T, d *Daemon) {
+	writeTOML(t, d.cfg.Home, "[inspect]\nraw = true\n")
+	d.Reload()
+}
+
 func readFrom(t *testing.T, d *Daemon, addr string, l meshproto.LogRequest) *reader {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -98,6 +104,7 @@ func farSession(t *testing.T, a, b *Daemon, alias string) entity.Entity {
 // owner's daemon restarts (R3).
 func TestFollowLosesAndRepeatsNothing(t *testing.T) {
 	a, b := twoDaemons(t)
+	allowRaw(t, b)
 	e := farSession(t, a, b, "far")
 	write := func(lines ...string) { transcript(t, b.cfg.ClaudeHome, e, lines...) }
 	write(turn("one")...)
@@ -145,6 +152,7 @@ func TestFollowLosesAndRepeatsNothing(t *testing.T) {
 func TestFollowASessionThatMoves(t *testing.T) {
 	t.Setenv("FAKE_LISTEN", "1")
 	a, b := twoDaemons(t)
+	allowRaw(t, b)
 	e := mover(t, a, b, hook.NotifyOff, "")
 	r := readFrom(t, a, "nomad", meshproto.LogRequest{N: 1000, Raw: true, Follow: true})
 	until(t, long, "it is read", func() bool { return r.text() != "" && r.text() == transcriptOf(a, e.SessionID) })
@@ -316,6 +324,7 @@ func TestStreamLease(t *testing.T) {
 // A client that does not read holds up neither messages nor other readers, and leaves nothing behind when it goes.
 func TestSlowReader(t *testing.T) {
 	a, b := twoDaemons(t)
+	allowRaw(t, b)
 	e, in := liveBG(t, b, "abcdef01", "far")
 	<-b.settled
 	until(t, long, "alpha knows the session", func() bool { _, ok := a.Registry.ByAlias("far"); return ok })
