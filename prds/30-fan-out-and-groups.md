@@ -1,6 +1,6 @@
 # PRD-30: Fan-out spawns and session groups
 
-Status: proposed (2026-12-19). Builds on PRD-08 (broadcast), PRD-13 (placement) and PRD-24 (wait).
+Status: scheduled (Wave 7). Builds on PRD-08 (broadcast), PRD-13 (placement) and PRD-24 (wait).
 
 ## Summary
 

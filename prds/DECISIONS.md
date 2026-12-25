@@ -131,3 +131,9 @@ these. A change here needs the user's say-so.
   spawn allowed it, up to the depth and tree budgets of PRD-29 (built).
 - D34. **Other coding agents** (user, 2026-12-23): sessions of Codex, fdx, onlybash and OpenCode run in the mesh next to those
   of Claude Code (PRD-37). RSAP answers no permission request for them and never switches approvals off.
+
+## Round 9 (Waves 6 to 9)
+
+- D35. **Nothing ends or deletes unasked** (integration owner, 2026-12-25, open to revision by the user): idle stop, time limits, the cap on
+  running sessions and the clean-up of PRD-26 are off by default. PRD-26 first proposed them on. An idle session can hold
+  background shells, and a work dir can hold the only copy of its work.

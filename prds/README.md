@@ -61,9 +61,14 @@ is scheduled; PRD-29 (D33, revising D24) and PRD-35 (D32) were agreed on 2026-12
 | 35 | [SSH spawn](35-ssh-spawn.md) | Spawn on any machine reachable by `ssh` with no install or join: a guest daemon started over SSH, sponsored by the caller's daemon; `rsap ssh add|test|promote|rm` (adds D32) | 32 (SSH carrier) |
 | 36 | [What to take from T3 Code](36-what-to-take-from-t3-code.md) | Comparison with T3 Code; `rsap send --wait`, needs-input state, `--worktree` | 24 |
 | 37 | [Other coding agents](37-other-coding-agents.md) | Built: sessions of Codex, fdx, onlybash and OpenCode in the mesh, one driver each | 24, 28 |
+| 38 | [Test coverage](38-test-coverage.md) | Coverage of the whole module measured in CI, above 80% | |
+| 39 | [Delivery cost](39-delivery-cost.md) | Less CPU per message between machines, a shorter tail (S3, S6) | |
+| 40 | [Idle cost](40-idle-cost.md) | No periodic work that finds nothing new (S10) | |
+| 41 | [Hook time and context](41-context-and-hook-cost.md) | A budget for the SessionStart text, faster hooks | |
+| 42 | [Usage](42-usage-accounting.md) | Tokens and time per session, tree and machine; `--max-tokens` | 26, 27 |
+| 43 | [Spawn templates](43-spawn-templates.md) | A name for a combination of spawn flags | 26, 30, 31, 34 |
 
-Suggested order of what is left: 26 (the
-largest gain in what remote sessions cost), then 30, the rest of 27, 31, 34 and 33.
+What is left is scheduled in Waves 6 to 9: see [`WAVES.md`](WAVES.md).
 
 Also: [`DECISIONS.md`](DECISIONS.md) (every user decision) and [`PARITY.md`](PARITY.md) (what shipped in
 `v2.0.0-rc2` and what is still open).
