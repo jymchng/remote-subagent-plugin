@@ -1,6 +1,6 @@
 # PRD-26: Session lifecycle policies: time limits, idle stop and clean-up
 
-Status: proposed (2026-12-19). Builds on PRD-11 (stop, wake), PRD-24 (turn state) and PRD-25 (work dirs).
+Status: scheduled (Wave 6). Builds on PRD-11 (stop, wake), PRD-24 (turn state) and PRD-25 (work dirs).
 
 ## Summary
 
@@ -21,17 +21,18 @@ stop-when-idle, a cap on concurrent sessions, and garbage collection of what sto
 - P26-R1. **`--timeout <dur>`** on a spawn: the session is stopped when it has existed this long (wall clock),
   whatever it is doing. Default none (`session.default_timeout`).
 - P26-R2. **`--idle-stop <dur>`** on a spawn: the session is stopped after it has been idle (PRD-24 `turn_state`)
-  this long. Default `session.default_idle_stop` = 2 h. A stopped session is still woken by a message (P11-R7),
+  this long. Default none (`session.default_idle_stop`, D35). A stopped session is still woken by a message (P11-R7),
   so idle stop frees memory without losing the session: this is the main lever.
 - P26-R3. **Turn budget.** `--max-turns <n>`: after the nth finished turn, further messages are refused with a
   drop notice (`turn_budget_exhausted`, PRD-23) and the session is stopped. Default none.
-- P26-R4. **Per-machine cap.** `session.max_running` (default: free RAM at start-up / 600 MiB, at least 2) bounds the
+- P26-R4. **Per-machine cap.** `session.max_running` (default 0, no cap; D35) bounds the
   running RSAP-started sessions on a machine. A spawn or wake beyond it first idle-stops the longest-idle session;
   if none is idle, the spawn fails with `machine_full` (auto placement then tries the next machine, PRD-13).
 - P26-R5. **Clean-up.** `rsap gc [--dry-run] [--older-than 7d]` removes, for sessions stopped longer than the
   threshold: the work dir (unless kept, P25-R7), the registry entry and the alias reservation. Transcripts in
   `~/.claude/projects` are never deleted by RSAP (they are Claude Code's). The daemon runs the same clean-up daily
-  with `session.gc_after` (default 14 d, `0` = never).
+  with `session.gc_after` (default 0, never; D35). A work dir with changes that are in no commit or on no
+  other machine is kept, and named.
 - P26-R6. **Notice before stop.** A policy stop sends the parent a message (`[rsap] builder stopped: idle 2h`)
   through the paced inbox, and writes an audit record with the policy that fired.
 - P26-R7. **Visibility.** `rsap ls` shows each session's remaining time and idle-stop deadline; SessionStart lists
@@ -69,4 +70,4 @@ stop-when-idle, a cap on concurrent sessions, and garbage collection of what sto
 
 ## Open questions
 
-- Default idle stop of 2 h: proposed as a balance between memory and wake latency (a wake costs seconds).
+- None. The defaults proposed first (2 h, 14 d, a cap by RAM) would have ended sessions and deleted files unasked (D35).

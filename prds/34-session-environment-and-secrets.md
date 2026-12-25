@@ -1,6 +1,6 @@
 # PRD-34: Session environment and secrets
 
-Status: proposed (2026-12-19). Builds on PRD-11 (spawn), PRD-22 (security) and the gateway settings file
+Status: scheduled (Wave 8). Builds on PRD-11 (spawn), PRD-22 (security) and the gateway settings file
 (`~/.rsap/claude-settings.json`).
 
 ## Summary

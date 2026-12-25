@@ -1,6 +1,6 @@
 # PRD-31: Placement v2: GPUs, capacity queueing and affinity
 
-Status: proposed (2026-12-19). Extends PRD-13 (P13-R4/R5) and PRD-15.
+Status: scheduled (Wave 8). Extends PRD-13 (P13-R4/R5) and PRD-15.
 
 ## Summary
 
