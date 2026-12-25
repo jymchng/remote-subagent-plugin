@@ -1,6 +1,6 @@
 # PRD-38: Test coverage above 80%, held by CI
 
-Status: scheduled (Wave 6). Extends PRD-20.
+Status: R1 to R3 built in Wave 6, R4 to be enforced in Wave 9 (see "As built"). Extends PRD-20.
 
 ## Summary
 
@@ -46,3 +46,27 @@ CI job `coverage`; `tools/coverage.sh [packages]`.
 ## Open questions
 
 - None.
+
+## As built (Wave 6, 2026-12-25)
+
+Measured by CI run 51734291805 with `tools/coverage.sh`, 23,809 statements:
+
+| what ran | coverage |
+|---|---:|
+| the test binaries alone | 74.6% |
+| Go tests with the processes they start | 82.2% |
+| Go tests and end-to-end scripts | 87.6% |
+
+- The gate is on: `COVERAGE_MIN` in `ci.yml` is 80. Every run also proves it, with a threshold one point above the total that must fail.
+- Every run proves the merge as well: covered by the tests, plus covered by the scripts, minus covered by both, is the merged number
+  (19,577 + 13,212 - 11,922 = 20,867), over the same number of statements.
+- `go test` sets `GOCOVERDIR` to a directory that it deletes, so the processes of Go tests were lost at first, without a word (83.0% instead of
+  87.6%). The script sets the variable again with `-exec`, and fails when no process wrote anything.
+- A program writes counters only when its main package is instrumented: for one package with its processes, name `./cmd/rsap` too.
+- `TestStartupSpeed` does not run in this job, because it times `rsap` and counters slow it down. The job `go` runs it.
+- Scripts: `w3`, `w8_reach`, `ssh`, `nested`, `results`, `workspace`, `agents` and `readme_test`. `install_test.sh` and `launcher_test.sh` run
+  no Go code. The others need a gateway and Claude Code.
+- R4: no package is below 70%; the lowest is `internal/cli` with 76.2%. Nothing enforces it yet.
+- Not covered in the packages of this wave: branches for system calls that fail (`ps`, `inotify`, `setrlimit`, a disk that fills between two
+  writes), what only macOS runs, `os.Exit` paths of `leakcheck`, and the 30-minute idle scenario of `loadtest`.
+- Processes that end by SIGKILL or replace themselves write nothing. What only they ran counts as not covered.
