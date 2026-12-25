@@ -19,12 +19,26 @@ import (
 // The comm field (2) is in parentheses and may contain spaces and ')', so parsing starts
 // after the LAST ')'. The first field after it is field 3 (state); field 22 is therefore
 // index 19 of the remainder.
+//
+// It reads /proc/<pid>/task/<pid>/stat, the same line for the main thread alone: for /proc/<pid>/stat the kernel adds up
+// the times of all threads, which a full check does not need and which costs a tenth more with a dozen of them.
 func procStartTicks(procRoot string, pid int) (uint64, error) {
-	var path [96]byte
+	p := strconv.Itoa(pid)
+	t, err := statStart(procRoot, p, "/task/", p)
+	if err == syscall.ENOENT {
+		return statStart(procRoot, p)
+	}
+	return t, err
+}
+
+func statStart(procRoot string, parts ...string) (uint64, error) {
+	var path [128]byte
 	n := copy(path[:], procRoot)
 	path[n] = '/'
 	n++
-	n += copy(path[n:], strconv.Itoa(pid))
+	for _, p := range parts {
+		n += copy(path[n:], p)
+	}
 	n += copy(path[n:], "/stat")
 	// Raw open/read/close into a stack buffer: this is the hot loop of every scan, and
 	// os.ReadFile adds an fstat, a second read and allocations per file. /proc stat
