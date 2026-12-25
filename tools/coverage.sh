@@ -75,8 +75,9 @@ COVERPKG=$(go list "${PKGS[@]}" | paste -sd, -)
 export GOFLAGS="${GOFLAGS:-} -cover -covermode=atomic -coverpkg=$COVERPKG"
 
 # This one test times the start of rsap, which counters make slower; the CI job `go` runs it. What it runs still counts.
+FAILED= # measure to the end all the same: a run in CI should show everything that is wrong
 SKIP='^TestStartupSpeed$'
-GOCOVERDIR="$OUT/raw/procs" go test -count=1 -skip "$SKIP" "${PKGS[@]}" -args -test.gocoverdir="$OUT/raw/tests"
+GOCOVERDIR="$OUT/raw/procs" go test -count=1 -skip "$SKIP" "${PKGS[@]}" -args -test.gocoverdir="$OUT/raw/tests" || FAILED="Go tests"
 text "$OUT/tests.txt" "$OUT/raw/tests"
 RAW=("$OUT/raw/tests")
 [ -z "$(ls "$OUT/raw/procs")" ] || RAW+=("$OUT/raw/procs")
@@ -84,7 +85,7 @@ text "$OUT/gotests.txt" "${RAW[@]}"
 if [ $# = 0 ]; then
   for s in $SCRIPTS; do
     echo "== tests/$s.sh"; t0=$SECONDS
-    GOCOVERDIR="$OUT/raw/scripts" bash "tests/$s.sh" >"$OUT/$s.log" 2>&1 || { cat "$OUT/$s.log"; echo "coverage: tests/$s.sh failed" >&2; exit 1; }
+    GOCOVERDIR="$OUT/raw/scripts" bash "tests/$s.sh" >"$OUT/$s.log" 2>&1 || { cat "$OUT/$s.log"; FAILED="$FAILED tests/$s.sh"; }
     echo "   $((SECONDS - t0)) s"
   done
   text "$OUT/scripts.txt" "$OUT/raw/scripts"; RAW+=("$OUT/raw/scripts")
@@ -99,4 +100,6 @@ for d in $(go list -f '{{.ImportPath}}={{.Dir}}' "${PKGS[@]}"); do
     echo "coverage: ${d%%=*} has functions and is not in the count" >&2; exit 1
   fi
 done
-report | tee "$OUT/report.md"
+RC=0; report | tee "$OUT/report.md" || RC=1
+[ -z "$FAILED" ] || { echo "coverage: failed: $FAILED" >&2; RC=1; }
+exit $RC
