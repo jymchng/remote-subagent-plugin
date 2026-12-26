@@ -52,6 +52,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `sshhost`, `guest` | sessions on SSH hosts that are not in the mesh (PRD-35): host table, probe script and binary delivery; the far end (`rsap guest serve\|attach`). The mesh side is `mesh/guest.go`, the daemon side `daemon/guests.go` (sponsor) and `daemon/guestmode.go` (guest) |
 | `obs`, `audit` | metrics, trace IDs and span events, the JSON log with rotation and redaction; the append-only audit trail (`~/.rsap/audit.log`) |
 | `daemon` | wires everything; `results.go` waits for sessions and tells the parent when one is done (PRD-24); `workspace.go` serves files and `move.go` moves sessions (PRD-25); the admin socket opens last, so `rsap up` means ready; `reload.go` applies config.toml on SIGHUP |
+| `daemon/policy.go`, `daemon/gc.go` | what ends a session by itself (PRD-26): the table `limits` is the one place for a new limit, `makeRoom` the one that says `machine_full`. Policies stay on the session's machine (`RSAP_HOME/policies.json`), not in the `Entity`: an older rsap rejects registry frames with fields it does not know. `gc.go` deletes directories: read the rules at its top first |
 | `config` | `RSAP_HOME/config.toml` (strict TOML subset), defaults, `RSAP_<SECTION>_<KEY>` overrides, what reloads |
 | `lazyre` | package-level regular expressions compiled on first use (start-up time, P16-R11) |
 | `cli` | every `rsap` command, each with `--help` (`help.go`, golden files); `MachineName()` is `machine.name` (`RSAP_MACHINE`), else the mesh identity's name, else the hostname |
@@ -65,7 +66,7 @@ claude ─hook─▶ rsap daemon ══ mTLS link ══ rsap daemon ─▶ clau
 | `scripts/install.sh` | downloads a signed GitHub release binary, joins or creates a mesh, installs plugin and service. POSIX shell (`curl … \| sh`); the website's build copies it to `/install.sh` |
 | `tests/*.sh` | installer, launcher and README-command tests (run in CI); `w1_*`/`w2_*` are live runs against a gateway |
 | `tools/loadtest` | load test: real daemons, sessions as threads of stub hosts, network shaper, S3 to S12 report; `benchgate` for CI |
-| `tools/` | `termshot.py` (terminal capture to PNG), `termrec.py` (recorded screens to the data in `website/src/recordings/`), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends), `benchgate.sh` (the benchmark gate of CI and the release), `release-notes.sh` (a version's CHANGELOG section, the release notes) |
+| `tools/` | `termshot.py` (terminal capture to PNG), `termrec.py` (recorded screens to the data in `website/src/recordings/`), `stripproxy.py` (test shim for gateways that reject some fields Claude Code sends), `benchgate.sh` (the benchmark gate of CI and the release), `coverage.sh` (statement coverage, processes included), `release-notes.sh` (a version's CHANGELOG section, the release notes) |
 | `spikes/` | Wave 0 experiments, own Go module |
 | `docs/` | `USAGE.md`, the user reference (its settings table is generated: `go test ./internal/cli -run TestUsageDoc -update`); `PERFORMANCE.md` |
 | `website/` | the marketing site: Next.js App Router, Tailwind v4, shadcn/ui and some CPNUI components; `src/lib/site-data.ts` holds the copy that must match the repository, and `src/lib/site.ts` the one place the domain is named |
@@ -183,7 +184,7 @@ exists only in the owner's main checkout (a new worktree does not have it: read 
 ## Facts about `claude --bg` that the code relies on
 
 Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-machine run) and with
-2.1.356 (moves between two machines; `rsap doctor` warns outside 2.1.332 to 2.1.357):
+2.1.356 (moves between two machines; `rsap doctor` warns outside 2.1.332 to 2.1.358):
 
 - Every session has a messaging socket: `messagingSocketPath` in `~/.claude/sessions/<pid>.json`, and
   `$CLAUDE_CODE_MESSAGING_SOCKET` in its tools. It takes NDJSON lines
@@ -222,18 +223,22 @@ Verified against Claude Code 2.1.337 to 2.1.339, with 2.1.352 (the Wave 5 two-ma
   hostnames, home paths or keys in tracked files).
 - Live runs with real Claude Code: `tests/w1_e2e.sh`, `tests/w1_interactive.sh`, `tests/w2_e2e.sh`,
   `tests/w2_shortener.sh`, `tests/w3_claude_e2e.sh`, `tests/w7_pacing_e2e.sh` (a burst to one session),
-  `tests/w10_workspace_e2e.sh` (hand-off, fetch, move, MCP).
+  `tests/w10_workspace_e2e.sh` (hand-off, fetch, move, MCP), `tests/w11_lifecycle_e2e.sh` (idle stop, wake, time limit).
   Where and with what to run them is in `PRIVATE_RULES.md`.
 - `tests/w3_e2e.sh`: three real daemons, no gateway needed (full mesh, graceful leave, rejoin).
 - `tests/w8_reach_e2e.sh`: outbound-only machines, a join through a member, links over a real `sshd` (needs `sshd`).
 - `tests/nested_e2e.sh`: sessions that start sessions, on two daemons with a fake claude: rights, budgets, `stop --tree`.
 - `tests/results_e2e.sh`: results, waiting, notices to the parent and worktrees, on two daemons with a fake claude;
   `tests/w9_results_e2e.sh` is the same with real Claude Code.
+- `tests/lifecycle_e2e.sh`: time limits, idle stops, turn budgets, `session.max_running` and `rsap gc`, on two daemons with a fake claude.
 - `tests/workspace_e2e.sh`: `--repo`, fetch, cp, move and the MCP server, on two daemons with a fake claude.
 - `tests/agents_e2e.sh`: sessions of the other coding agents on two daemons, with fakes of the four programs.
 - `tests/ssh_e2e.sh`: sessions on SSH hosts without RSAP, from the first copy to purge and promotion (needs `sshd`).
 - `.github/workflows/nightly-sim.yml`: 10,000 simulation seeds and 10 minutes of fuzzing per target, nightly. A
   fuzz failure uploads its input: check it in under the package's `testdata/fuzz/` with the fix.
+- `tools/coverage.sh` measures statement coverage (PRD-38): the CI job `coverage` runs it over the module and the end-to-end scripts;
+  `tools/coverage.sh ./internal/pki` measures one package. A `rsap` that a test or script builds with a plain `go build` counts too, if it
+  ends other than by SIGKILL. A script that clears the environment must pass `GOCOVERDIR` on. `COVERAGE_MIN` in `ci.yml` is the threshold.
 - `docs/PERFORMANCE.md` holds the measured S3 to S12; `nightly-load.yml` re-measures them, and the pull-request labels
   `load-nightly` and `load-soak` start it on a branch.
 - `RSAP_SPOOL_MIN_FREE` (bytes) sets the spool's free-disk floor; the fault tests set it above the free space to

@@ -20,6 +20,7 @@ import (
 	"github.com/jymchng/remote-subagent-plugin/internal/registry"
 	"github.com/jymchng/remote-subagent-plugin/internal/router"
 	"github.com/jymchng/remote-subagent-plugin/internal/rpc"
+	"github.com/jymchng/remote-subagent-plugin/internal/spawn"
 )
 
 // invCache holds the last inventory record fetched from each peer (PRD-15), refreshed over the
@@ -220,13 +221,31 @@ func (d *Daemon) knownMachine(name string) bool {
 	return false
 }
 
+// spawnRemote starts a session on another machine. With automatic placement, one that is full (machine_full) is left out
+// and the next is asked.
 func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.SpawnResult, error) {
+	var full error
+	for {
+		res, machine, err := d.spawnOn(ctx, r)
+		if errCode(err) != string(spawn.CodeMachineFull) || r.Machine != "" && r.Machine != "auto" {
+			if full != nil && machine == "" && err != nil { // there is no other
+				err = full
+			}
+			return res, err
+		}
+		full = err
+		r.Exclude = append(slices.Clone(r.Exclude), machine)
+	}
+}
+
+// spawnOn is one attempt. machine: the one that was chosen.
+func (d *Daemon) spawnOn(ctx context.Context, r hook.SpawnRequest) (_ hook.SpawnResult, on string, _ error) {
 	if d.Mesh == nil {
-		return hook.SpawnResult{}, &codedErr{"not_in_mesh", "this machine is not in a mesh: run `rsap mesh init` or `rsap mesh join` first"}
+		return hook.SpawnResult{}, "", &codedErr{"not_in_mesh", "this machine is not in a mesh: run `rsap mesh init` or `rsap mesh join` first"}
 	}
 	machine, via, err := d.sshTarget(ctx, r.Machine, r.AgentSock, r.FromCLI)
 	if err != nil {
-		return hook.SpawnResult{}, err
+		return hook.SpawnResult{}, "", err
 	}
 	prefer := machine
 	if prefer == "auto" {
@@ -253,7 +272,7 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 		}
 	}
 	if err != nil {
-		return hook.SpawnResult{}, err
+		return hook.SpawnResult{}, "", err
 	}
 	withVia := func(res hook.SpawnResult) hook.SpawnResult {
 		if via != "" {
@@ -269,12 +288,12 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 		if err == nil {
 			res.Placement = string(reason) + " (this machine, so it is a [LOCAL] session)"
 		}
-		return res, err
+		return res, chosen.Machine, err
 	}
 	// alias: refuse early if any entity we know of already holds it (the owner checks too)
 	if r.Alias != "" {
 		if _, taken := d.Registry.ByAlias(r.Alias); taken {
-			return hook.SpawnResult{}, &codedErr{"alias_taken", fmt.Sprintf("alias %q is already in use", r.Alias)}
+			return hook.SpawnResult{}, chosen.Machine, &codedErr{"alias_taken", fmt.Sprintf("alias %q is already in use", r.Alias)}
 		}
 	}
 	// P07-R4: the alias round runs on the machine that starts the session (its spawner asks every
@@ -284,8 +303,15 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	if r.Worktree != "" { // an older rsap would ignore it and work in the repository itself
 		_, err := d.RPCClient.Result(ctx, chosen.Machine, meshproto.ResultRequest{})
 		if tooOld(err) {
-			return hook.SpawnResult{}, &codedErr{"unsupported", "rsap on " + chosen.Machine + " is too old for --worktree: upgrade it to 2.9.0 or later"}
+			return hook.SpawnResult{}, chosen.Machine, &codedErr{"unsupported", "rsap on " + chosen.Machine + " is too old for --worktree: upgrade it to 2.9.0 or later"}
 		}
+	}
+	var policy *entity.Policy
+	if r.Policy != (entity.Policy{}) {
+		if err := d.needPolicies(ctx, chosen.Machine); err != nil { // an older rsap would ignore it
+			return hook.SpawnResult{}, chosen.Machine, err
+		}
+		policy = &r.Policy
 	}
 	cwd := r.Cwd // only an absolute path that exists ON THE REMOTE is accepted there; a local-only cwd is dropped
 	if cwd != "" && !strings.HasPrefix(cwd, "/") {
@@ -294,7 +320,7 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	var repo *handed
 	if r.Repo != "" {
 		if repo, err = d.handoff(ctx, chosen.Machine, r.Repo, r.Alias, r.Untracked); err != nil {
-			return hook.SpawnResult{}, handoffErr(err)
+			return hook.SpawnResult{}, chosen.Machine, handoffErr(err)
 		}
 		cwd = repo.Cwd
 	}
@@ -305,7 +331,7 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 		Alias: r.Alias, Prompt: r.Task, Model: r.Model, Mode: r.Mode, Agent: r.Agent, With: r.With, Cwd: cwd,
 		WaitMS: r.Wait.Milliseconds(), Parent: r.Parent, Caller: d.cfg.Machine,
 		AllowSpawn: r.AllowSpawn, Nested: r.Tree != nil && r.Tree.Depth > 1,
-		Notify: r.Notify, Worktree: r.Worktree,
+		Notify: r.Notify, Worktree: r.Worktree, Policy: policy,
 	})
 	done := obs.Event{Name: obs.SpanSpawnDone, TraceID: trace, Peer: chosen.Machine, Result: "ok", Entity: string(resp.Entity.ID)}
 	if r.Tree != nil {
@@ -327,15 +353,15 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 			if e, ok := d.Registry.ByAlias(r.Alias); ok && e.Machine == chosen.Machine {
 				res := withVia(d.remoteResult(chosen.Machine, reason, meshproto.SpawnResponse{Entity: *e}, "the connection dropped during the call, but the session did start"))
 				repo.describe(&res)
-				return res, nil
+				return res, chosen.Machine, nil
 			}
-			return hook.SpawnResult{}, &codedErr{"spawn_ambiguous", fmt.Sprintf(
+			return hook.SpawnResult{}, chosen.Machine, &codedErr{"spawn_ambiguous", fmt.Sprintf(
 				"the connection to %s dropped during the call; the session %q may or may not exist. Check `rsap ls` before starting another one", chosen.Machine, r.Alias)}
 		}
 		if repo != nil {
 			repo.discard()
 		}
-		return hook.SpawnResult{}, err
+		return hook.SpawnResult{}, chosen.Machine, err
 	}
 	// register at once so the caller can message it before the next registry broadcast
 	if err := d.Registry.Put(resp.Entity); err != nil && !errors.Is(err, registry.ErrAliasTaken) {
@@ -347,7 +373,7 @@ func (d *Daemon) spawnRemote(ctx context.Context, r hook.SpawnRequest) (hook.Spa
 	}
 	res := withVia(d.remoteResult(chosen.Machine, reason, resp, note))
 	repo.describe(&res)
-	return res, nil
+	return res, chosen.Machine, nil
 }
 
 func (d *Daemon) remoteResult(machine string, reason rpc.Reason, resp meshproto.SpawnResponse, note string) hook.SpawnResult {

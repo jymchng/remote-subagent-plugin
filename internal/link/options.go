@@ -14,6 +14,8 @@ type Options struct {
 	Machine string
 	MeshID  string
 	Build   string
+	// Features go into our Hello frame: what the peer may use with us (meshproto.Feature*).
+	Features []string
 
 	// PeerName returns the machine name the peer's verified certificate proves. Required.
 	// The peer's Hello.Machine must equal it. If MeshID is set, the peer's Hello.MeshID must
@@ -147,6 +149,8 @@ type PeerInfo struct {
 	ProtoMax int
 	Proto    int    // negotiated: min(ours, theirs) of the maxima
 	Addr     string // remote network address
+	// Features is what the peer's hello announced.
+	Features []string
 }
 
 // RemoteError is returned by Call when the peer answered with a KindError frame.

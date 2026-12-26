@@ -75,6 +75,8 @@ accept -> assign seq -> append(spool) -> group fsync -> result=queued
   *recorded but undelivered* id as deliverable, tracked by a two-phase state
   (`seen` ⇒ `delivered`). This makes the pipeline exactly-once observable on the socket
   except across a crash mid-write into the session socket, which is documented.
+  Since PRD-39 the delivery path writes only the second record, `delivered`: `seen` and "not recorded" were
+  answered alike.
 
 ## Interfaces
 

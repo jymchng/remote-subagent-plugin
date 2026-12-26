@@ -1,10 +1,12 @@
 package spool
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/maphash"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -104,8 +106,8 @@ type Stats struct {
 // Key layout (single pebble DB):
 //
 //	'm' dest 0x00 gseq(8 BE)      -> encoded message       (prefix scan = one destination, arrival order)
-//	'i' dest 0x00 msgID           -> gseq(8)               (Ack lookup, duplicate-append detection)
 //	'q' from 0x00 dest            -> last seq(8)           (per-pair sequence, survives acks and restarts)
+//	'i' dest 0x00 msgID           -> gseq(8)               (up to 2.14 only: the in-memory index replaced it, Open removes them)
 //
 // gseq is a process-wide counter assigned by the single committer, so arrival order equals
 // per-pair Seq order and Enqueued order.
@@ -123,24 +125,23 @@ func mPrefix(dest entity.ID) []byte {
 }
 
 func mKey(dest entity.ID, g uint64) []byte {
-	b := mPrefix(dest)
+	return appendMKey(make([]byte, 0, len(dest)+10), dest, g)
+}
+
+func appendMKey(b []byte, dest entity.ID, g uint64) []byte {
+	b = append(b, pM)
+	b = append(b, dest...)
+	b = append(b, 0)
 	return binary.BigEndian.AppendUint64(b, g)
 }
 
-func iKey(dest entity.ID, id string) []byte {
-	b := make([]byte, 0, len(dest)+len(id)+2)
+func iKey(dest entity.ID, id string) []byte { return appendIKey(nil, dest, id) }
+
+func appendIKey[T string | []byte](b []byte, dest entity.ID, id T) []byte {
 	b = append(b, pI)
 	b = append(b, dest...)
 	b = append(b, 0)
 	return append(b, id...)
-}
-
-func qKey(from, dest entity.ID) []byte {
-	b := make([]byte, 0, len(from)+len(dest)+2)
-	b = append(b, pQ)
-	b = append(b, from...)
-	b = append(b, 0)
-	return append(b, dest...)
 }
 
 // prefixEnd is the smallest key greater than every key with the given prefix (which ends in 0).
@@ -155,8 +156,9 @@ func encodedSize(m *Message) int {
 	return 1 + 8 + 8 + 4 + 2 + 2 + len(m.MsgID) + len(m.From) + len(m.Line)
 }
 
-func encode(m *Message) []byte {
-	b := make([]byte, 0, encodedSize(m))
+func encode(m *Message) []byte { return appendRecord(make([]byte, 0, encodedSize(m)), m) }
+
+func appendRecord(b []byte, m *Message) []byte {
 	b = append(b, 1)
 	b = binary.BigEndian.AppendUint64(b, m.Seq)
 	b = binary.BigEndian.AppendUint64(b, uint64(m.Enqueued.UnixNano()))
@@ -201,6 +203,9 @@ func decode(dest entity.ID, v []byte) (Message, error) {
 
 type quiet struct{}
 
+// fatalf ends the daemon when an fsync has failed, as pebble does for a commit (a variable for tests).
+var fatalf = quiet{}.Fatalf
+
 func (quiet) Infof(string, ...interface{})  {}
 func (quiet) Errorf(string, ...interface{}) {}
 func (quiet) Fatalf(f string, a ...interface{}) {
@@ -227,6 +232,20 @@ type destCount struct {
 	n     int
 	bytes int64
 }
+
+// destQueue is what is pending for one destination. q holds its oldest messages in arrival order, so a
+// delivery worker reads them back without touching the DB. When the cache is full (cacheMax) later
+// messages stay out of q and short is set: those after q's last are read from the DB. A destination
+// that has drained starts afresh.
+type destQueue struct {
+	destCount
+	q     []Message
+	short bool
+}
+
+// cacheMax bounds the stored bytes of the messages held in memory over all destinations (a variable
+// for tests). An idle spool holds none.
+var cacheMax int64 = 32 << 20
 
 type opKind int
 
@@ -261,8 +280,8 @@ type op struct {
 }
 
 // idxEntry is the in-memory index of pending messages, keyed by a seeded hash of the message's
-// 'i' key (destination and MsgID). n counts the pending messages with that hash; g is the gseq of
-// the only one when n == 1 and it is known, else 0 (consult the DB). An absent hash proves the
+// destination and MsgID. n counts the pending messages with that hash; g is the gseq of the only
+// one when n == 1, and Spool.more lists them all when there are several. An absent hash proves the
 // message is not pending, so a new Append and an Ack of an unknown id read nothing from the DB;
 // a present hash is always verified against the stored record, so a collision costs a read and
 // never a wrong answer.
@@ -271,11 +290,12 @@ type idxEntry struct {
 	n uint32
 }
 
-// idxOp is one change to the index, applied in order only after the batch commits.
-type idxOp struct {
+// change is one message added or deleted by a batch, applied to the in-memory state in order, and
+// only once the batch is in the DB.
+type change struct {
 	h   uint64
-	g   uint64
 	del bool
+	m   Message // of a delete only Dest, gseq and size are set
 }
 
 // Spool is the durable per-destination queue.
@@ -295,7 +315,8 @@ type Spool struct {
 
 	// mu guards counters and stats; written only by the committer, read by anyone.
 	mu       sync.RWMutex
-	dests    map[entity.ID]*destCount
+	dests    map[entity.ID]*destQueue
+	cached   int64 // stored bytes of the messages held in the destinations' q
 	appends  uint64
 	acks     uint64
 	expired  uint64
@@ -308,7 +329,24 @@ type Spool struct {
 	pairSeq map[string]uint64
 	seed    maphash.Seed
 	idx     map[uint64]idxEntry
+	more    map[uint64][]uint64 // the gseqs of every hash that several pending messages share
+	bs      batchState
+	keyBuf  []byte
+
+	syncs  chan syncJob
+	synced atomic.Uint64 // every message up to this gseq is on disk (or gone); Pending returns no later one
 }
+
+// syncJob is a committed batch whose fsync is still under way, and the appends to answer once it is done.
+type syncJob struct {
+	gseq uint64        // the last one of the batch
+	b    *pebble.Batch // nil: the batch had nothing to sync, but its answers wait for the ones before it
+	out  []pending
+}
+
+// maxSyncs is how many batches may wait for their fsync behind the one being waited for. A bound
+// makes the committer wait on a slow disk, and so gather larger batches.
+const maxSyncs = 1
 
 // Open opens (or creates) the spool in dir and rebuilds the per-destination counters from the DB.
 func Open(dir string, opts Options) (*Spool, error) {
@@ -321,11 +359,14 @@ func Open(dir string, opts Options) (*Spool, error) {
 		dir: dir, opts: opts, db: db,
 		ops:     make(chan *op, 8192),
 		done:    make(chan struct{}),
-		dests:   map[entity.ID]*destCount{},
+		syncs:   make(chan syncJob, maxSyncs),
+		dests:   map[entity.ID]*destQueue{},
 		pairSeq: map[string]uint64{},
 		seed:    maphash.MakeSeed(),
 		idx:     map[uint64]idxEntry{},
+		more:    map[uint64][]uint64{},
 	}
+	s.bs = batchState{added: map[msgKey]uint64{}, deleted: map[uint64]bool{}, pair: map[string]uint64{}, delta: map[entity.ID]destCount{}}
 	s.minFree.Store(opts.MinFreeDisk)
 	t0 := time.Now()
 	if err := s.replay(); err != nil {
@@ -333,7 +374,9 @@ func Open(dir string, opts Options) (*Spool, error) {
 		return nil, err
 	}
 	s.replayD = time.Since(t0)
+	s.synced.Store(s.gseq)
 	go s.commitLoop()
+	go s.syncLoop()
 	return s, nil
 }
 
@@ -355,8 +398,7 @@ func (s *Spool) replay() error {
 		return err
 	}
 	var last entity.ID
-	var dc *destCount
-	var kb []byte
+	var dc *destQueue
 	for ok := it.First(); ok; ok = it.Next() {
 		k := it.Key()
 		if len(k) < 11 {
@@ -364,22 +406,23 @@ func (s *Spool) replay() error {
 			return fmt.Errorf("spool: corrupt key %q", k)
 		}
 		d := k[1 : len(k)-9]
-		if id, ok := recordMsgID(it.Value()); ok {
-			kb = append(append(append(append(kb[:0], pI), d...), 0), id...)
-			s.idxApply(idxOp{h: s.hash(kb), g: binary.BigEndian.Uint64(k[len(k)-8:])})
-		}
 		if dc == nil || string(d) != string(last) {
 			last = entity.ID(d)
 			dc = s.dests[last]
 			if dc == nil {
-				dc = &destCount{}
+				dc = &destQueue{short: true}
 				s.dests[last] = dc
 			}
+		}
+		g := binary.BigEndian.Uint64(k[len(k)-8:])
+		if id, ok := recordMsgID(it.Value()); ok {
+			s.keyBuf = appendIKey(s.keyBuf[:0], last, id)
+			s.idxAdd(s.hash(s.keyBuf), g)
 		}
 		dc.n++
 		dc.bytes += int64(len(it.Value()))
 		s.replayed++
-		if g := binary.BigEndian.Uint64(k[len(k)-8:]); g > s.gseq {
+		if g > s.gseq {
 			s.gseq = g
 		}
 	}
@@ -395,11 +438,32 @@ func (s *Spool) replay() error {
 			s.pairSeq[string(it.Key()[1:])] = binary.BigEndian.Uint64(it.Value())
 		}
 	}
-	return it.Close()
+	if err := it.Close(); err != nil {
+		return err
+	}
+	return s.dropIRecords()
 }
 
-func (s *Spool) submit(o *op) result {
-	o.res = make(chan result, 1)
+// dropIRecords removes the index records of builds up to 2.14. Nothing reads them: the index is
+// rebuilt from the messages. Losing the delete in a power cut only means it is done again.
+func (s *Spool) dropIRecords() error {
+	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pI}, UpperBound: []byte{pI + 1}})
+	if err != nil {
+		return err
+	}
+	found := it.First()
+	if err := it.Close(); err != nil || !found {
+		return err
+	}
+	return s.db.DeleteRange([]byte{pI}, []byte{pI + 1}, pebble.NoSync)
+}
+
+var opPool = sync.Pool{New: func() any { return &op{res: make(chan result, 1)} }}
+
+func (s *Spool) submit(req op) result {
+	o := opPool.Get().(*op)
+	req.res = o.res
+	*o = req
 	s.closeMu.RLock()
 	if s.closed {
 		s.closeMu.RUnlock()
@@ -407,7 +471,10 @@ func (s *Spool) submit(o *op) result {
 	}
 	s.ops <- o
 	s.closeMu.RUnlock()
-	return <-o.res
+	r := <-o.res // exactly one answer per op, so its channel is empty again
+	*o = op{res: o.res}
+	opPool.Put(o)
+	return r
 }
 
 // Close drains queued operations, commits them and closes the DB. Further calls return ErrClosed.
@@ -424,18 +491,24 @@ func (s *Spool) Close() error {
 	return s.db.Close()
 }
 
+// msgKey names a message within a batch without building a key.
+type msgKey struct {
+	dest entity.ID
+	id   string
+}
+
+// batchState is the batch the committer is building. One is reused for all.
 type batchState struct {
 	b       *pebble.Batch
-	idxOps  []idxOp
-	added   map[string]uint64 // iKey -> seq, appended in this batch
-	deleted map[string]bool   // iKey deleted in this batch
+	changes []change
+	added   map[msgKey]uint64 // appended in this batch -> seq
+	deleted map[uint64]bool   // gseq of the committed messages deleted in this batch
 	pair    map[string]uint64 // pair -> latest seq in this batch
 	delta   map[entity.ID]destCount
 	nApp    uint64
 	nAck    uint64
 	nExp    uint64
 	nRej    uint64
-	nOps    int
 	gseq    uint64
 	// The disk check (a statfs syscall) is made once per batch, not once per append: it is the
 	// same answer for every message in a batch that commits within milliseconds.
@@ -444,27 +517,33 @@ type batchState struct {
 }
 
 func (s *Spool) newBatch() *batchState {
-	return &batchState{
-		b: s.db.NewBatch(), added: map[string]uint64{}, deleted: map[string]bool{},
-		pair: map[string]uint64{}, delta: map[entity.ID]destCount{}, gseq: s.gseq,
-	}
+	bs := &s.bs
+	clear(bs.changes) // drop the references to the messages
+	clear(bs.added)
+	clear(bs.deleted)
+	clear(bs.pair)
+	clear(bs.delta)
+	*bs = batchState{b: s.db.NewBatch(), changes: bs.changes[:0], added: bs.added, deleted: bs.deleted,
+		pair: bs.pair, delta: bs.delta, gseq: s.gseq}
+	return bs
 }
 
+// effective is what is pending for d counting the batch being built. Only the committer writes
+// s.dests, so it reads it without the lock.
 func (s *Spool) effective(bs *batchState, d entity.ID) destCount {
 	var c destCount
-	s.mu.RLock()
 	if dc := s.dests[d]; dc != nil {
-		c = *dc
+		c = dc.destCount
 	}
-	s.mu.RUnlock()
 	x := bs.delta[d]
 	return destCount{c.n + x.n, c.bytes + x.bytes}
 }
 
 func (s *Spool) commitLoop() {
-	defer close(s.done)
+	defer close(s.syncs)
+	var group []*op
 	for first := range s.ops {
-		group := []*op{first}
+		group = append(group[:0], first)
 	fill:
 		for len(group) < s.opts.MaxBatch {
 			select {
@@ -478,6 +557,26 @@ func (s *Spool) commitLoop() {
 			}
 		}
 		s.process(group)
+		clear(group)
+	}
+}
+
+// syncLoop answers appends once their batch is on disk, in commit order.
+func (s *Spool) syncLoop() {
+	defer close(s.done)
+	for j := range s.syncs {
+		if j.b != nil {
+			if err := j.b.SyncWait(); err != nil {
+				// What pebble does when a commit fails. Nothing after this batch can be made
+				// durable, and nobody has been told that it was accepted.
+				fatalf("pebble: fatal commit error: %v", err)
+			}
+			j.b.Close()
+		}
+		s.synced.Store(j.gseq) // before the answers: whoever is answered finds the message in Pending
+		for _, p := range j.out {
+			p.o.res <- p.r
+		}
 	}
 }
 
@@ -489,35 +588,51 @@ type pending struct {
 func (s *Spool) process(group []*op) {
 	bs := s.newBatch()
 	var out []pending
-	durable := false // the batch holds an append: it must be on disk before anyone hears "ok"
+	// Persist before ack: Append returns only when its batch is on disk, and Pending returns its
+	// messages only then. syncLoop waits for that, while the next batch is put together here.
+	//
+	// A batch of deletes only (Ack, Expire) is not synced: losing it in a power cut brings the
+	// message back, the sender delivers it again and the receiver's durable dedup record answers
+	// "delivered" without a second delivery. The next synced batch (WAL order) makes the deletes
+	// durable too. A delete is answered in its turn, behind the fsyncs already under way: a busy
+	// delivery lane that did not wait for them would send its messages one by one.
 	flush := func() {
-		if bs.nOps == 0 && len(out) == 0 {
-			return
-		}
 		var err error
-		if bs.nOps > 0 {
-			// Persist before ack: a batch with an append is synced before Append returns. A
-			// batch of deletes only (Ack, Expire) is not: losing it in a power cut brings the
-			// message back, the sender delivers it again and the receiver's durable dedup record
-			// answers "delivered" without a second delivery. The next synced batch (WAL order)
-			// makes the deletes durable too. This keeps an fsync off the serial delivery path.
-			wo := pebble.NoSync
-			if durable {
-				wo = pebble.Sync
+		b := bs.b
+		synced := bs.nApp > 0
+		if synced {
+			for pk, q := range bs.pair {
+				op := b.SetDeferred(1+len(pk), 8)
+				op.Key[0] = pQ
+				copy(op.Key[1:], pk)
+				binary.BigEndian.PutUint64(op.Value, q)
+				_ = op.Finish()
 			}
-			err = bs.b.Commit(wo)
+			err = s.db.ApplyNoSyncWait(b, pebble.Sync)
+		} else if len(bs.changes) > 0 {
+			err = b.Commit(pebble.NoSync)
 		}
-		durable = false
-		bs.b.Close()
-		if err != nil {
-			for i := range out {
-				out[i].r = result{err: err}
-			}
-		} else {
-			s.applyBatch(bs)
+		if err == nil {
+			s.publish(bs)
 		}
+		wait := make([]pending, 0, len(out))
 		for _, p := range out {
+			if err != nil {
+				p.r = result{err: err}
+			}
+			if p.r.err == nil {
+				// Also for a repeated MsgID: the batch that holds the original may still be syncing.
+				wait = append(wait, p)
+				continue
+			}
 			p.o.res <- p.r
+		}
+		if !synced || err != nil {
+			b.Close()
+			b = nil
+		}
+		if b != nil || len(wait) > 0 {
+			s.syncs <- syncJob{s.gseq, b, wait}
 		}
 		out = out[:0]
 		bs = s.newBatch()
@@ -525,7 +640,6 @@ func (s *Spool) process(group []*op) {
 	for _, o := range group {
 		switch o.kind {
 		case opAppend:
-			durable = true
 			out = append(out, pending{o, s.doAppend(bs, o)})
 		case opDelete:
 			out = append(out, pending{o, s.doDelete(bs, o)})
@@ -536,20 +650,19 @@ func (s *Spool) process(group []*op) {
 		}
 	}
 	flush()
+	bs.b.Close()
 }
 
-func (s *Spool) applyBatch(bs *batchState) {
+// publish makes a committed batch the state everyone reads. Pending holds its messages back until they are
+// on disk.
+func (s *Spool) publish(bs *batchState) {
 	s.mu.Lock()
-	for d, x := range bs.delta {
-		dc := s.dests[d]
-		if dc == nil {
-			dc = &destCount{}
-			s.dests[d] = dc
-		}
-		dc.n += x.n
-		dc.bytes += x.bytes
-		if dc.n <= 0 {
-			delete(s.dests, d)
+	for i := range bs.changes {
+		c := &bs.changes[i]
+		if c.del {
+			s.remove(c.m.Dest, c.m.gseq, c.m.size)
+		} else {
+			s.add(c.m)
 		}
 	}
 	s.appends += bs.nApp
@@ -557,13 +670,55 @@ func (s *Spool) applyBatch(bs *batchState) {
 	s.expired += bs.nExp
 	s.rejected += bs.nRej
 	s.mu.Unlock()
-	for _, x := range bs.idxOps {
-		s.idxApply(x)
+	for i := range bs.changes {
+		if c := &bs.changes[i]; c.del {
+			s.idxDel(c.h, c.m.gseq)
+		} else {
+			s.idxAdd(c.h, c.m.gseq)
+		}
 	}
 	for p, q := range bs.pair {
 		s.pairSeq[p] = q
 	}
 	s.gseq = bs.gseq
+}
+
+// add and remove keep the per-destination state; the caller holds mu.
+func (s *Spool) add(m Message) {
+	dq := s.dests[m.Dest]
+	if dq == nil {
+		dq = &destQueue{}
+		s.dests[m.Dest] = dq
+	}
+	dq.n++
+	dq.bytes += m.size
+	if dq.short || s.cached+m.size > cacheMax {
+		dq.short = true
+		return
+	}
+	s.cached += m.size
+	dq.q = append(dq.q, m)
+}
+
+func (s *Spool) remove(dest entity.ID, g uint64, size int64) {
+	dq := s.dests[dest]
+	if dq == nil {
+		return
+	}
+	dq.n--
+	dq.bytes -= size
+	if i := sort.Search(len(dq.q), func(i int) bool { return dq.q[i].gseq >= g }); i < len(dq.q) && dq.q[i].gseq == g {
+		if i == 0 {
+			dq.q[0] = Message{}
+			dq.q = dq.q[1:]
+		} else {
+			dq.q = slices.Delete(dq.q, i, i+1)
+		}
+		s.cached -= size
+	}
+	if dq.n <= 0 {
+		delete(s.dests, dest)
+	}
 }
 
 // hashFor, when set (tests only), replaces the index hash so collisions can be forced.
@@ -576,65 +731,84 @@ func (s *Spool) hash(ik []byte) uint64 {
 	return maphash.Bytes(s.seed, ik)
 }
 
-// idxApply records one committed append or delete in the index.
-func (s *Spool) idxApply(x idxOp) {
-	e, ok := s.idx[x.h]
+// idxAdd and idxDel record one committed append or delete in the index.
+func (s *Spool) idxAdd(h, g uint64) {
+	e, ok := s.idx[h]
 	switch {
-	case x.del && !ok:
-	case x.del && e.n <= 1:
-		delete(s.idx, x.h)
-	case x.del:
-		// The survivors' gseqs are not tracked: fall back to the DB for this hash.
-		s.idx[x.h] = idxEntry{n: e.n - 1}
 	case !ok:
-		s.idx[x.h] = idxEntry{g: x.g, n: 1}
+		s.idx[h] = idxEntry{g: g, n: 1}
+		return
+	case e.n == 1:
+		s.more[h] = []uint64{e.g, g}
 	default:
-		s.idx[x.h] = idxEntry{n: e.n + 1}
+		s.more[h] = append(s.more[h], g)
+	}
+	s.idx[h] = idxEntry{n: e.n + 1}
+}
+
+func (s *Spool) idxDel(h, g uint64) {
+	e, ok := s.idx[h]
+	switch {
+	case !ok:
+	case e.n <= 1:
+		delete(s.idx, h)
+	default:
+		l := slices.DeleteFunc(s.more[h], func(x uint64) bool { return x == g })
+		if len(l) == 1 {
+			s.idx[h] = idxEntry{g: l[0], n: 1}
+			delete(s.more, h)
+			return
+		}
+		s.more[h] = l
+		s.idx[h] = idxEntry{n: uint32(len(l))}
 	}
 }
 
-// lookup finds the pending message with 'i' key ik and hash h in the committed state: its gseq
-// and stored record (valid until closer.Close; closer is nil when not found).
-func (s *Spool) lookup(dest entity.ID, id string, ik []byte, h uint64) (g uint64, v []byte, closer interface{ Close() error }, err error) {
+// holds reports whether the committed pending message at g has hash h.
+func (s *Spool) holds(h, g uint64) bool {
+	e := s.idx[h]
+	return e.n == 1 && e.g == g || e.n > 1 && slices.Contains(s.more[h], g)
+}
+
+// positions are the gseqs of the committed pending messages with hash h.
+func (s *Spool) positions(h uint64) []uint64 {
 	e, ok := s.idx[h]
-	if !ok {
-		return 0, nil, nil, nil
+	switch {
+	case !ok:
+		return nil
+	case e.n == 1:
+		return []uint64{e.g}
 	}
-	if e.n == 1 && e.g != 0 {
-		v, c, err := s.db.Get(mKey(dest, e.g))
+	return s.more[h]
+}
+
+// lookup finds the pending message id for dest, whose key hashes to h, in the committed state
+// less what the batch deletes: its gseq and stored record (valid until closer.Close; closer is nil
+// when not found).
+func (s *Spool) lookup(bs *batchState, dest entity.ID, id string, h uint64) (g uint64, v []byte, closer interface{ Close() error }, err error) {
+	for _, g := range s.positions(h) {
+		if bs.deleted[g] {
+			continue
+		}
+		v, c, err := s.db.Get(mKey(dest, g))
 		if errors.Is(err, pebble.ErrNotFound) {
-			return 0, nil, nil, nil
+			continue // another destination's message with the same hash
 		}
 		if err != nil {
 			return 0, nil, nil, err
 		}
 		if mid, ok := recordMsgID(v); ok && string(mid) == id {
-			return e.g, v, c, nil
+			return g, v, c, nil
 		}
 		c.Close()
-		return 0, nil, nil, nil // another message with the same hash
 	}
-	gv, c, err := s.db.Get(ik)
-	if errors.Is(err, pebble.ErrNotFound) {
-		return 0, nil, nil, nil
-	}
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	if len(gv) != 8 {
-		c.Close()
-		return 0, nil, nil, fmt.Errorf("spool: corrupt index record")
-	}
-	g = binary.BigEndian.Uint64(gv)
-	c.Close()
-	v, c, err = s.db.Get(mKey(dest, g))
-	if errors.Is(err, pebble.ErrNotFound) {
-		return 0, nil, nil, nil
-	}
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	return g, v, c, nil
+	return 0, nil, nil, nil
+}
+
+// hashOf is the index hash of a message. The committer owns the buffer.
+func (s *Spool) hashOf(dest entity.ID, id string) uint64 {
+	s.keyBuf = appendIKey(s.keyBuf[:0], dest, id)
+	return s.hash(s.keyBuf)
 }
 
 func (s *Spool) reject(bs *batchState, err error) result {
@@ -649,28 +823,20 @@ func (s *Spool) doAppend(bs *batchState, o *op) result {
 		strings.IndexByte(m.MsgID, 0) >= 0 {
 		return result{err: ErrBadMessage}
 	}
-	ik := iKey(m.Dest, m.MsgID)
 	// Duplicate MsgID (sender retry): idempotent, return the sequence already assigned.
-	if q, ok := bs.added[string(ik)]; ok {
+	k := msgKey{m.Dest, m.MsgID}
+	if q, ok := bs.added[k]; ok {
 		return result{seq: q}
 	}
-	h := s.hash(ik)
-	if !bs.deleted[string(ik)] {
-		_, v, closer, err := s.lookup(m.Dest, m.MsgID, ik, h)
-		if err != nil {
-			return result{err: err}
-		}
-		if closer != nil {
-			_, valid := recordMsgID(v)
-			var seq uint64
-			if valid {
-				seq = binary.BigEndian.Uint64(v[1:])
-			}
-			closer.Close()
-			if valid {
-				return result{seq: seq}
-			}
-		}
+	h := s.hashOf(m.Dest, m.MsgID)
+	_, v, closer, err := s.lookup(bs, m.Dest, m.MsgID, h)
+	if err != nil {
+		return result{err: err}
+	}
+	if closer != nil {
+		seq := binary.BigEndian.Uint64(v[1:])
+		closer.Close()
+		return result{seq: seq}
 	}
 	if !bs.diskChecked {
 		bs.diskChecked = true
@@ -684,6 +850,7 @@ func (s *Spool) doAppend(bs *batchState, o *op) result {
 	if m.Enqueued.IsZero() {
 		m.Enqueued = s.opts.Now()
 	}
+	m.Enqueued = time.Unix(0, m.Enqueued.UnixNano()) // what a reader of the record gets
 	// size is known only after Seq is set, but Seq has a fixed-width encoding.
 	size := int64(encodedSize(&m))
 	c := s.effective(bs, m.Dest)
@@ -698,43 +865,37 @@ func (s *Spool) doAppend(bs *batchState, o *op) result {
 	m.Seq = prev + 1
 	bs.pair[pk] = m.Seq
 	bs.gseq++
-	g := bs.gseq
-	var gb [8]byte
-	binary.BigEndian.PutUint64(gb[:], g)
-	var sb [8]byte
-	binary.BigEndian.PutUint64(sb[:], m.Seq)
-	bs.b.Set(mKey(m.Dest, g), encode(&m), nil)
-	bs.b.Set(ik, gb[:], nil)
-	bs.b.Set(qKey(m.From, m.Dest), sb[:], nil)
-	bs.added[string(ik)] = m.Seq
-	bs.idxOps = append(bs.idxOps, idxOp{h: h, g: g})
+	m.gseq, m.size = bs.gseq, size
+	m.Line = bytes.Clone(m.Line) // the caller may reuse its buffer
+	rec := bs.b.SetDeferred(len(m.Dest)+10, int(size))
+	appendMKey(rec.Key[:0], m.Dest, m.gseq)
+	appendRecord(rec.Value[:0], &m)
+	_ = rec.Finish()
+	bs.added[k] = m.Seq
+	bs.changes = append(bs.changes, change{h: h, m: m})
 	x := bs.delta[m.Dest]
 	bs.delta[m.Dest] = destCount{x.n + 1, x.bytes + size}
 	bs.nApp++
-	bs.nOps++
 	return result{seq: m.Seq}
 }
 
 func (s *Spool) doDelete(bs *batchState, o *op) result {
 	var r result
 	for _, d := range o.dels {
-		ik := iKey(d.dest, d.id)
-		if bs.deleted[string(ik)] {
-			continue
-		}
-		if _, ok := bs.added[string(ik)]; ok {
+		if _, ok := bs.added[msgKey{d.dest, d.id}]; ok {
 			continue // appended in this very batch; cannot be acked before Append returned
 		}
-		h := s.hash(ik)
-		if e, ok := s.idx[h]; ok && !o.wantMsgs && d.gseq != 0 && e.g == d.gseq {
-			// The index names a position only while exactly one live message has this hash (idxApply),
-			// and it is the position the caller read this id from: it is the message, no need to
-			// read it back (S6).
-			s.deleteAt(bs, d.dest, ik, h, d.gseq, d.size)
-			r.n++
+		h := s.hashOf(d.dest, d.id)
+		if !o.wantMsgs && d.gseq != 0 && s.holds(h, d.gseq) {
+			// The position the caller read this id from is still pending, and a position is never
+			// used twice: it is the message, no need to read it back (S6).
+			if !bs.deleted[d.gseq] {
+				s.deleteAt(bs, d.dest, h, d.gseq, d.size)
+				r.n++
+			}
 			continue
 		}
-		g, v, closer, err := s.lookup(d.dest, d.id, ik, h)
+		g, v, closer, err := s.lookup(bs, d.dest, d.id, h)
 		if err != nil {
 			return result{err: err}
 		}
@@ -748,14 +909,7 @@ func (s *Spool) doDelete(bs *batchState, o *op) result {
 			}
 		}
 		closer.Close()
-		mk := mKey(d.dest, g)
-		bs.idxOps = append(bs.idxOps, idxOp{h: h, del: true})
-		bs.b.Delete(mk, nil)
-		bs.b.Delete(ik, nil)
-		bs.deleted[string(ik)] = true
-		x := bs.delta[d.dest]
-		bs.delta[d.dest] = destCount{x.n - 1, x.bytes - size}
-		bs.nOps++
+		s.deleteAt(bs, d.dest, h, g, size)
 		r.n++
 	}
 	switch o.kind {
@@ -769,36 +923,34 @@ func (s *Spool) doDelete(bs *batchState, o *op) result {
 	return r
 }
 
-// deleteAt removes the message stored at g with index key ik, size bytes, in bs.
-func (s *Spool) deleteAt(bs *batchState, dest entity.ID, ik []byte, h, g uint64, size int64) {
-	bs.idxOps = append(bs.idxOps, idxOp{h: h, del: true})
-	bs.b.Delete(mKey(dest, g), nil)
-	bs.b.Delete(ik, nil)
-	bs.deleted[string(ik)] = true
+// deleteAt removes the message stored at g, whose index hash is h and size size, in bs.
+func (s *Spool) deleteAt(bs *batchState, dest entity.ID, h, g uint64, size int64) {
+	rec := bs.b.DeleteDeferred(len(dest) + 10)
+	appendMKey(rec.Key[:0], dest, g)
+	_ = rec.Finish()
+	bs.changes = append(bs.changes, change{h: h, del: true, m: Message{Dest: dest, gseq: g, size: size}})
+	bs.deleted[g] = true
 	x := bs.delta[dest]
 	bs.delta[dest] = destCount{x.n - 1, x.bytes - size}
-	bs.nOps++
 }
 
 func (s *Spool) doPurge(dest entity.ID) (int, error) {
-	s.mu.RLock()
 	n := 0
 	if dc := s.dests[dest]; dc != nil {
 		n = dc.n
 	}
-	s.mu.RUnlock()
 	mp := mPrefix(dest)
 	// Collect the index hashes of the destination's messages (purge is rare; this reads them once).
-	var hs []uint64
+	type entry struct{ h, g uint64 }
+	var es []entry
 	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: mp, UpperBound: prefixEnd(mp)})
 	if err != nil {
 		return 0, err
 	}
-	var kb []byte
 	for ok := it.First(); ok; ok = it.Next() {
 		if id, ok := recordMsgID(it.Value()); ok {
-			kb = append(append(append(append(kb[:0], pI), dest...), 0), id...)
-			hs = append(hs, s.hash(kb))
+			k := it.Key()
+			es = append(es, entry{s.hashOf(dest, string(id)), binary.BigEndian.Uint64(k[len(k)-8:])})
 		}
 	}
 	if err := it.Close(); err != nil {
@@ -807,17 +959,20 @@ func (s *Spool) doPurge(dest entity.ID) (int, error) {
 	b := s.db.NewBatch()
 	defer b.Close()
 	b.DeleteRange(mp, prefixEnd(mp), nil)
-	ip := append([]byte{pI}, mp[1:]...)
-	b.DeleteRange(ip, prefixEnd(ip), nil)
 	if err := b.Commit(pebble.Sync); err != nil {
 		return 0, err
 	}
 	s.mu.Lock()
+	if dq := s.dests[dest]; dq != nil {
+		for i := range dq.q {
+			s.cached -= dq.q[i].size
+		}
+	}
 	delete(s.dests, dest)
 	s.acks += uint64(n)
 	s.mu.Unlock()
-	for _, h := range hs {
-		s.idxApply(idxOp{h: h, del: true})
+	for _, e := range es {
+		s.idxDel(e.h, e.g)
 	}
 	return n, nil
 }
@@ -825,13 +980,13 @@ func (s *Spool) doPurge(dest entity.ID) (int, error) {
 // Append persists m (fsync, shared with concurrent callers) and returns its per-(From,Dest) Seq.
 // A repeated MsgID for the same destination is not queued twice: the original Seq is returned.
 func (s *Spool) Append(m Message) (uint64, error) {
-	r := s.submit(&op{kind: opAppend, msg: m})
+	r := s.submit(op{kind: opAppend, msg: m})
 	return r.seq, r.err
 }
 
 // Ack deletes the message durably. Unknown ids are not an error.
 func (s *Spool) Ack(dest entity.ID, msgID string) error {
-	return s.submit(&op{kind: opDelete, dels: []delKey{{dest: dest, id: msgID}}}).err
+	return s.submit(op{kind: opDelete, dels: []delKey{{dest: dest, id: msgID}}}).err
 }
 
 // AckRef names one queued message for AckMany.
@@ -852,18 +1007,13 @@ func (s *Spool) AckMany(refs []AckRef) error {
 	for i, a := range refs {
 		dels[i] = delKey{a.Dest, a.MsgID, a.gseq, a.size}
 	}
-	return s.submit(&op{kind: opDelete, dels: dels}).err
+	return s.submit(op{kind: opDelete, dels: dels}).err
 }
 
 // Purge drops everything queued for dest and returns how many messages it had.
 func (s *Spool) Purge(dest entity.ID) (int, error) {
-	r := s.submit(&op{kind: opPurge, dest: dest})
+	r := s.submit(op{kind: opPurge, dest: dest})
 	return r.n, r.err
-}
-
-func (s *Spool) iter(dest entity.ID) (*pebble.Iterator, error) {
-	p := mPrefix(dest)
-	return s.db.NewIter(&pebble.IterOptions{LowerBound: p, UpperBound: prefixEnd(p)})
 }
 
 // Next returns the oldest un-acked message for dest without removing it.
@@ -875,23 +1025,52 @@ func (s *Spool) Next(dest entity.ID) (Message, bool) {
 	return ms[0], true
 }
 
-// Pending returns up to limit messages for dest, oldest first. limit <= 0 means all.
+// Pending returns up to limit messages for dest, oldest first. limit <= 0 means all. The lines are
+// shared with the spool: the caller must not change them.
 func (s *Spool) Pending(dest entity.ID, limit int) []Message {
 	s.closeMu.RLock()
 	defer s.closeMu.RUnlock()
 	if s.closed {
 		return nil
 	}
-	it, err := s.iter(dest)
-	if err != nil {
+	s.mu.RLock()
+	dq := s.dests[dest]
+	if dq == nil {
+		s.mu.RUnlock()
 		return nil
 	}
+	have := len(dq.q)
+	synced := s.synced.Load()
+	for have > 0 && dq.q[have-1].gseq > synced { // still being synced: not ours to deliver yet
+		have--
+	}
+	all := have == len(dq.q)
+	if limit > 0 {
+		have = min(have, limit)
+	}
+	out := slices.Clone(dq.q[:have])
+	inDB := dq.short && all && (limit <= 0 || have < limit)
+	s.mu.RUnlock()
+	if !inDB {
+		return out
+	}
+	// The rest is only in the DB, after the last one held in memory.
+	from := mPrefix(dest)
+	if have > 0 {
+		from = mKey(dest, out[have-1].gseq+1)
+	}
+	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: from, UpperBound: prefixEnd(mPrefix(dest))})
+	if err != nil {
+		return out
+	}
 	defer it.Close()
-	var out []Message
 	for ok := it.First(); ok && (limit <= 0 || len(out) < limit); ok = it.Next() {
 		if m, err := decode(dest, it.Value()); err == nil {
 			if k := it.Key(); len(k) >= 8 {
 				m.gseq, m.size = binary.BigEndian.Uint64(k[len(k)-8:]), int64(len(it.Value()))
+			}
+			if m.gseq > synced {
+				break
 			}
 			out = append(out, m)
 		}
@@ -927,23 +1106,44 @@ func (s *Spool) DestsWhere(keep func(entity.ID) bool) []entity.ID {
 	return out
 }
 
+// DepthWhere counts the pending messages of the destinations that keep accepts.
+func (s *Spool) DepthWhere(keep func(entity.ID) bool) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for d, c := range s.dests {
+		if keep(d) {
+			n += c.n
+		}
+	}
+	return n
+}
+
 func (s *Spool) Stats() Stats {
 	s.mu.RLock()
 	st := Stats{
 		Dests: map[entity.ID]DestStats{}, Appends: s.appends, Acks: s.acks, Expired: s.expired,
 		Rejected: s.rejected, Replayed: s.replayed, ReplayDuration: s.replayD,
 	}
+	now := s.opts.Now()
+	var unread []entity.ID // whose oldest message is not in memory
 	for d, c := range s.dests {
 		if c.n > 0 {
-			st.Dests[d] = DestStats{Depth: c.n, Bytes: c.bytes}
+			ds := DestStats{Depth: c.n, Bytes: c.bytes}
+			if len(c.q) > 0 {
+				ds.OldestAge = now.Sub(c.q[0].Enqueued)
+			} else {
+				unread = append(unread, d)
+			}
+			st.Dests[d] = ds
 			st.TotalDepth += c.n
 			st.TotalBytes += c.bytes
 		}
 	}
 	s.mu.RUnlock()
-	now := s.opts.Now()
-	for d, ds := range st.Dests {
+	for _, d := range unread {
 		if m, ok := s.Next(d); ok {
+			ds := st.Dests[d]
 			ds.OldestAge = now.Sub(m.Enqueued)
 			st.Dests[d] = ds
 		}
@@ -972,7 +1172,7 @@ func (s *Spool) Expire(now time.Time) []Message {
 		if j > len(dels) {
 			j = len(dels)
 		}
-		r := s.submit(&op{kind: opDelete, msg: Message{MsgID: "expire"}, dels: dels[i:j], wantMsgs: true})
+		r := s.submit(op{kind: opDelete, msg: Message{MsgID: "expire"}, dels: dels[i:j], wantMsgs: true})
 		all = append(all, r.msgs...)
 	}
 	return all

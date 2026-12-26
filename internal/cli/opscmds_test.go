@@ -253,7 +253,7 @@ func TestCompletionBash(t *testing.T) {
 	if got := complete("rsap", "spool", "''"); got != "ls stats purge" {
 		t.Errorf("rsap spool <TAB>: %q", got)
 	}
-	if got := complete("rsap", "stop", "x", "--"); got != "--tree --yes --json" {
+	if got := complete("rsap", "stop", "x", "--"); got != "--tree --keep-workdir --yes --json" {
 		t.Errorf("rsap stop x --<TAB>: %q", got)
 	}
 	if got := complete("rsap", "machines", "--d"); got != "--detail" {

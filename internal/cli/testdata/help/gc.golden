@@ -1,0 +1,17 @@
+usage: rsap gc [--dry-run] [--ignored] [--older-than 7d] [--json]
+
+Remove what sessions of this machine left that have been stopped for longer than
+--older-than (default 7d): their entry in `rsap ls` with the alias, and the work dir if RSAP
+itself made it. A directory given with --cwd is never deleted, nor a transcript, nor a work
+dir after `rsap stop --keep-workdir`. A session whose directory holds files that are not
+committed, or commits that were not fetched with `rsap fetch`, is kept, and named with the
+reason. So is one with files that Git ignores, such as a .env, a local database or build
+output, because `rsap fetch` does not bring those either: --ignored accepts their loss, and
+only theirs. --dry-run only lists. session.gc_after does this once a day, never with
+--ignored.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)

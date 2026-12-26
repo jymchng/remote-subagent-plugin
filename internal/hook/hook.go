@@ -50,15 +50,16 @@ type SpawnRequest struct {
 	Parent        entity.ID
 	CallerSession string // payload session_id
 	CallerCwd     string
-	CallerAddress string       // "uds:<path>" of the caller, "" when unknown
-	AgentSock     string       // the caller's SSH_AUTH_SOCK, for a spawn over SSH (PRD-35 P35-R13)
-	AllowSpawn    int          // levels the new session may start itself (PRD-29)
-	Tree          *entity.Tree // set by the daemon once it has admitted the spawn
-	Notify        string       // NotifyAuto, NotifyEvery or NotifyOff
-	Worktree      string       // base of a new Git worktree, "" = none (PRD-36)
-	Repo          string       // Git repository on this machine to hand to the session, absolute (PRD-25)
-	Untracked     bool         // Repo: with untracked files
-	FromCLI       bool         // typed by a person (`rsap spawn`), not called by a model
+	CallerAddress string        // "uds:<path>" of the caller, "" when unknown
+	AgentSock     string        // the caller's SSH_AUTH_SOCK, for a spawn over SSH (PRD-35 P35-R13)
+	AllowSpawn    int           // levels the new session may start itself (PRD-29)
+	Tree          *entity.Tree  // set by the daemon once it has admitted the spawn
+	Notify        string        // NotifyAuto, NotifyEvery or NotifyOff
+	Worktree      string        // base of a new Git worktree, "" = none (PRD-36)
+	Repo          string        // Git repository on this machine to hand to the session, absolute (PRD-25)
+	Untracked     bool          // Repo: with untracked files
+	Policy        entity.Policy // what ends the session by itself (PRD-26)
+	FromCLI       bool          // typed by a person (`rsap spawn`), not called by a model
 }
 
 // SpawnResult is what the reply shows. Model and Agent are read back from the session's
@@ -212,6 +213,7 @@ func (h *Handler) preToolUse(ctx context.Context, p Payload) (string, string) {
 		Wait: c.Wait, MinRAM: c.MinRAM, MinDisk: c.MinDisk, Tags: c.Tags, Exclude: c.Exclude,
 		Background: c.Background, CallerSession: p.SessionID, CallerCwd: p.Cwd, AgentSock: agentSock(ctx),
 		AllowSpawn: c.AllowSpawn, Notify: c.Notify, Worktree: c.Worktree, Repo: c.Repo, Untracked: c.Untracked,
+		Policy: c.Policy,
 	}
 	if c.Repo != "" && !filepath.IsAbs(c.Repo) {
 		req.Repo = filepath.Join(p.Cwd, c.Repo)

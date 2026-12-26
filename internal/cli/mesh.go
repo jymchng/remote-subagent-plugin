@@ -323,6 +323,7 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	worktree := fs.String("worktree", "", "make a Git worktree and branch for the session from this branch or commit")
 	repo := fs.String("repo", "", "give the session a copy of this Git repository of yours, uncommitted changes included")
 	untracked := fs.Bool("repo-untracked", false, "with --repo: send untracked files too")
+	policy := policyFlags(fs)
 	minRAM := fs.String("min-ram", "", "auto placement: at least this much free RAM, e.g. 16g")
 	minDisk := fs.String("min-disk", "", "auto placement: at least this much free disk")
 	tag := fs.String("tag", "", "auto placement: only machines with this tag")
@@ -346,6 +347,7 @@ func cmdSpawnRemote(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		"mode": *mode, "agent": *agent, "with": *with, "cwd": *cwd, "wait": *wait, "min_ram": *minRAM, "min_disk": *minDisk,
 		"allow_spawn": *allow, "notify": *notify, "worktree": *worktree, "caller_session": shellCaller(),
 	}
+	policy(req)
 	if *tag != "" {
 		req["tags"] = []string{*tag}
 	}

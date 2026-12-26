@@ -128,15 +128,15 @@ for f in glob.glob(projects + "/*/" + sid + ".jsonl"):
         s = json.dumps(r)
         # a message from another session is enqueued with from-name="<sender alias>" ("*": any sender)
         want = 'from-name=\\"' + ('' if sender == "*" else sender + '\\"')
-        if r.get("type") == "queue-operation" and r.get("operation") == "enqueue" and nonce in s and want in s:
+        if r.get("type") == "queue-operation" and r.get("operation") == "enqueue" and nonce in s and want in s and 'from-name=\\"rsap\\"' not in s:  # rsap's own notice quotes a message that could not be delivered
             n += 1
 print(n)
 PY
 }
-sends_in() { # transcript dir, session id ("*": every session except those in $4), nonce, [comma list of session ids to skip]
-  python3 - "$1" "$2" "$3" "${4:-}" <<'PY'
+sends_in() { # transcript dir, session id ("*": every session except those in $4), nonce, comma list of session ids to skip or "", the socket it goes to: a model also acknowledges to others
+  python3 - "$1" "$2" "$3" "$4" "${5##*/}" <<'PY'
 import glob, json, os, sys
-projects, sid, nonce, skip = sys.argv[1:5]
+projects, sid, nonce, skip, to = sys.argv[1:6]
 skip = set(x for x in skip.split(",") if x)
 n = 0
 for f in glob.glob(projects + "/*/" + ("*" if sid == "*" else sid) + ".jsonl"):
@@ -147,7 +147,7 @@ for f in glob.glob(projects + "/*/" + ("*" if sid == "*" else sid) + ".jsonl"):
         if r.get("type") != "assistant":
             continue
         for c in r.get("message", {}).get("content", []):
-            if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SendMessage" and nonce in json.dumps(c.get("input")):
+            if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SendMessage" and nonce in json.dumps(c.get("input")) and str(c["input"].get("to", "")).endswith("/" + to):
                 n += 1
 print(n)
 PY
@@ -187,8 +187,8 @@ for attempt in $(seq "$ATTEMPTS"); do
   YS=$(alias_sid y ywork); ZS=$(alias_sid z zwork); XS=$(alias_sid x xlocal)
   note "session ids: y=$YS z=$ZS x=$XS"
   hops() { # sets YSEND ZRECV ZSEND XRECV
-    YSEND=$(sends_in "$E/y/home/.claude/projects" "$YS" "$NONCE_YZ"); ZRECV=$(count_in "$E/z/home/.claude/projects" "$ZS" "$NONCE_YZ" ywork)
-    ZSEND=$(sends_in "$E/z/home/.claude/projects" "$ZS" "$NONCE_ZX"); XRECV=$(count_in "$E/x/home/.claude/projects" "$XS" "$NONCE_ZX" zwork)
+    YSEND=$(sends_in "$E/y/home/.claude/projects" "$YS" "$NONCE_YZ" "" "$ZSOCK"); ZRECV=$(count_in "$E/z/home/.claude/projects" "$ZS" "$NONCE_YZ" ywork)
+    ZSEND=$(sends_in "$E/z/home/.claude/projects" "$ZS" "$NONCE_ZX" "" "$XSOCK"); XRECV=$(count_in "$E/x/home/.claude/projects" "$XS" "$NONCE_ZX" zwork)
   }
   for _ in $(seq 150); do hops; [ "$ZRECV" -ge 1 ] && [ "$XRECV" -ge 1 ] && break; sleep 1; done
   sleep 15
@@ -219,7 +219,7 @@ for pair in "1 ywork y $YS" "2 xlocal x $XS"; do
     sleep 10
     R=$(count_in "$E/$mach/home/.claude/projects" "$sid" "$NONCE" "*")
     # the foreground's own SendMessage calls: every x session except the Local one we are testing
-    SENT=$(sends_in "$E/x/home/.claude/projects" "*" "$NONCE" "$XS")
+    SENT=$(sends_in "$E/x/home/.claude/projects" "*" "$NONCE" "$XS" "$ADDR")
     note "pairing $num: the foreground called SendMessage $SENT time(s); $alias received $R time(s)"
     if [ "$SENT" -ge 1 ] && [ "$R" = "$SENT" ]; then ok=1; break; fi
   done

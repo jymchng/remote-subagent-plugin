@@ -133,6 +133,11 @@ type Config struct {
 	// os.ErrNotExist means that it does not run.
 	Other func(ctx context.Context, id entity.ID, line []byte) error
 
+	// Before is asked before a line is written to a session of this machine, on every delivery, so it must be quick for a
+	// session it has nothing to say about. An error that is ECONNREFUSED sends the line to the Waker, any other is the
+	// reason why the session is unreachable.
+	Before func(id entity.ID) error
+
 	DeliverTimeout time.Duration // 5s: dial + write into a session socket
 	SendTimeout    time.Duration // 2s: how long a full shard queue may hold the sender before busy
 	MaxLine        int           // 1 MiB
@@ -1153,25 +1158,30 @@ func (s *shard) deliver(j *job) bool {
 }
 
 func (r *Router) write(to entity.Entity, wire []byte) error {
+	if r.cfg.Before != nil {
+		if err := r.cfg.Before(to.ID); err != nil {
+			return err
+		}
+	}
 	if to.With() != "" && r.cfg.Other != nil {
 		return r.cfg.Other(r.ctx, to.ID, wire)
 	}
-	socket := to.Socket
-	var c net.Conn
-	var err error
-	if r.cfg.Dial != nil {
-		ctx, cancel := context.WithTimeout(r.ctx, r.cfg.DeliverTimeout)
-		defer cancel()
-		c, err = r.cfg.Dial(ctx, socket)
-	} else {
-		d := net.Dialer{Timeout: r.cfg.DeliverTimeout}
-		c, err = d.DialContext(r.ctx, "unix", socket)
+	if r.cfg.Dial == nil {
+		return writeSocket(to.Socket, wire, r.cfg.DeliverTimeout)
 	}
+	ctx, cancel := context.WithTimeout(r.ctx, r.cfg.DeliverTimeout)
+	defer cancel()
+	c, err := r.cfg.Dial(ctx, to.Socket)
 	if err != nil {
 		return err
 	}
-	_ = c.SetWriteDeadline(time.Now().Add(r.cfg.DeliverTimeout))
-	_, err = c.Write(wire)
+	return writeConn(c, wire, r.cfg.DeliverTimeout)
+}
+
+// writeConn writes line to c and closes it.
+func writeConn(c net.Conn, line []byte, timeout time.Duration) error {
+	_ = c.SetWriteDeadline(time.Now().Add(timeout))
+	_, err := c.Write(line)
 	if cerr := c.Close(); err == nil {
 		err = cerr
 	}

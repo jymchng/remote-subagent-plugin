@@ -160,7 +160,7 @@ own messaging socket. Delivery is ordered and survives restarts of either side.
   days; later versions renew after 60 while the founder (the machine that made the mesh) is reachable.
 - Claude Code drops cross-session messages sent faster than about one per second, so RSAP writes to a session at most
   every 1.2 s and merges what arrives in between into one message (`delivery.interval`).
-- Tested with Claude Code 2.1.332 to 2.1.357; `rsap doctor` warns outside that range. Nested spawning across two machines has
+- Tested with Claude Code 2.1.332 to 2.1.358; `rsap doctor` warns outside that range. Nested spawning across two machines has
   been tested only with a stand-in for Claude Code.
 - No independent security review yet; the threat review in [prds/WAVE4-security.md](prds/WAVE4-security.md) was done
   by the project's own agents.

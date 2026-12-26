@@ -60,6 +60,8 @@ const (
 	OpFetch         = "fetch"          // a session's work was brought back, or handed out
 	OpCopy          = "copy"           // files were copied from or to a session's directory
 	OpMove          = "move"           // a session was moved to another machine
+	OpPolicy        = "policy"         // what ends a session by itself was changed (`rsap policy set`)
+	OpGC            = "gc"             // what a stopped session left was removed, or kept (`rsap gc`)
 	OpSpoolPurge    = "spool_purge"    // an operator dropped queued messages (`rsap spool purge`)
 )
 

@@ -135,6 +135,7 @@ func (d *Daemon) buildMesh() error {
 		Trust:     d.trustDir,
 		Tracer:    d.tracer,
 		Admit:     d.admitRemote,
+		Made:      func(dir string) { d.life.madeDir(dir, false) },
 		Workspace: d.handleWorkspace,
 		Watch: func(id entity.ID, r meshproto.SpawnRequest, replied bool) bool {
 			return d.watchSpawn(id, r.Parent, r.Notify, replied)
@@ -207,6 +208,9 @@ func (d *Daemon) deliverLocal(ctx context.Context, to entity.ID, line []byte, en
 	if err := json.Unmarshal(out, &r); err != nil {
 		return "unreachable", "bad router result"
 	}
+	if code, detail, yes := d.refused(string(to), r.Result); yes {
+		return mesh.ResultUnknownDestination, code + ": " + detail // or it would be sent again and again
+	}
 	return r.Result, r.Detail
 }
 
@@ -222,6 +226,9 @@ func (d *Daemon) deliverLocalMany(ctx context.Context, to entity.ID, lines []mes
 	for i, l := range lines {
 		d.Router.SubmitFunc(ctx, string(to), l.Line, router.Envelope{Hops: l.Env.Hops, Sender: l.Env.From, Group: group}, func(r router.Result) {
 			out[i] = mesh.DeliverResult{Result: string(r.Result), Detail: r.Detail}
+			if code, detail, yes := d.refused(string(to), string(r.Result)); yes {
+				out[i] = mesh.DeliverResult{Result: mesh.ResultUnknownDestination, Detail: code + ": " + detail}
+			}
 			d.routerLatency.Since(t0)
 			d.talkers.add(string(l.Env.From))
 			d.talkers.add(string(to))

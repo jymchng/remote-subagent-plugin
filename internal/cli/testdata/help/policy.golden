@@ -1,0 +1,17 @@
+usage: rsap policy show <addr> [--json]
+       rsap policy set <addr> [--timeout D] [--idle-stop D] [--max-turns N] [--json]
+
+What stops a background session by itself, on any machine of the mesh. show: its time limit,
+its idle stop, its turns, and when each is due. set changes what is given and leaves the
+rest: a new --timeout counts from now, a new --max-turns from the turns there have been, and
+0 means never. A session that has reached its time limit or its last turn refuses messages
+and `rsap resume` until set gives it more. Policies survive a restart of the daemon, `rsap
+resume` and `rsap move`.
+
+exit codes:
+  0  ok
+  1  failed (the message says why)
+  2  usage error, bad argument or bad config.toml
+  4  the daemon is not running (start it with `rsap up`)
+  6  no such session, machine or message
+  7  refused: not allowed, not the owner, or not confirmed

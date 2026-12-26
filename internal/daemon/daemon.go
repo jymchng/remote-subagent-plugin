@@ -163,6 +163,7 @@ type Daemon struct {
 	receipts *receipts       // what became of the messages sent here (receipts.go)
 	notify   *notifier       // sessions whose parent waits to hear from them (results.go)
 	ws       wsState         // files between machines (workspace.go)
+	life     *life           // what ends sessions by itself (policy.go)
 
 	settled chan struct{} // closed after the first reconcile and discovery scan (Start)
 
@@ -215,6 +216,7 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	d.initObs()
 	d.notify = newNotifier(d)
+	d.life = newLife(d)
 	d.ws.cache.Dir = filepath.Join(cfg.Home, "workspaces")
 	d.ws.xfer.Dir = filepath.Join(d.ws.cache.Dir, "xfer")
 	d.Registry.OnAliasRenamed = func(e entity.Entity, old string) { d.aliasRenamed(e, old) }
@@ -242,6 +244,7 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	sc.GrantSettings = d.grantSettings
 	sc.OnStop = d.notify.stopped
+	sc.OnStart, sc.MakeRoom = d.life.began, d.life.makeRoom
 	if cfg.Guest != nil {
 		sc.Transport = "ssh"
 	}
@@ -272,8 +275,9 @@ func New(cfg Config) (*Daemon, error) {
 	rc := router.Config{
 		Registry: d.Registry, Machine: cfg.Machine,
 		PeerSocketFor: d.Peers.SocketFor,
-		Waker:         d.Spawner,
+		Waker:         d.life, // in front of the spawner: a session may take no more messages
 		Other:         d.Spawner.Deliver,
+		Before:        d.life.before,
 		// @rsap: a session that sends to it gets the live machine table back (PRD-14 P14-R10)
 		Control:       func(ctx context.Context) string { return controlAdapter{d}.Machines(ctx) },
 		ControlSocket: d.controlSocket(),
@@ -366,6 +370,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.log.Warn("registry state not restored", "err", err)
 	}
 	phase("registry_load")
+	d.life.load() // before the notifier, which starts to send
 	d.notify.load()
 	d.stopSave = d.Registry.AutoSave(d.cfg.RegistryFile(), 500*time.Millisecond, func(err error) { d.log.Warn("registry save failed", "err", err) })
 	// Reconcile with `claude agents` and the first discovery scan read every session file and
@@ -415,6 +420,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.goRun(func() { d.Inventory.Run(ctx) })
 	d.goRun(func() { d.sampleLookups(ctx) })
 	d.goRun(func() { d.auditLoop(ctx) })
+	d.goRun(func() { d.life.run(ctx) })
 	if d.hookSrv != nil {
 		d.goRun(func() { _ = d.hookSrv.Serve(d.hookLn) })
 	}
@@ -614,7 +620,7 @@ func (a spawnerAdapter) Spawn(ctx context.Context, r hook.SpawnRequest) (hook.Sp
 	res, err := a.d.Spawner.Spawn(ctx, spawn.Request{
 		Label: entity.LabelLocal, Alias: r.Alias, Prompt: r.Task,
 		Model: r.Model, Mode: r.Mode, Agent: r.Agent, With: r.With, Cwd: cwd,
-		Parent: r.Parent, Wait: r.Wait, Tree: *r.Tree, Worktree: r.Worktree,
+		Parent: r.Parent, Wait: r.Wait, Tree: *r.Tree, Worktree: r.Worktree, Policy: r.Policy,
 	})
 	if err != nil {
 		if repo != nil {
